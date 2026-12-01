@@ -25,7 +25,8 @@ export default defineConfig({
         command: "../../tools/dev/dev.sh --smoke",
         url: `${checkCollect}/up`,
         ignoreHTTPSErrors: true,
-        timeout: 60_000,
+        // The launcher seeds and health-checks both apps in sequence.
+        timeout: 250_000,
         reuseExistingServer: false,
         gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
         stdout: "pipe",

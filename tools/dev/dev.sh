@@ -164,7 +164,10 @@ start() {
 }
 
 wait_for_health() {
-    local name=$1 origin=$2 pid=$3 deadline=$((SECONDS + 45))
+    local name=$1 origin=$2 pid=$3 startup_budget=45
+    # Demo and smoke startup also seed the fictional records and render their PDFs.
+    if [[ "$mode" != dev ]]; then startup_budget=120; fi
+    local deadline=$((SECONDS + startup_budget))
     until curl --insecure --silent --fail --max-time 1 "$origin/up" >/dev/null; do
         if ((SECONDS >= deadline)) || ! kill -0 "$pid" 2>/dev/null; then
             echo "$name did not become ready. Runtime logs: $run_dir" >&2
