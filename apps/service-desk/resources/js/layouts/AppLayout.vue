@@ -1,14 +1,40 @@
 <script setup lang="ts">
-import AppLayout from '@/layouts/app/AppSidebarLayout.vue';
-import type { BreadcrumbItem } from '@/types';
+import { Link, usePage } from '@inertiajs/vue3';
+import { AppShell } from '@tds/design';
+import LocaleToggle from '@/components/LocaleToggle.vue';
+import { Button } from '@/components/ui/button';
+import { Toaster } from '@/components/ui/sonner';
+import { dashboard, logout } from '@/routes';
+import { edit } from '@/routes/profile';
 
-const { breadcrumbs = [] } = defineProps<{
-    breadcrumbs?: BreadcrumbItem[];
-}>();
+const page = usePage();
 </script>
 
 <template>
-    <AppLayout :breadcrumbs="breadcrumbs">
+    <AppShell product-chinese="服务台" product-english="Service Desk">
+        <template #actions>
+            <div class="flex flex-wrap items-center gap-2">
+                <template v-if="page.props.auth.user">
+                    <Button as-child variant="ghost"
+                        ><Link :href="dashboard()">{{
+                            $t('dashboard')
+                        }}</Link></Button
+                    >
+                    <Button as-child variant="ghost"
+                        ><Link :href="edit()">{{
+                            $t('settings')
+                        }}</Link></Button
+                    >
+                    <Button as-child variant="ghost"
+                        ><Link :href="logout()" as="button">{{
+                            $t('logout')
+                        }}</Link></Button
+                    >
+                </template>
+                <LocaleToggle />
+            </div>
+        </template>
         <slot />
-    </AppLayout>
+        <Toaster theme="light" />
+    </AppShell>
 </template>

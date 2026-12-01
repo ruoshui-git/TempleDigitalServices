@@ -2,11 +2,25 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\Locale;
+use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\App;
 use Inertia\Middleware;
+use Symfony\Component\HttpFoundation\Response;
 
 class HandleInertiaRequests extends Middleware
 {
+    public function handle(Request $request, Closure $next): Response
+    {
+        $cookie = $request->cookie(Locale::COOKIE);
+        $locale = is_string($cookie) ? Locale::tryFrom($cookie) : null;
+
+        App::setLocale(($locale ?? Locale::Chinese)->laravel());
+
+        return parent::handle($request, $next);
+    }
+
     /**
      * The root template that's loaded on the first page visit.
      *
@@ -41,7 +55,7 @@ class HandleInertiaRequests extends Middleware
             'auth' => [
                 'user' => $request->user(),
             ],
-            'sidebarOpen' => !$request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
+            'locale' => str_replace('_', '-', App::currentLocale()),
         ];
     }
 }
