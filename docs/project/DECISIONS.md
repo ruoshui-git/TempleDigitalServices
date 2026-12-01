@@ -120,3 +120,11 @@ All five CONTRACT ISSUEs raised by phase B are approved as small, additive chang
 5. **External-app auditing:** `external_apps.public_id` (ULID, unique), plus allowlisted audit actions `external_app.create` / `external_app.update`. The live ChMeetings entry still resolves its URL only from `TDS_CHMEETINGS_URL` (D-011).
 
 The implementing task updates `contracts/service-desk.sql`, `contracts.ts` and `CONTRACTS.md` (v1.3) together with migrations and schema-equality tests, and reruns `verify.py`.
+
+## D-019 — Human-readable references (2026-12-01, from UX review 5.4)
+1. **Member registration reference** (`登记编号` / Registration reference): a display-only value derived from the check's ULID `public_id`. It is the last 8 Crockford base32 characters, shown as `XXXX-XXXX`. No schema change; the frozen identifier is unchanged.
+   - Collector search accepts it (case-insensitive, with or without the dash).
+   - Several matches are listed normally. At POC volumes 40 random bits make a collision negligible.
+   - Audit fields (ULIDs, versions, hashes) on the member review screen move under a collapsed `技术信息` / `Technical details`.
+2. **Batch code:** the existing `batches.code` holds a human code `B-YYYYMMDD-NN` (local display date of creation, plus a per-day sequence under the write lock). It is labelled `批次编号` / `Batch code` on every screen, report and export from now on; published revisions are untouched. Screens show the handing-over staff member's display name as `移交人` / `Handed over by`, not a ULID.
+3. **Signing accessibility (UX-02):** the canvas signature stays the primary method (owner preference). Both pads show assisted-route copy: the member pad `需要签名协助？请联系收集员。` / `Need help signing? Ask a collector.`; the kiosk pad `需要签名协助？请联系员工。` / `Need help signing? Ask an employee.` The assisted route for members is collector quick entry with staff attestation (CC-16). This is documented as an accessibility limitation.
