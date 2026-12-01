@@ -1,0 +1,94 @@
+# Environment and Orchestration Preflight (Phase 0)
+
+Recorded: 2026-11-30 (US local) / 2026-12-01 UTC. Root agent: Claude Opus 5.5, native Windows, T3 Code server 0.1.13.
+
+## Host
+
+| Item | Value |
+|---|---|
+| OS | Windows 11 Pro 10.0.26300 (Spanish locale output) |
+| CPU | Intel i7-10700, 8 cores / 16 logical |
+| RAM | 15.7 GB total; **~2.3–2.8 GB free** during preflight; commit 27.6 / 39.6 GB |
+| Disk C: | 158 GB free |
+| Hypervisor | Present (Hyper-V running). PowerShell `Get-VM` works; session is elevated (admin). |
+| Hyper-V switches | `Default Switch` (internal/NAT), `WSL (Hyper-V firewall)` (internal) |
+| Existing VMs | `VS Emulator 5-inch KitKat…` (Off, 2 GB) — unrelated, untouched |
+| Networks | Wi-Fi <HOST_WIFI_IP>/24 (Private profile), Tailscale <TAILSCALE_IP>, VPN-like `Local Area Connection` <VPN_IP> (Public) |
+| Browsers | Chrome, Edge installed |
+| Tools (Windows) | git 2.38.1, gh (logged in as `ruoshui-git`, scopes repo/workflow), node via nvm4w, dotnet, python (pyenv-win shim is broken for `python -c`), choco, winget. **No PHP/Composer.** |
+| Veyon | Not installed |
+
+## WSL2
+
+| Item | Value |
+|---|---|
+| WSL | 2.7.8.0, kernel 6.18.33.1-1, systemd enabled |
+| Distro | `Ubuntu` (24.04.4 LTS), only distro, user `ruoshui` |
+| Resources seen inside | 13 GiB RAM, 8 GiB swap (3.3 GiB in use), 16 CPUs, 861 GB free on `/` |
+| `.wslconfig` | `memory=14GB`, `swap=8GB`, `networkingMode=nat`, `dnsTunneling=true`, `localhostForwarding=true`, `autoMemoryReclaim=gradual` (unchanged) |
+| Windows-side `vmmemWSL` | ~3.2 GB working set |
+| Tools (WSL) | git 2.43, gh (logged in), node 26.13, python3, codex, claude, docker. **No PHP/Composer/sqlite3 CLI/Chromium.** |
+| Existing workloads | **ERPNext Docker stack `temple_inventory_wsl-*` (6 containers, ports 8000/8080)**, VS Code server, other Codex/Claude sessions, T3 WSL runtime (port 3774) |
+
+Implication: WSL is shared with live, unrelated work. **Do not restart WSL or run `wsl --shutdown` without coordinating with the owner.** Avoid ports 8000, 8080, 3774.
+
+## T3 Code orchestration
+
+- Windows environment: `<T3_WIN_ENV_ID>` (<HOST_NAME>).
+- WSL environment: `<T3_WSL_ENV_ID>` ("<HOST_NAME> WSL (Ubuntu)"), linked full-access after the owner enabled **Settings → Labs → Linked environments** (link expires 2026-12-31; relink with `t3_environment_link` if needed).
+- T3 projects: Windows `<T3_WIN_PROJECT_ID>` → `C:\Users\Ruoshui\code\TempleDigitalServices`; WSL `mcp:<T3_WSL_PROJECT_ID>` → `/home/ruoshui/code/TempleDigitalServices`.
+
+### Providers (both environments)
+
+| Instance | Notes |
+|---|---|
+| `codex` | Windows: "Codex (Codex app login)". **In WSL, `codex` = "Codex Plus (personal)"** → `gpt-6-luna` only. |
+| `codex_personal` | Windows only ("Codex Plus (personal)") → `gpt-6-luna` only. |
+| `codex_ws1`..`codex_ws4` | Authenticated; `gpt-6.2-sol`, `gpt-6-luna`, others; `serviceTier: priority` supported. |
+| `codex_ws5` | **Not authenticated** (needs `codex login` with `CODEX_HOME` set to its ws5 dir). Not used. |
+| `claudeAgent` | Opus 5.5 / Sonnet 5.5 / Fable 5.2 / Haiku 5.5. Never use fastMode for subagents. |
+
+### Delegation capability findings
+
+| Capability | Result |
+|---|---|
+| Cross-environment `delegate_task` (Windows root → WSL) | Works once Linked environments is enabled. Before enabling: `capability_denied`. |
+| Cross-environment with `isolation: "worktree"` | **Rejected**: "A task in a linked environment runs in that project's checkout; isolation worktree is not supported there." |
+| Strategy | Root delegates to a **WSL-resident Sol orchestrator** (shared WSL checkout), which creates local worktree-isolated workers. See smoke-test results below. |
+| Nested delegation inside WSL with `isolation: "worktree"` | **Works.** Worktrees land in `/home/ruoshui/.t3/worktrees/TempleDigitalServices/t3-*` on branch `t3/<slug>`. |
+| Windows-local delegates (no environmentId) | Work (used for Phase 1 research tasks). They run on Windows. |
+
+### Smoke test (2026-12-01 03:33–03:36 UTC) — PASSED, independently verified by root
+
+1. Root (Claude Opus, native Windows) → `delegate_task` to WSL env, `codex_ws1` / `gpt-6.2-sol`, priority tier, shared WSL checkout. Task `…remote-delegate:34c20a61…`, WSL thread `mcp:launch:b8f6c8ab…`.
+2. WSL Sol verified Linux (`6.18.33.1-microsoft-standard-WSL2`, user `ruoshui`, cwd `/home/ruoshui/code/TempleDigitalServices`, branch `main`), generated nonce `61b5df7c4b94d03d`.
+3. WSL Sol → nested `delegate_task`, `codex_ws2` / `gpt-6-luna`, `isolation: "worktree"`, no environmentId. Child ran in `/home/ruoshui/.t3/worktrees/TempleDigitalServices/t3-b8cb54b1-c71fc3ecca298fed` on branch `t3/nested-worker-smoke`, wrote `docs/phase0/smoke/nested-worker.txt`, committed `4a7534f`, pushed.
+4. WSL Sol verified nonce and SHA-256 (`50f084a2…455083a`) from `origin`; its own checkout stayed clean on `main`.
+5. Root independently fetched on Windows, re-read the artifact from `origin/t3/nested-worker-smoke`, recomputed the SHA-256 (match), and confirmed the WSL worktree listing. Evidence merged to `main` (`8cb8ed8`); the worktree and local branch were then removed.
+
+Not attempted: a third delegation level, and stopping WSL (see below).
+
+## Git
+
+- Local repo initialized on Windows; `.gitattributes` pins LF (Windows has `core.autocrlf` on).
+- Private GitHub repo: https://github.com/ruoshui-git/TempleDigitalServices (visibility verified PRIVATE).
+- WSL clone at `/home/ruoshui/code/TempleDigitalServices` (Linux filesystem), synchronized via GitHub `origin`. Neither OS touches the other's working directory.
+
+## External service checks
+
+- ChMeetings test form (GET only, no submission): HTTP 200, **no `X-Frame-Options` and no CSP `frame-ancestors`** header on the document → iframe embedding plausible; must be confirmed in a real browser (third-party cookies, nested resources).
+
+## Resource assessment
+
+- Physical RAM (15.7 GB) is the binding constraint, not CPU or disk. Windows had only 2.3–2.8 GB free with WSL using ~3.2 GB.
+- `.wslconfig` allows WSL up to 14 GB, which in the worst case could starve Windows, T3 and a Hyper-V VM. `autoMemoryReclaim=gradual` mitigates cache growth.
+- Expected development load: each heavy worker (Composer/npm install, Vite build, Pest, one Playwright Chromium) ≈ 1–1.5 GB peak; the ERPNext stack ≈ 1.5–2 GB.
+- **Decision for now: no `.wslconfig` change.** Changing it requires `wsl --shutdown`, which would interrupt the ERPNext stack and other sessions. Instead cap concurrency at **≤ 3 heavy WSL workers** and run Playwright suites one at a time.
+- Proposed profiles (apply only with owner approval, when WSL is idle):
+  - *Development*: `memory=10GB`, `processors=12`, `swap=8GB` — leaves ~5.5 GB for Windows, T3 and the browsers.
+  - *Integration/final testing*: `memory=7GB`, `processors=8` — frees room for a 2.5–3 GB Hyper-V kiosk VM, Veyon and Windows browsers.
+  - Restoration: the original file content is recorded in the WSL2 table above; restore it verbatim, then `wsl --shutdown`.
+
+## WSL stop/restart resilience
+
+Not tested by stopping WSL: it hosts the live ERPNext stack and other active agent sessions. Non-disruptive evidence: the root agent, T3 desktop server, Windows repo clone and coordination docs all live on native Windows; only WSL-side delegates and the WSL clone depend on WSL. A controlled `wsl --shutdown` test can be run later with owner approval when no WSL work is active.
