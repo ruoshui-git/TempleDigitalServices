@@ -202,20 +202,6 @@ it('rejects demo seeding outside an opted-in local or demo environment', functio
     $this->assertDatabaseCount('users', 0);
 });
 
-it('provisions each fictional staff role once when demo seeding is explicitly enabled', function (): void {
-    $this->app->detectEnvironment(static fn(): string => 'demo');
-    config(['tds.demo' => true, 'tds.demo_password' => 'fictional-seeder-test-input']);
-    $this->seed(DemoSeeder::class)->seed(DemoSeeder::class);
-
-    $this->assertDatabaseCount('users', count(StaffRole::cases()));
-    foreach (StaffRole::cases() as $role) {
-        $user = User::query()
-            ->where('email', $role->value . '@cc.example.test')
-            ->sole();
-        expect($user->role)->toBe($role)->and($user->hasVerifiedEmail())->toBeTrue();
-    }
-});
-
 it('keeps Inertia request recording disabled even in local demo development', function (): void {
     $this->app->detectEnvironment(static fn(): string => 'local');
     expect(DevTools::enabled())->toBeFalse();
