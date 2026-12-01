@@ -221,6 +221,8 @@ final class BatchWorkflowTest extends FileBackedSqliteTestCase
             ->assertConflict()
             ->assertJsonPath('error.code', 'E-REPORT-REVISION')
             ->assertJsonPath('error.snapshot.batch.revision', 8);
+        $this->assertHandoverNeedsPdf($url . '/submit', $paper, 0);
+        $this->assertDatabaseHas('batches', ['public_id' => $source, 'status' => 'prepared', 'revision' => 8]);
         $submissionKey = self::key();
         $this
             ->postJson($url . '/submit', $paper, $submissionKey)
@@ -444,6 +446,7 @@ final class BatchWorkflowTest extends FileBackedSqliteTestCase
 
         $this->actingAs($this->collector);
         $this->postJson($handover, [...$paper, 'selected_revision' => 2], self::key())->assertConflict();
+        $this->assertHandoverNeedsPdf($handover, $paper, 1);
         $this->postJson($handover, $paper, self::key())->assertCreated()->assertJsonPath('effective_revision', 3);
         $this
             ->postJson($base . '/reports/2/handover', [...$paper, 'selected_revision' => 2], self::key())
@@ -458,6 +461,61 @@ final class BatchWorkflowTest extends FileBackedSqliteTestCase
                     2500,
                 ),
             );
+    }
+
+    public function test_category_rename_preserves_evidence_and_warns_only_when_the_purpose_changes(): void
+    {
+        $this->actingAs($this->collector);
+        $batch = $this->createBatch('Fictional purpose correction');
+        $base = '/collector/batches/' . $batch;
+        $check = $this->signed();
+        $this->add($base, $check, 1)->assertOk();
+        new Catalog()->purpose(
+            $this->admin,
+            [
+                'name_zh' => '演示新用途',
+                'name_en' => 'Renamed demo purpose',
+                'active' => true,
+                'sort' => 0,
+            ],
+            $this->purpose['public_id'],
+        );
+
+        $this->postJson($base . '/prepare', ['expected_revision' => 2], self::key())->assertOk();
+        $original = $this
+            ->submitBatch($base, 3)
+            ->assertJsonPath('manifest.rows.0.purpose_label_zh', '演示新用途')
+            ->assertJsonPath('manifest.rows.0.purpose_label_en', 'Renamed demo purpose')
+            ->assertJsonPath('manifest.rows.0.evidence.payload.purpose_label_zh', $this->purpose['name_zh'])
+            ->assertJsonPath('manifest.rows.0.evidence.payload.purpose_label_en', $this->purpose['name_en'])
+            ->assertJsonPath('manifest.rows.0.divergence.purpose', false);
+
+        $this->actingAs($this->admin);
+        $amended = $this
+            ->postJson(
+                '/admin/batches/' . $batch . '/amendments',
+                [
+                    'expected_base_revision' => 1,
+                    'reason' => 'Fictional purpose recording correction',
+                    'deltas' => [
+                        [
+                            'check_public_id' => $check->public_id,
+                            'field' => 'purpose',
+                            'before' => [
+                                'purpose_category_id' => $this->purpose['public_id'],
+                                'purpose_label_zh' => '演示新用途',
+                                'purpose_label_en' => 'Renamed demo purpose',
+                                'custom_purpose' => null,
+                            ],
+                            'after' => ['kind' => 'custom', 'label' => 'Fictional custom purpose'],
+                        ],
+                    ],
+                ],
+                self::key(),
+            )
+            ->assertCreated()
+            ->assertJsonPath('manifest.rows.0.divergence.purpose', true);
+        $this->assertSame($original->json('manifest.rows.0.evidence'), $amended->json('manifest.rows.0.evidence'));
     }
 
     public function test_report_render_failure_has_the_sanitized_contract_envelope(): void
@@ -485,6 +543,24 @@ final class BatchWorkflowTest extends FileBackedSqliteTestCase
         $this->assertDatabaseHas('batches', ['public_id' => $batch, 'status' => 'open', 'revision' => $revision]);
         $this->assertDatabaseCount('batch_reports', 0);
         $this->assertDatabaseCount('idempotency_keys', 0);
+    }
+
+    /** @param array{selected_revision: int, confirmation: bool, expected_revision?: int} $paper */
+    private function assertHandoverNeedsPdf(string $url, array $paper, int $handovers): void
+    {
+        $path = DB::table('batch_reports')->where('report_revision', $paper['selected_revision'])->value('pdf_path');
+        $disk = Storage::disk('local');
+        $pdf = $disk->get($path);
+        $this->assertNotNull($pdf);
+
+        $disk->delete($path);
+        $this->postJson($url, $paper, self::key())->assertConflict()->assertJsonPath('error.code', 'E-REPORT-REVISION');
+        $this->assertDatabaseCount('batch_handovers', $handovers);
+
+        $disk->put($path, $pdf . "\n% Fictional corruption");
+        $this->postJson($url, $paper, self::key())->assertConflict()->assertJsonPath('error.code', 'E-REPORT-REVISION');
+        $this->assertDatabaseCount('batch_handovers', $handovers);
+        $disk->put($path, $pdf);
     }
 
     private function createBatch(string $title): string

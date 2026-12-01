@@ -14,6 +14,7 @@ use App\CheckCollect\Data\PrivateFile;
 use App\Enums\BatchStatus;
 use App\Enums\ReportKind;
 use App\Models\Batch;
+use App\Models\BatchReport;
 use App\Models\User;
 use App\Policies\CheckCollectPolicy;
 use App\Support\Idempotency;
@@ -22,6 +23,7 @@ use App\Support\IdempotencyReservation;
 use App\Support\PdfPublisher;
 use App\Support\Tx;
 use Closure;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use SensitiveParameter;
 use Throwable;
@@ -179,7 +181,7 @@ final readonly class BatchPublication
                 if ($report === null || $report->report_revision !== $input->selected) {
                     ContractError::ReportRevision->fail();
                 }
-                Manifest::read($report);
+                self::verifyHandoverReport($report);
                 $now = Input::now();
                 ReportRecords::handover($batch, $actor, $report, 'initial', $now);
                 BatchTransitions::apply(
@@ -231,7 +233,7 @@ final readonly class BatchPublication
                 ) {
                     ContractError::ReportRevision->fail();
                 }
-                Manifest::read($report);
+                self::verifyHandoverReport($report);
                 ReportRecords::handover($batch, $actor, $report, 'amended', Input::now());
                 History::audit($actor, 'batch', $id, 'handover', ['report_revision' => $revision]);
 
@@ -239,6 +241,15 @@ final readonly class BatchPublication
             }));
 
         return BatchReplay::result($actor, $id, 'batch.handover', $outcome, $revision);
+    }
+
+    private static function verifyHandoverReport(BatchReport $report): void
+    {
+        Manifest::read($report);
+        $hash = Storage::disk('local')->checksum($report->pdf_path, ['checksum_algo' => 'sha256']);
+        if ($hash === false || !hash_equals($report->pdf_sha256, $hash)) {
+            ContractError::ReportRevision->fail();
+        }
     }
 
     /** @param Closure(): IdempotencyOutcome $mutation */
