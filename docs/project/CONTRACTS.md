@@ -1,4 +1,4 @@
-# CONTRACTS v1 — FROZEN (root sign-off 2026-12-01)
+# CONTRACTS v1.1 — FROZEN (root sign-off 2026-12-01; v1.1 amendments D-015)
 
 Implementation contract for M2 Check Collect (CC) and M3 Service Desk (SD). Architecture v0.3 §12 governs earlier architecture sections. The root resolutions and accepted CR decisions are incorporated below. Changes after sign-off require root approval.
 
@@ -382,7 +382,7 @@ Set every user text cell explicitly to string, including values beginning with f
 
 Strictly parse and validate the input tree. Reject invalid UTF-8, unpaired surrogates, duplicate keys, floats and integers outside ±9007199254740991. Preserve strings, explicit nulls, array order and the distinction between empty object and list. Recursively sort keys by Unicode code point (unsigned UTF-8 byte order for valid scalar values), including numeric-looking string keys. Emit integers in decimal without insignificant zeros (negative zero becomes 0), standard lowercase JSON literals and no insignificant whitespace or BOM. Emit Unicode and slash literally. Escape quotes, backslash and C0 controls only, with standard short escapes and lowercase hex otherwise. Do not normalize Unicode. Hash the exact validated UTF-8 bytes with SHA-256, lowercase hex. M1 CanonicalJson must enforce safe integer bounds; validate raw JSON before a parser can collapse duplicate keys.
 
-For JSON fingerprints use the validated DTO with signature_png replaced by signature_sha256 of the **decoded signature bytes**. For multipart use `{fields,files}`, with typed non-file fields and one `{field,sha256,size}` object per raw file part. Sort by field (code point), then hash, then integer size, preserving duplicates. Reject malformed base64 before hashing. No credential bytes, filenames, multipart headers or boundaries enter the fingerprint. Persist exact canonical bytes, and avoid DB JSON reserialization before hashing.
+For JSON fingerprints use the validated DTO with signature_png replaced by signature_sha256 of the **decoded signature bytes**. For multipart use `{fields,files}`, with typed non-file fields and one `{field,sha256,size}` object per raw file part. Sort by field (code point), then hash, then integer size, preserving duplicates. Reject malformed base64 before hashing. No credential bytes, filenames, multipart headers or boundaries enter the fingerprint. Hash the exact canonical request bytes and avoid DB JSON reserialization before hashing. **v1.1 (D-015):** idempotency rows persist only `request_fingerprint` (that SHA-256), never raw request bytes, which may contain visitor or member data. Evidence payloads and batch manifests still persist their exact canonical bytes in their own tables.
 
 | Input JSON | Canonical UTF-8 JSON | SHA-256 |
 |---|---|---|

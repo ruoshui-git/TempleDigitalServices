@@ -555,6 +555,8 @@ export type KioskActive = {
   revision: Revision;
   screen: Screen;
   draft_seq: number;
+  /** v1.1 (D-015): true once the current screen has an accepted response; the kiosk then shows a read-only waiting state instead of the form. */
+  answered: boolean;
 };
 export type KioskState = Idle | KioskActive;
 export type KioskInput = Expected &
