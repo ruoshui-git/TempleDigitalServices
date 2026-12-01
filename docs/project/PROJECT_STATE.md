@@ -6,7 +6,7 @@ _Authoritative snapshot for recovery. Update after every milestone and before ri
 
 ## Current milestone
 
-**M2/M3 phase A merged** (idempotency v1, Check Collect domain, Service Desk core) after root verification, independent review 4.2, and fixes 4.3. Contracts v1.2 (D-015..D-017). Next: phase B UI slices (CC member flow ‖ CC collector workspace ‖ CC batches/exports/secretary; then SD guided+signing ‖ SD external apps+history+mirror).
+**Phase B (UI slices) in progress** (task 5.1), on top of merged phase A (`c99855c`). After phase B: root verification + screenshot review, independent security/correctness and UX reviews, then M4 integration (demo seed data, kiosk VM + Veyon, Windows end-to-end).
 
 ## Completed
 
