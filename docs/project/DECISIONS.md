@@ -107,3 +107,16 @@ Both CONTRACT ISSUEs raised by phase A are accepted:
 - Approved as requested by fix task 4.3 (M2AR-03): `pairing_attempts(key TEXT PK CHECK(length(key)=64), hits INTEGER >0, expires_at INTEGER) WITHOUT ROWID`. It is an atomic, single-UPSERT counter for the 5/min kiosk pairing limit.
 - It holds no domain data, so it stays **outside** the frozen domain contract. The Service Desk schema-equality test excludes exactly this table by name.
 - Any further implementation-private table needs the same explicit approval.
+
+## D-018 — CONTRACTS v1.3 additions from phase B (2026-12-01, approved; implemented by the phase-B fix task)
+All five CONTRACT ISSUEs raised by phase B are approved as small, additive changes:
+1. **Replacement resume:** `GET /s/fix` with a rotated draft grant whose check has a `replaces_check_id` renders a typed resume view for that live successor draft (same lineage). Invalid or other-kind grants still get 404.
+2. **Protected reasons:**
+   - New column `registrations.cancel_reason TEXT NULL CHECK(length ≤ 500)`.
+   - Staff-intervention (end/reset/takeover) reasons go in an allowlisted `reason` field (≤ 500 chars) of the corresponding `session_events.data`, visible only to admins and the session's owning employee.
+   - Audit rows keep fixed reason codes only.
+3. **Partial emergency contact in drafts:** each emergency-contact field is individually nullable in `RegistrationDraft`. Final submission still requires both fields or neither.
+4. **Staff mirror of manual assets:** `GET /console/sessions/{id}/assets/{slot}` is staff-authorized (session owner employee or admin) and limited to approved manual assets and exact slots of that session. It returns 404 otherwise.
+5. **External-app auditing:** `external_apps.public_id` (ULID, unique), plus allowlisted audit actions `external_app.create` / `external_app.update`. The live ChMeetings entry still resolves its URL only from `TDS_CHMEETINGS_URL` (D-011).
+
+The implementing task updates `contracts/service-desk.sql`, `contracts.ts` and `CONTRACTS.md` (v1.3) together with migrations and schema-equality tests, and reruns `verify.py`.
