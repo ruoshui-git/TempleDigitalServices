@@ -6,11 +6,89 @@
 	frankenphp
 }
 
+(bounded_body) {
+	request_body {
+		max_size {args[0]}
+	}
+	# Buffer only streams without a declared length. The body matcher propagates
+	# Caddy's 413 before PHP reads a truncated stream or sends its own response.
+	@unknown_length not header Content-Length *
+	route @unknown_length {
+		@buffered_body vars_regexp {http.request.body} ^
+		request_header @buffered_body -Transfer-Encoding
+	}
+}
+
+(member_body_limits) {
+	@member_photo {
+		method POST
+		path_regexp ^/s/drafts/[^/]+/images/[^/]+/?$
+		header_regexp Content-Type (?i)^multipart/form-data([[:space:]]*;|$)
+	}
+	@member_write not method GET HEAD OPTIONS
+	route {
+		handle @member_photo {
+			import bounded_body 9MiB
+		}
+		handle @member_write {
+			import bounded_body 1MiB
+		}
+	}
+}
+
+(body_size_error) {
+	handle_errors 413 {
+		header {
+			Content-Type "application/json; charset=utf-8"
+			Cache-Control "private, no-store"
+			Referrer-Policy "no-referrer"
+		}
+		@english header Accept-Language en
+		respond @english `{"error":{"code":"E-IMG-SIZE","message":"The photo exceeds the upload size limit."}}` 413
+		respond `{"error":{"code":"E-IMG-SIZE","message":"照片超过上传大小限制。"}}` 413
+	}
+}
+
 {$TDS_HTTPS_SITES} {
 	bind {$TDS_BIND_ADDRESSES}
 	tls internal
 	root * "{$TDS_PUBLIC_ROOT}"
-	php_server
+
+	handle /s/* {
+		import member_body_limits
+		php_server
+	}
+
+	handle {
+		@json_write {
+			not method GET HEAD OPTIONS
+			header_regexp Content-Type (?i)^application/json([[:space:]]*;|$)
+		}
+		@staff_photo {
+			method POST
+			path_regexp ^/collector/checks/[^/]+/images/[^/]+/?$
+			header_regexp Content-Type (?i)^multipart/form-data([[:space:]]*;|$)
+		}
+		@quick_entry {
+			method POST
+			path /collector/checks /collector/checks/
+			header_regexp Content-Type (?i)^multipart/form-data([[:space:]]*;|$)
+		}
+		route {
+			handle @json_write {
+				import bounded_body 1MiB
+			}
+			handle @staff_photo {
+				import bounded_body 9MiB
+			}
+			handle @quick_entry {
+				import bounded_body 17MiB
+			}
+		}
+		php_server
+	}
+
+	import body_size_error
 }
 
 {$TDS_HTTP_SITES} {
@@ -18,6 +96,7 @@
 	root * "{$TDS_PUBLIC_ROOT}"
 
 	handle /s/* {
+		import member_body_limits
 		php_server
 	}
 
@@ -30,4 +109,6 @@
 		redir @read {$TDS_HTTPS_ORIGIN}{uri} 308
 		respond 404
 	}
+
+	import body_size_error
 }

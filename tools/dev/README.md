@@ -9,7 +9,9 @@ From the repository root, run `tools/dev/setup-wsl.sh` with Node.js 26 and npm a
 
 The Caddy templates in `infra/caddy` accept `TDS_HTTPS_SITES`, `TDS_BIND_ADDRESSES`, `TDS_PUBLIC_ROOT`, and `TDS_CA_STORAGE`. Check Collect also accepts `TDS_HTTP_SITES` and `TDS_HTTPS_ORIGIN`. Keep the CA storage stable across starts. The templates run in classic mode and keep Caddy's admin endpoint off. The Linux script restricts its listeners to loopback.
 
-The demo launchers load `apps/check-collect/config/member-uploads.ini` for the Check Collect PHP server. Use the same INI when starting Check Collect with a custom PHP server so the 8 MiB photo limit is available.
+Check Collect prints the active member URL at `/s/{slug}`. Seed the local demo data or create an active collection location as an admin to get a URL in development mode. The selected member origin defaults to loopback HTTPS in development and loopback HTTP for browser smoke. Set `TDS_MEMBER_ORIGIN` to the exact loopback listener origin to override the printed URL and correction and replacement links. The HTTP listener requires `APP_DEMO=true` to serve member pages. If you override `TDS_MEMBER_ORIGINS`, include the selected origin in that comma-separated list.
+
+Both Check Collect listeners apply the Caddy limits of 1 MiB for member JSON and 9 MiB for a single-photo multipart body. Staff quick entry over HTTPS allows a 17 MiB multipart body with two photos. Smoke C sends declared and chunked requests through FrankenPHP to verify the 413 `E-IMG-SIZE` envelope. The demo launchers load `apps/check-collect/config/member-uploads.ini` for the Check Collect PHP server. Use the same INI when starting Check Collect with a custom PHP server so the 8 MiB photo limit is available.
 
 The Service Desk launcher adds the mock origin to `TDS_KIOSK_FRAME_ORIGINS`. To enable the live view-only form, configure `TDS_CHMEETINGS_URL` in the Service Desk `.env`, supply the exact form origin in `TDS_KIOSK_FRAME_ORIGINS` in the launcher shell, and activate the ChMeetings entry in External form settings.
 
