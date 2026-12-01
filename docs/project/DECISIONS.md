@@ -1,6 +1,6 @@
 # Decision Log
 
-## D-001 — Monorepo with private GitHub origin (2026-12-01)
+## D-001 — Monorepo with private GitHub origin (2026-12-01) — visibility superseded by D-012 (public)
 One repository for both apps, shared design resources and docs. Private GitHub repo `ruoshui-git/TempleDigitalServices` serves as the sync point between the Windows clone (root orchestration) and the WSL Linux-filesystem clone (development). Line endings are pinned to LF, except for PowerShell and cmd scripts.
 
 ## D-002 — Orchestration topology (2026-12-01)
