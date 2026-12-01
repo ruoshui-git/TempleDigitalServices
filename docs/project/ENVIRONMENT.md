@@ -47,7 +47,7 @@ Implication: WSL is shared with live, unrelated work. **Do not restart WSL or ru
 | `codex` | Windows: "Codex (Codex app login)". **In WSL, `codex` = "Codex Plus (personal)"** → `gpt-6-luna` only. |
 | `codex_personal` | Windows only ("Codex Plus (personal)") → `gpt-6-luna` only. |
 | `codex_ws1`..`codex_ws4` | Authenticated; `gpt-6.2-sol`, `gpt-6-luna`, others; `serviceTier: priority` supported. |
-| `codex_ws5` | **Not authenticated** (needs `codex login` with `CODEX_HOME` set to its ws5 dir). Not used. |
+| `codex_ws5` | Authenticated by the owner on 2026-12-01 (both environments; Sol + Luna, priority tier). Usable for workers or orchestrators. |
 | `claudeAgent` | Opus 5.5 / Sonnet 5.5 / Fable 5.2 / Haiku 5.5. Never use fastMode for subagents. |
 
 ### Delegation capability findings
