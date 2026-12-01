@@ -1,0 +1,254 @@
+:root {
+    --tds-brand-50: #fbf6ef;
+    --tds-brand-100: #f4e7d4;
+    --tds-brand-200: #e8cba4;
+    --tds-brand-300: #d9a86e;
+    --tds-brand-400: #c98a45;
+    --tds-brand-500: #b06f2c;
+    --tds-brand-600: #935a22;
+    --tds-brand-700: #77481c;
+    --tds-brand-800: #5c3817;
+    --tds-brand-900: #432912;
+    --tds-neutral-50: #faf9f7;
+    --tds-neutral-100: #f2f0ec;
+    --tds-neutral-200: #e4e0d9;
+    --tds-neutral-300: #cbc5bb;
+    --tds-neutral-400: #a39c90;
+    --tds-neutral-500: #7a7368;
+    --tds-neutral-600: #5c564d;
+    --tds-neutral-700: #45403a;
+    --tds-neutral-800: #2e2a26;
+    --tds-neutral-900: #1c1a17;
+    --tds-success: #2f6b4f;
+    --tds-warning: #8f5d00;
+    --tds-error: #a3322a;
+    --tds-info: #2f5a8a;
+    --tds-success-tint: #eaf3ee;
+    --tds-warning-tint: #fbf3e2;
+    --tds-error-tint: #fbecea;
+    --tds-info-tint: #eaf0f7;
+    --tds-surface: #ffffff;
+    --tds-text-subtle: #6f685d;
+    --tds-bg: var(--tds-neutral-50);
+    --tds-surface-muted: var(--tds-neutral-100);
+    --tds-border: var(--tds-neutral-200);
+    --tds-text: var(--tds-neutral-900);
+    --tds-text-muted: var(--tds-neutral-600);
+    --tds-primary: var(--tds-brand-700);
+    --tds-primary-hover: var(--tds-brand-800);
+    --tds-focus: var(--tds-brand-500);
+    --tds-font-sans:
+        system-ui, -apple-system, 'PingFang SC', 'Hiragino Sans GB',
+        'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC',
+        'Noto Sans SC', 'Source Han Sans SC', sans-serif;
+    --tds-font-mono:
+        ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Menlo, monospace;
+    --tds-shadow-1: 0 1px 2px rgb(28 26 23 / 0.08);
+    --tds-radius-control: 6px;
+    --tds-radius-panel: 10px;
+    --tds-radius-badge: 9999px;
+
+    --background: var(--tds-bg);
+    --foreground: var(--tds-text);
+    --card: var(--tds-surface);
+    --card-foreground: var(--tds-text);
+    --popover: var(--tds-surface);
+    --popover-foreground: var(--tds-text);
+    --primary: var(--tds-primary);
+    --primary-foreground: var(--tds-surface);
+    --secondary: var(--tds-surface-muted);
+    --secondary-foreground: var(--tds-text);
+    --muted: var(--tds-surface-muted);
+    --muted-foreground: var(--tds-text-muted);
+    --accent: var(--tds-brand-100);
+    --accent-foreground: var(--tds-text);
+    --destructive: var(--tds-error);
+    --destructive-foreground: var(--tds-surface);
+    --border: var(--tds-border);
+    --input: var(--tds-neutral-500);
+    --ring: var(--tds-focus);
+    --sidebar: var(--tds-surface);
+    --sidebar-foreground: var(--tds-text);
+    --sidebar-primary: var(--tds-primary);
+    --sidebar-primary-foreground: var(--tds-surface);
+    --sidebar-accent: var(--tds-surface-muted);
+    --sidebar-accent-foreground: var(--tds-text);
+    --sidebar-border: var(--tds-border);
+    --sidebar-ring: var(--tds-focus);
+}
+
+@theme inline {
+    --font-sans: var(--tds-font-sans);
+    --font-mono: var(--tds-font-mono);
+    --radius-sm: var(--tds-radius-control);
+    --radius-md: var(--tds-radius-control);
+    --radius-lg: var(--tds-radius-panel);
+    --radius-full: var(--tds-radius-badge);
+    --shadow-popover: var(--tds-shadow-1);
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+    --color-card: var(--card);
+    --color-card-foreground: var(--card-foreground);
+    --color-popover: var(--popover);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-primary: var(--primary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-secondary: var(--secondary);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-muted: var(--muted);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-accent: var(--accent);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-destructive: var(--destructive);
+    --color-destructive-foreground: var(--destructive-foreground);
+    --color-border: var(--border);
+    --color-input: var(--input);
+    --color-ring: var(--ring);
+    --color-sidebar: var(--sidebar);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-tds-brand-50: var(--tds-brand-50);
+    --color-tds-brand-100: var(--tds-brand-100);
+    --color-tds-brand-200: var(--tds-brand-200);
+    --color-tds-brand-300: var(--tds-brand-300);
+    --color-tds-brand-400: var(--tds-brand-400);
+    --color-tds-brand-500: var(--tds-brand-500);
+    --color-tds-brand-600: var(--tds-brand-600);
+    --color-tds-brand-700: var(--tds-brand-700);
+    --color-tds-brand-800: var(--tds-brand-800);
+    --color-tds-brand-900: var(--tds-brand-900);
+    --color-tds-neutral-50: var(--tds-neutral-50);
+    --color-tds-neutral-100: var(--tds-neutral-100);
+    --color-tds-neutral-200: var(--tds-neutral-200);
+    --color-tds-neutral-300: var(--tds-neutral-300);
+    --color-tds-neutral-400: var(--tds-neutral-400);
+    --color-tds-neutral-500: var(--tds-neutral-500);
+    --color-tds-neutral-600: var(--tds-neutral-600);
+    --color-tds-neutral-700: var(--tds-neutral-700);
+    --color-tds-neutral-800: var(--tds-neutral-800);
+    --color-tds-neutral-900: var(--tds-neutral-900);
+    --color-tds-success: var(--tds-success);
+    --color-tds-warning: var(--tds-warning);
+    --color-tds-error: var(--tds-error);
+    --color-tds-info: var(--tds-info);
+    --color-tds-success-tint: var(--tds-success-tint);
+    --color-tds-warning-tint: var(--tds-warning-tint);
+    --color-tds-error-tint: var(--tds-error-tint);
+    --color-tds-info-tint: var(--tds-info-tint);
+    --color-tds-surface: var(--tds-surface);
+    --color-tds-text-subtle: var(--tds-text-subtle);
+    --color-tds-bg: var(--tds-bg);
+    --color-tds-surface-muted: var(--tds-surface-muted);
+    --color-tds-border: var(--tds-border);
+    --color-tds-text: var(--tds-text);
+    --color-tds-text-muted: var(--tds-text-muted);
+    --color-tds-primary: var(--tds-primary);
+    --color-tds-primary-hover: var(--tds-primary-hover);
+    --color-tds-focus: var(--tds-focus);
+}
+
+@layer base {
+    :root {
+        color-scheme: light;
+    }
+
+    :root,
+    [data-tds-audience='staff'] {
+        --tds-body-size: 15px;
+        --tds-body-leading: 1.6;
+        --tds-small-size: 13px;
+        --tds-h3-size: 17px;
+        --tds-h2-size: 20px;
+        --tds-h1-size: 24px;
+        --tds-target: 32px;
+    }
+
+    @media (pointer: coarse) {
+        :root,
+        [data-tds-audience='staff'] {
+            --tds-target: 44px;
+        }
+    }
+
+    [data-tds-audience='member-mobile'] {
+        --tds-body-size: 18px;
+        --tds-body-leading: 1.7;
+        --tds-small-size: 15px;
+        --tds-h3-size: 20px;
+        --tds-h2-size: 24px;
+        --tds-h1-size: 28px;
+        --tds-target: 48px;
+    }
+
+    [data-tds-audience='kiosk'] {
+        --tds-body-size: 24px;
+        --tds-body-leading: 1.6;
+        --tds-small-size: 18px;
+        --tds-h3-size: 28px;
+        --tds-h2-size: 36px;
+        --tds-h1-size: 44px;
+        --tds-target: 64px;
+    }
+
+    * {
+        border-color: var(--tds-border);
+    }
+
+    html {
+        background: var(--tds-bg);
+        color: var(--tds-text);
+        font-family: var(--tds-font-sans);
+    }
+
+    body,
+    [data-tds-audience] {
+        font-size: var(--tds-body-size);
+        line-height: var(--tds-body-leading);
+    }
+
+    small {
+        font-size: var(--tds-small-size);
+    }
+    h1,
+    h2,
+    h3 {
+        font-weight: 600;
+    }
+    h1 {
+        font-size: var(--tds-h1-size);
+    }
+    h2 {
+        font-size: var(--tds-h2-size);
+    }
+    h3 {
+        font-size: var(--tds-h3-size);
+    }
+
+    [data-tds-audience]
+        :is(button, input:not([type='hidden']), select, [data-slot='button']) {
+        min-block-size: var(--tds-target);
+    }
+
+    [data-tds-audience] :is(button, [data-slot='button']) {
+        min-inline-size: var(--tds-target);
+    }
+
+    :focus-visible {
+        outline: 3px solid var(--tds-focus);
+        outline-offset: 2px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+            animation-duration: 0s !important;
+            transition-duration: 0s !important;
+        }
+    }
+}
