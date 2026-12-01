@@ -79,7 +79,9 @@ class DemoSeeder extends Seeder
         $font = self::photoFont();
         $purposes = self::purposes($dataset);
         $photos = TemporaryDirectory::make();
+        $displayTimezone = Config::string('app.display_timezone');
         try {
+            Config::set('app.display_timezone', 'UTC');
             CheckPhotoFixtures::write($photos->path(), $font, DemoDataset::photoDetails($dataset->all()));
             $batches = app(DemoBatches::class);
             $checks = new DemoChecks($dataset, $location, $collector, $purposes, $photos->path());
@@ -98,6 +100,7 @@ class DemoSeeder extends Seeder
             });
             $batches->seed($dataset, $collector, $admin, $baseline, $checks);
         } finally {
+            Config::set('app.display_timezone', $displayTimezone);
             $photos->delete();
         }
     }

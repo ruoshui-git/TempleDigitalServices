@@ -18,6 +18,7 @@ use App\Models\Evidence;
 use App\Models\Location;
 use App\Models\PurposeCategory;
 use App\Models\User;
+use Database\Seeders\DemoBatches;
 use Database\Seeders\DemoSeeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -30,11 +31,25 @@ use Tests\Integration\FileBackedSqliteTestCase;
 
 uses(FileBackedSqliteTestCase::class);
 
+it('preserves an interrupted demo batch and requires a reset before reseeding', function (): void {
+    $this->app->detectEnvironment(static fn(): string => 'local');
+    config(['tds.demo' => true, 'tds.demo_password' => bin2hex(random_bytes(16))]);
+    Storage::fake('local');
+    $location = Location::factory()->create(['slug' => DemoSeeder::MEMBER_SLUG]);
+    $collector = User::factory()->create(['role' => StaffRole::Collector]);
+    $batch = app(DemoBatches::class)->create(new DemoDataset(), 'baseline', $collector, $location);
+
+    expect(fn() => $this->seed(DemoSeeder::class))->toThrow(RuntimeException::class, 'seeding was interrupted');
+    expect(Batch::query()->sole()->public_id)->toBe($batch->public_id);
+    $this->assertDatabaseCount('batch_reports', 0);
+    $this->assertDatabaseCount('checks', 0);
+});
+
 it('recreates the Check Collect demo with every DEMO-2 scenario and intact evidence', function (): void {
     $this->app->detectEnvironment(static fn(): string => 'local');
     $this->withoutVite();
-    $password = 'fictional-seed-integrity-input';
-    config(['tds.demo' => true, 'tds.demo_password' => $password, 'app.display_timezone' => 'America/Halifax']);
+    $password = bin2hex(random_bytes(16));
+    config(['tds.demo' => true, 'tds.demo_password' => $password, 'app.display_timezone' => 'Asia/Tokyo']);
     $disk = Storage::fake('local');
     Pdf::swap(new class extends FakePdfBuilder {
         public function save(string $path): self
@@ -48,6 +63,7 @@ it('recreates the Check Collect demo with every DEMO-2 scenario and intact evide
     $dataset = new DemoDataset();
     $manifest = json_decode(File::get(app_path('CheckCollect/Fixtures/demo.json')), true, flags: JSON_THROW_ON_ERROR);
     $this->seed(DemoSeeder::class);
+    expect(config('app.display_timezone'))->toBe('Asia/Tokyo');
 
     expect(Location::query()->count())->toBe(1);
     $location = Location::query()->sole();

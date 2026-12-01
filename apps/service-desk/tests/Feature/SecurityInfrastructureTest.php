@@ -179,7 +179,7 @@ it('provisions the fictional accounts, approved assets and ended session history
     $origin = ExternalPresentation::LIVE_ORIGIN;
     config([
         'tds.demo' => true,
-        'tds.demo_password' => 'fictional-seeder-test-input',
+        'tds.demo_password' => bin2hex(random_bytes(16)),
         'tds.chmeetings_url' => $origin . '/TDS_FIXTURE_NOT_A_TENANT/forms/TDS_FIXTURE_NOT_A_FORM',
         'tds.frame_origins' => $origin,
     ]);
