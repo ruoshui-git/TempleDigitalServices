@@ -10,7 +10,8 @@ Both applications completed M4a. Windows and WSL results for the integrated appl
 
 - Windows root work continues on `t3/root-kiosk-validation`. The kiosk build scripts are integrated and Veyon Master setup completed on this host. The integration WSL profile is 7 GiB and 8 logical processors.
 - The Gen2 kiosk VM booted Ubuntu from its expanded disk on the Default Switch with Secure Boot and a private NoCloud seed. The offline `base-OS` checkpoint exists. Ten Windows kiosk preparation assertions passed. The guest journal confirmed Xubuntu package installation. An early diagnostic shutdown interrupted the first package installation. The root retained a diagnostic checkpoint and restarted provisioning from the offline base.
-- The owner-approved live form returned HTTP 200 to a view-only HEAD request. Verify actual browser rendering and return separately. The mock remains the completion demonstration.
+- A later first boot identified a Veyon autostart failure while the service was masked. The failed guest is retained offline under a diagnostic name. Commit `1733156` gates service startup on completed key setup. The replacement guest booted and accepted a maintenance login after correcting the local password hash input.
+- In Windows Chrome, the canonical form returned HTTP 200 on iframe navigation, the local no-submit banner appeared, staff received the return request, the external frame closed, and the session ended. The mock remains the completion demonstration.
 - Live guest acceptance and the validated checkpoint are pending. Keep the release tag pending until final application regression, review dispositions and delivery checks are recorded.
 
 ## Review and handover
