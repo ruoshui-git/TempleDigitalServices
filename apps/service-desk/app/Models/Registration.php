@@ -18,6 +18,7 @@ use stdClass;
  * @property int|null $previous_registration_id
  * @property int|null $current_submission_version
  * @property int|null $current_document_version
+ * @property string $created_at
  * @property string|null $ended_at
  */
 final class Registration extends Model

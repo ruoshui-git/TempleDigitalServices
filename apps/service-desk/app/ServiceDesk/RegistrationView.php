@@ -43,7 +43,7 @@ final class RegistrationView
     }
 
     /** @return array<string, mixed> */
-    private static function document(AgreementDocument $document): array
+    public static function document(AgreementDocument $document): array
     {
         $signedAt = DB::table('signatures')->where('document_id', $document->id)->value('signed_at');
 

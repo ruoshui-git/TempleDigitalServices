@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
+<html lang="{{ str_replace('_', '-', ($documentLocale ?? app()->getLocale())) }}">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src file:; img-src data:">
@@ -21,7 +21,7 @@
         margin: 18mm;
 
         @bottom-center {
-            content: {!! __('pdf.page_counter') !!};
+            content: {!! __('pdf.page_counter', [], $documentLocale ?? null) !!};
             font-family: "Noto Sans CJK SC";
             font-size: 9pt;
         }
@@ -48,6 +48,8 @@
         overflow-wrap: anywhere;
     }
 
+    @yield('styles')
+
     .amount { text-align: end; }
 
     .watermark {
@@ -64,7 +66,7 @@
 </head>
 <body>
 @if ($pdfDemo)
-    <p class="watermark">{{ __('pdf.demo_watermark') }}</p>
+    <p class="watermark">{{ __('pdf.demo_watermark', [], $documentLocale ?? null) }}</p>
 @endif
 @yield('content')
 </body>
