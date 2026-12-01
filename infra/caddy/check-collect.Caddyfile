@@ -1,0 +1,31 @@
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+	storage file_system "{$TDS_CA_STORAGE}"
+	frankenphp
+}
+
+{$TDS_HTTPS_SITES} {
+	bind {$TDS_BIND_ADDRESSES}
+	tls internal
+	root * "{$TDS_PUBLIC_ROOT}"
+	php_server
+}
+
+{$TDS_HTTP_SITES} {
+	bind {$TDS_BIND_ADDRESSES}
+	root * "{$TDS_PUBLIC_ROOT}"
+
+	handle /s/* {
+		php_server
+	}
+
+	handle /build/* {
+		file_server
+	}
+
+	handle {
+		redir {$TDS_HTTPS_ORIGIN}{uri} 308
+	}
+}

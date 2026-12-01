@@ -1,6 +1,6 @@
 # Research 1.2 — Frontend, capture, signature and support libraries
 
-_Delegate: codex_ws3 / gpt-6.2-sol (high). Task `delegate-task:cf50a1cd`. Received 2026-12-01. Condensed by root. Versions and dates are as reported for 2026-11-30._
+_Delegate: codex_ws3 / gpt-6.2-sol (high). Task `<T3_TASK_06>`. Received 2026-12-01. Condensed by root. Versions and dates are as reported for 2026-11-30._
 
 | Need | Choice | Version | License | Rationale and pitfalls |
 |---|---|---|---|---|

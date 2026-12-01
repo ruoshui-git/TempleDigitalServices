@@ -1,6 +1,6 @@
 # Research 1.1 — Primary stack selection
 
-_Delegate: codex_ws2 / gpt-6.2-sol (high). Task `delegate-task:50e2f9d7`. Received 2026-12-01. Unverified delegate output. The root's verification notes are at the end._
+_Delegate: codex_ws2 / gpt-6.2-sol (high). Task `<T3_TASK_05>`. Received 2026-12-01. Unverified delegate output. The root's verification notes are at the end._
 
 ## Recommendation (delegate)
 

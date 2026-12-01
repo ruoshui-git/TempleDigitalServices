@@ -61,7 +61,7 @@
             "bash ../../tools/dev/check.sh check-collect"
         ],
         "types:check": [
-            "phpstan analyse"
+            "phpstan analyse --memory-limit=512M"
         ],
         "test": [
             "@php artisan config:clear --ansi",

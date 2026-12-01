@@ -1,6 +1,6 @@
 # Research 1.6 — Production ownership and security model
 
-_Delegate: codex_personal / gpt-6.2-sol (high). Task `delegate-task:6bb1eaa8`. Received 2026-12-01. Condensed by root. Not legal advice. Feeds `SECURITY.md` and `PRODUCTION_READINESS.md`._
+_Delegate: codex_personal / gpt-6.2-sol (high). Task `<T3_TASK_10>`. Received 2026-12-01. Condensed by root. Not legal advice. Feeds `SECURITY.md` and `PRODUCTION_READINESS.md`._
 
 ## Default recommendation
 - **Temple-owned VPS** (about $17–35/month), with release installs manually approved by the temple.

@@ -62,7 +62,7 @@ Implication: WSL is shared with live, unrelated work. **Do not restart WSL or ru
 
 ### Smoke test (2026-12-01 03:33–03:36 UTC) — PASSED, independently verified by root
 
-1. Root (Claude Opus, native Windows) → `delegate_task` to WSL env, `codex_ws1` / `gpt-6.2-sol`, priority tier, shared WSL checkout. Task `…remote-delegate:34c20a61…`, WSL thread `mcp:launch:b8f6c8ab…`.
+1. Root (Claude Opus, native Windows) → `delegate_task` to WSL env, `codex_ws1` / `gpt-6.2-sol`, priority tier, shared WSL checkout. Task `…<T3_TASK_01>…`, WSL thread `mcp:launch:b8f6c8ab…`.
 2. WSL Sol verified Linux (`6.18.33.1-microsoft-standard-WSL2`, user `ruoshui`, cwd `/home/ruoshui/code/TempleDigitalServices`, branch `main`), generated nonce `61b5df7c4b94d03d`.
 3. WSL Sol → nested `delegate_task`, `codex_ws2` / `gpt-6-luna`, `isolation: "worktree"`, no environmentId. Child ran in `/home/ruoshui/.t3/worktrees/TempleDigitalServices/t3-b8cb54b1-c71fc3ecca298fed` on branch `t3/nested-worker-smoke`, wrote `docs/phase0/smoke/nested-worker.txt`, committed `faa9a01`, pushed.
 4. WSL Sol verified nonce and SHA-256 (`50f084a2…455083a`) from `origin`; its own checkout stayed clean on `main`.
@@ -101,7 +101,7 @@ Procedure: back up `.wslconfig` → apply the dev profile → `wsl --shutdown` (
 | WSL restarts with the new limits | ✅ `nproc` = 12, MemTotal ≈ 10 GB (9.7 GiB) |
 | ERPNext Docker stack recovers | ✅ All 6 containers came back automatically |
 | First restart | ⚠️ `wsl -l` showed *Running* within seconds of shutdown. The next `wsl.exe` call hung, then failed with `Wsl/Service/E_UNEXPECTED`. A second `wsl --shutdown` followed by a normal start worked. |
-| T3 WSL backend (`server-child-wsl_Ubuntu`) and its relay tunnel | ❌ **Not restarted automatically.** The child log stops at 03:51:42 "backend child process failure". The link reports `unreachable` and calls fail with "did not answer at …t3coderelay.com". It needs the owner to restart the WSL backend from the T3 desktop app. |
+| T3 WSL backend (`server-child-wsl_Ubuntu`) and its relay tunnel | ❌ **Not restarted automatically.** The child log stops at 03:51:42 "backend child process failure". The link reports `unreachable` and calls fail with "did not answer at <T3_RELAY_HOST>". It needs the owner to restart the WSL backend from the T3 desktop app. |
 
 **Recovered without the owner:** running the WSL runtime's own `t3 serve --mode desktop --host 0.0.0.0 --port 3774` as a transient systemd user unit (`t3-serve`) re-registered the T3 Connect tunnel, and `t3_environment_read` on `<T3_WSL_ENV_ID>…` succeeded (00:02 local, 2026-12-01). This is scripted in `tools/dev/t3-wsl-serve.sh start|stop|status`. If the desktop app later starts its own WSL backend, stop the unit first, because both bind port 3774.
 

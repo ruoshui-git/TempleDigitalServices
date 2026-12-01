@@ -1,6 +1,6 @@
 # Spike 1.5 — Sudo-free WSL development toolchain
 
-_Delegate: codex_ws2 / gpt-6.2-sol (high), WSL. Task `remote-delegate:5cc86980`. Received 2026-12-01. Evidence is in `/home/ruoshui/tds-spikes/wsl-toolchain/` (outside git), including `commands.md`, logs, a screenshot and a sample PDF._
+_Delegate: codex_ws2 / gpt-6.2-sol (high), WSL. Task `<T3_TASK_09>`. Received 2026-12-01. Evidence is in `/home/ruoshui/tds-spikes/wsl-toolchain/` (outside git), including `commands.md`, logs, a screenshot and a sample PDF._
 
 ## Verdict: GO
 Laravel 13 development works in WSL without sudo.

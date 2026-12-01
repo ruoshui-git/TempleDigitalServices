@@ -1,6 +1,6 @@
 # Research 1.3 — Veyon, Linux kiosk, Hyper-V, networking
 
-_Delegate: codex_ws4 / gpt-6.2-sol (high). Task `delegate-task:df3a0b89`. Received 2026-12-01. Condensed by root. Guest-side items are untested._
+_Delegate: codex_ws4 / gpt-6.2-sol (high). Task `<T3_TASK_07>`. Received 2026-12-01. Condensed by root. Guest-side items are untested._
 
 ## Recommendations
 - **Kiosk OS:** Xubuntu 24.04.5 Minimal on **X11** (Xfce 4.18). Xubuntu flavor support ends **April 2027**, so it suits a POC. For a longer deployment, Debian 13 + Xfce/X11 (native Chromium .deb) is the better base.
@@ -55,11 +55,11 @@ _Delegate: codex_ws4 / gpt-6.2-sol (high). Task `delegate-task:df3a0b89`. Receiv
 - If embedding fails, use top-level navigation plus the Veyon reset action and a local idle watchdog.
 
 ## Networking
-- Host addresses: **Default Switch 172.25.16.1/20**, **Wi-Fi <HOST_WIFI_IP>/24** (Private). Both can change.
+- Host addresses: **Default Switch <HOST_DEFAULT_SWITCH_IP>/<PREFIX>**, **Wi-Fi <HOST_WIFI_IP>/24** (Private). Both can change.
 - **App served natively on Windows** (simplest):
   - Bind to those interfaces.
   - The VM uses the Default Switch gateway IP; phones use the Wi-Fi IP.
-  - Two inbound firewall rules, scoped by interface and source CIDR (172.25.16.0/20, 192.168.0.0/24).
+  - Two inbound firewall rules, scoped by interface and source CIDR (<DEFAULT_SWITCH_CIDR>, <WIFI_CIDR>).
 - **App served from WSL NAT:**
   - Needs `netsh interface portproxy` per Windows IP to the current WSL IP, refreshed whenever the WSL IP changes, with the same firewall scopes.
   - Mirrored mode is an alternative, but it changes WSL networking for every workload.

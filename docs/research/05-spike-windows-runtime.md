@@ -1,6 +1,6 @@
 # Spike 1.4 — Native Windows runtime and ChMeetings embedding
 
-_Delegate: codex_ws1 / gpt-6.2-sol (high). Task `delegate-task:67360fb4`. Received 2026-12-01. Evidence is in `C:\Users\Ruoshui\tds-spikes\windows-runtime\` (outside git). The root independently inspected the ChMeetings screenshot and the PDF page images._
+_Delegate: codex_ws1 / gpt-6.2-sol (high). Task `<T3_TASK_08>`. Received 2026-12-01. Evidence is in `C:\Users\Ruoshui\tds-spikes\windows-runtime\` (outside git). The root independently inspected the ChMeetings screenshot and the PDF page images._
 
 ## Verdict
 **GO, with caveats, for running the demo natively on Windows with FrankenPHP.** The spike used a throwaway app, not our apps.
