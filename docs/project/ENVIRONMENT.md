@@ -115,7 +115,7 @@ Lessons for future restarts:
 |---|---|---|
 | Demo runtime installed in `%LOCALAPPDATA%\TempleDigitalServices` (FrankenPHP 1.13.6 / PHP 8.5.13; private ACLs) | Done, seeded | Delete the folder after `Stop-Demo.ps1` (and untrust the CA first) |
 | Windows Firewall: 2 inbound rules, group `TDS-Demo-<root id>-8110` | **Applied.** Wi-Fi: Private, local `<HOST_WIFI_IP>`, remote its /24. Default Switch: Public, local gateway IP, remote its /20. TCP 8110/8111/8120/8121 only; program = the runtime's `frankenphp.exe` | `Start-Demo.ps1 -RemoveFirewall` (elevated) |
-| Local CA in `CurrentUser\Root` (`Caddy Local Authority - 2026 ECC Root`) | **Pending.** Windows shows a mandatory confirmation dialog that needs the owner's click; the unattended attempt timed out and installed nothing | `Install-Runtime.ps1 -TrustLocalCA` with the owner present; `-Untrust` removes it |
+| Local CA in `CurrentUser\Root` (`Caddy Local Authority - 2026 ECC Root`) | **Applied 2026-12-01** (owner confirmed the Windows dialog). Thumbprint `7878FA41…2DDC`, recorded in `trusted-ca.json`. Windows system-store HTTPS (no `--cacert`) returns 200 on loopback, Wi-Fi and Default Switch addresses | `Install-Runtime.ps1 -TrustLocalCA` with the owner present; `-Untrust` removes it |
 
 Verification with the demo running:
 - Listeners bound only to 127.0.0.1, the Wi-Fi IP and the Default Switch IP. No `0.0.0.0`, no Caddy admin port 2019.

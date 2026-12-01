@@ -93,3 +93,12 @@ The owner approved the consolidated plan with these changes and answers:
 - **Wi-Fi rule:** Private (and Domain only if the adapter is domain-joined).
 - **Default Switch rule:** Public is allowed **only** when pinned to InterfaceAlias `vEthernet (Default Switch)` + its current local IPv4 + its subnet as remote address. Public is never applied to any other adapter.
 - **Rule mechanics:** rules are reconciled on profile, interface, addresses, ports and program, are named per data root, and have a scoped removal path. This stays within the owner's Q2 approval (rules scoped to Wi-Fi and Default Switch subnets).
+
+## D-015 — CONTRACTS v1.1 amendments from phase A (2026-12-01)
+Both CONTRACT ISSUEs raised by phase A are accepted:
+1. **Idempotency stores the digest only.** `idempotency_keys` persists `request_fingerprint`, the SHA-256 of the exact canonical request bytes, never the raw request bytes, which may contain visitor or member data. Evidence payloads and batch manifests still persist exact canonical bytes in their own tables. Phase 0 already implements this.
+2. **`KioskActive.answered: boolean`** is added to the revisioned kiosk snapshot. When true, the kiosk renders a read-only waiting state for that screen after a reload instead of the input form. The server still rejects a second answer. It is implemented by the Service Desk guided-workflow slice.
+
+## D-016 — CONTRACTS v1.2 amendments from review 4.2 (2026-12-01)
+1. **Explicit nullable JSON checks** (M2AR-07): every nullable JSON column uses `CHECK (col IS NULL OR json_valid(col))`. These are `affected_fields` (CC) and `draft`, `response`, `last_response`, `paused_payload`, `certificate` (SD). `json_valid(NULL)` behaves differently across SQLite versions, and the reviewer saw a rejection on 3.39.4. Supported minimum: **SQLite ≥ 3.45**. The WSL toolchain and the Windows FrankenPHP bundle (3.54) satisfy it, and diagnostics check it.
+2. **`batch.prepare` returns `BatchPrepared {batch, prepared_report}`** (M2AR-05). `prepared_report` is the revision allocated by that preparation. A replay after reopen and re-prepare returns the original revision, marked invalidated, never the newer one.
