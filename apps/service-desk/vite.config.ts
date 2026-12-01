@@ -27,6 +27,11 @@ export default defineConfig({
             },
         }),
         wayfinder({
+            command: process.env.TDS_WAYFINDER_PHP
+                ? '"' +
+                  process.env.TDS_WAYFINDER_PHP +
+                  '" artisan wayfinder:generate'
+                : undefined,
             formVariants: true,
         }),
     ]),

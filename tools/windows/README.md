@@ -1,0 +1,47 @@
+# Native Windows demo
+
+Run these commands from the repository root in PowerShell 7.4 or later on Windows 11 x64. Have Git, Node.js and npm available in the shell, and install Google Chrome. The installer uses the pinned PHP bundled with FrankenPHP. It verifies the runtime ZIP, Composer PHAR and both PDF fonts against `tools/runtime.lock.json`, then installs the locked dependencies, builds both frontends and migrates both databases.
+
+~~~powershell
+.\tools\windows\Install-Runtime.ps1
+.\tools\windows\Start-Demo.ps1 -WhatIf
+.\tools\windows\Start-Demo.ps1
+.\tools\windows\Stop-Demo.ps1
+~~~
+
+The default root is `%LOCALAPPDATA%\TempleDigitalServices`. Pass `-DataRoot 'D:\path with spaces\演示'` to install, start, stop or reset an isolated instance. Use the same root for each command. The root contains `data\<app>\.env`, `demo.sqlite`, private Laravel storage and logs, the runtime, Caddy CA, process logs and PID files. Reinstalling retains application keys, demo passwords and existing demo records. The database and storage paths are selected by the scripts. The apps define separate `__Host-tds_sd` and `__Host-tds_cc` staff cookies. The installer records the Windows host’s IANA display time zone in each `.env`.
+
+Service Desk listens on HTTPS `8111` and redirects HTTP `8110` to HTTPS. Check Collect listens on HTTPS `8121`. HTTP `8120` serves `/s/*` and built assets and redirects all other paths to HTTPS. Port `8112` is reserved for the mock form. Start binds to loopback and the IPv4 addresses of active Wi-Fi and Hyper-V Default Switch adapters. Use `-LoopbackOnly` to bind only to `127.0.0.1`, `-PortBase 8370` for the alternate port block `8370/8371/8380/8381`, and `-NoOpen` to generate the launcher without opening a browser.
+
+The launcher is the local file `demo-launcher.html`. Its member QR targets the Wi-Fi address when one is available. The staff links open the apps’ sign-in pages. The kiosk URL and pairing instructions refer to the upcoming Service Desk workflow.
+
+## Host setup
+
+Install the runtime first. To trust the generated CA in the **demo operator’s** Windows user account, run this from that user’s regular PowerShell window. The root certificate is at `caddy\pki\authorities\local\root.crt` beneath the data root.
+
+~~~powershell
+.\tools\windows\Install-Runtime.ps1 -TrustLocalCA
+.\tools\windows\Install-Runtime.ps1 -Untrust  # Remove this CA before deleting its runtime root.
+~~~
+
+Apply the scoped inbound firewall rules from an **elevated** PowerShell window. With a custom root or port block, supply the same `-DataRoot` and `-PortBase` used to start the demo. Run the rule command again if the adapter addresses change. Normal start and stop run from the operator’s regular shell.
+
+~~~powershell
+.\tools\windows\Start-Demo.ps1 -ConfigureFirewall -WhatIf
+.\tools\windows\Start-Demo.ps1 -ConfigureFirewall
+~~~
+
+## Fictional data reset and tests
+
+`Reset-DemoData.ps1` stops both apps, validates the selected data directories and their `.tds-demo-data` markers, recreates SQLite and storage, migrates and runs each available `DemoSeeder`. Use `-App service-desk` or `-App check-collect` to reset one app. `-AppDataPath` is available with `-App` for an explicitly selected marked directory beneath `data\`. The seeder uses the generated `TDS_DEMO_PASSWORD` in each app’s local `.env`. Restart to refresh the launcher after reset.
+
+~~~powershell
+.\tools\windows\Reset-DemoData.ps1
+.\tools\windows\Start-Demo.ps1
+.\tools\windows\Stop-Demo.ps1
+.\tools\windows\Run-AcceptanceTests.ps1
+~~~
+
+Run acceptance from a checkout with its demo stopped because it rebuilds the checkout’s Composer and npm dependencies, including the Pest dependencies. It creates and removes its own temporary root, runs both Pest suites and Smoke C in the pinned Playwright Chromium build, and writes screenshots and browser output to `artifacts\windows\smoke-c` by default. It installs Chromium in the current user’s Playwright cache. Use `-PortBase` for a free loopback port block and `-ArtifactDirectory` to choose the browser evidence folder. Start checks HTTPS with the local CA file and Smoke C uses Playwright’s per-context certificate setting.
+
+Use `Install-Runtime.ps1 -IncludeDev` to install the locked Pest and PHP analysis dependencies for a manual test run.

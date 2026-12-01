@@ -46,7 +46,7 @@ class SqliteSecurityTest extends TestCase
         $connection->statement('PRAGMA busy_timeout=1');
 
         $attempts = 0;
-        $connection->beforeStartingTransaction(static function () use (&$attempts, $other): void {
+        $connection->beforeStartingTransaction(static function () use (&$attempts, &$other): void {
             $attempts++;
             if ($attempts === 3) {
                 $other->exec('ROLLBACK');
@@ -54,10 +54,15 @@ class SqliteSecurityTest extends TestCase
         });
 
         $writes = 0;
-        Tx::write(static function () use (&$writes): void {
-            $writes++;
-            DB::table('cache')->insert(['key' => 'smoke', 'value' => 'fictional', 'expiration' => 0]);
-        });
+        try {
+            Tx::write(static function () use (&$writes): void {
+                $writes++;
+                DB::table('cache')->insert(['key' => 'smoke', 'value' => 'fictional', 'expiration' => 0]);
+            });
+        } finally {
+            // Release the native handle also held by the callback before unlink on Windows.
+            $other = null;
+        }
 
         self::assertSame(3, $attempts);
         self::assertSame(1, $writes);
