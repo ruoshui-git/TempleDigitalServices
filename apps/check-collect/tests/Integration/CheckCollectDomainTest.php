@@ -315,7 +315,11 @@ it('rejects a holding state or wrong scope before exposing mutations and stages 
     $cookie = $member->redeem($link);
     ccDenied(ContractError::Scope, static fn() => $member->redeem($link));
     ccDenied(ContractError::Scope, static fn() => $member->submit($oldReceipt, $id, Locale::Chinese, $oldKey, $submit));
-    expect($member->fix($cookie->token()))->toBe(['kind' => 'correction', 'draft_url' => '/s/drafts/' . $id]);
+    expect($member->fix($cookie->token()))->toBe([
+        'kind' => 'correction',
+        'draft_url' => '/s/drafts/' . $id,
+        'affected_fields' => ['amount'],
+    ]);
     $draft = $member->edit($cookie->token(), $id, Locale::English, $issue['revision'], ['amount' => '24.00']);
     $check = $checks->editNotes($collector, $id, $draft['revision'], [
         'contact' => null,

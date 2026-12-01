@@ -454,9 +454,13 @@ function Get-TdsNetwork([switch]$LoopbackOnly) {
 
 function Get-TdsPorts([int]$PortBase) {
     @{
-        'service-desk' = @{ Http = $PortBase; Https = $PortBase + 1 }
+        'service-desk' = @{ Http = $PortBase; Https = $PortBase + 1; Mock = $PortBase + 2 }
         'check-collect' = @{ Http = $PortBase + 10; Https = $PortBase + 11 }
     }
+}
+
+function Get-TdsListenerPorts($Ports) {
+    $Ports.Values | ForEach-Object { $_.Values } | Sort-Object
 }
 
 function Get-TdsOrigins([string[]]$Addresses, [string]$Scheme, [int]$Port) {
@@ -489,6 +493,12 @@ admin off
         TDS_PUBLIC_ROOT = (Join-Path (Get-TdsAppPath $Paths $App) 'public').Replace('\', '/')
         TDS_CA_STORAGE = $Paths.Caddy.Replace('\', '/')
         TDS_HTTPS_ORIGIN = "https://{http.request.host}:$($Ports.Https)"
+    }
+    if ($App -eq 'service-desk') {
+        $values.TDS_MOCK_SITES = (Get-TdsOrigins $Addresses 'https' $Ports.Mock) -join ', '
+        $values.TDS_KIOSK_ANCESTORS = (Get-TdsOrigins $Addresses 'https' $Ports.Https) -join ' '
+        $values.TDS_MOCK_ROOT = (Join-Path $Paths.Project 'infra/mock-form').Replace('\', '/')
+        $values.TDS_DESIGN_ROOT = (Join-Path $Paths.Project 'packages/design').Replace('\', '/')
     }
     $config = [regex]::Replace($template, '\{\$(TDS_[A-Z_]+)\}', {
         param($match)
@@ -619,7 +629,7 @@ function Get-TdsFirewallGroup($Paths, [int]$PortBase) {
 }
 
 function Get-TdsFirewallPlan($Paths, $Network, $Ports, [int]$PortBase) {
-    $localPorts = @($Ports.Values | ForEach-Object { $_.Http; $_.Https } | Sort-Object)
+    $localPorts = @(Get-TdsListenerPorts $Ports)
     $group = Get-TdsFirewallGroup $Paths $PortBase
     foreach ($entry in $Network) {
         $ip = [ipaddress]::Parse($entry.Address)
@@ -795,25 +805,54 @@ function Set-TdsCATrust($Paths, [switch]$Untrust) {
     } finally { if ($cert) { $cert.Dispose() } }
 }
 
-function Get-TdsLauncherLinks($Network, $Ports, [string]$LanAddress) {
-    $desktop = '127.0.0.1'
+function Get-TdsMemberEnvironment($Network, $Ports, [string]$LanAddress, [string]$MemberOrigin) {
     $wifi = @($Network | Where-Object Kind -eq 'WiFi' | Select-Object -ExpandProperty Address)
+    if (!$MemberOrigin) {
+        $address = if ($LanAddress) { $LanAddress } elseif ($wifi.Count) { $wifi[0] } else { '127.0.0.1' }
+        $MemberOrigin = 'http://{0}:{1}' -f $address, $Ports.Http
+    }
+    $addresses = @('127.0.0.1') + @($Network | Select-Object -ExpandProperty Address -Unique)
+    $allowed = @(Get-TdsOrigins $addresses 'http' $Ports.Http) + @(Get-TdsOrigins $addresses 'https' $Ports.Https)
+    if ($MemberOrigin -cnotin $allowed) {
+        throw '-MemberOrigin (or TDS_MEMBER_ORIGIN) must exactly match an enabled Check Collect listener origin.'
+    }
+    @{
+        TDS_MEMBER_ORIGIN = $MemberOrigin
+        TDS_MEMBER_ORIGINS = $allowed -join ','
+    }
+}
+
+function Get-TdsDemoMemberSlug($Paths, [hashtable]$Environment) {
+    $source = Get-TdsAppPath $Paths 'check-collect'
+    try {
+        $result = @(Invoke-TdsNative $Paths.Php @('artisan', 'tds:demo-member-slug', '--no-ansi') $Environment $source)
+    } catch {
+        throw 'Could not read the active Check Collect collection location. Provision the fictional demo data with Reset-DemoData.ps1 -App check-collect before starting.'
+    }
+    if ($result.Count -ne 1 -or $result[0] -cnotmatch '\A[a-z2-7]{10}\z') {
+        throw 'Check Collect did not return a valid active collection location slug.'
+    }
+    $result[0]
+}
+
+function Get-TdsLauncherLinks($Network, $Ports, [string]$LanAddress, [string]$MemberOrigin, [string]$MemberSlug) {
     $switch = @($Network | Where-Object Kind -eq 'DefaultSwitch' | Select-Object -ExpandProperty Address)
-    $memberAddress = if ($LanAddress) { $LanAddress } elseif ($wifi.Count) { $wifi[0] } else { $desktop }
-    $kioskAddress = if ($LanAddress) { $LanAddress } elseif ($switch.Count) { $switch[0] } else { $desktop }
+    $kioskAddress = if ($LanAddress) { $LanAddress } elseif ($switch.Count) { $switch[0] } else { '127.0.0.1' }
     $sd = $Ports['service-desk'].Https
     $cc = $Ports['check-collect']
-    [ordered]@{
+    $links = [ordered]@{
         '员工工作台 · Employee console' = "https://127.0.0.1:$sd/login"
         '访客屏 · Visitor kiosk' = 'https://{0}:{1}/kiosk' -f $kioskAddress, $sd
         '收集员工作台 · Collector workspace' = "https://127.0.0.1:$($cc.Https)/login"
         '总秘书处 · General secretary' = "https://127.0.0.1:$($cc.Https)/login"
-        '信众登记 · Member submission' = 'http://{0}:{1}/s/' -f $memberAddress, $cc.Http
     }
+    if ($MemberSlug) { $links['信众登记 · Member submission'] = "$MemberOrigin/s/$MemberSlug" }
+    $links
 }
 
 function Write-TdsLauncher($Paths, $Links, $Network, $Ports) {
-    $memberUrl = @($Links.Values)[-1]
+    $memberUrl = $Links['信众登记 · Member submission']
+    $memberPath = ([uri]$memberUrl).AbsolutePath
     $vendor = Join-Path (Get-TdsAppPath $Paths 'check-collect') 'vendor/autoload.php'
     $qr = (Invoke-TdsNative $Paths.Php @((Join-Path $PSScriptRoot 'member-qr.php'), $vendor, $memberUrl) (
         Get-TdsPhpEnvironment $Paths)) -join [Environment]::NewLine
@@ -825,7 +864,7 @@ function Write-TdsLauncher($Paths, $Links, $Network, $Ports) {
     $lanRows = foreach ($entry in $Network) {
         $label = [Net.WebUtility]::HtmlEncode($entry.Interface)
         $kiosk = 'https://{0}:{1}/kiosk' -f $entry.Address, $Ports['service-desk'].Https
-        $member = 'http://{0}:{1}/s/' -f $entry.Address, $Ports['check-collect'].Http
+        $member = 'http://{0}:{1}{2}' -f $entry.Address, $Ports['check-collect'].Http, $memberPath
         "<li>$label ($($entry.Address)) · <a href=""$kiosk"">访客屏 · Visitor kiosk</a> · <a href=""$member"">信众登记 · Member submission</a></li>"
     }
     $lanSection = if ($lanRows) { "<h2>局域网地址 · LAN addresses</h2><ul>$($lanRows -join '')</ul>" }

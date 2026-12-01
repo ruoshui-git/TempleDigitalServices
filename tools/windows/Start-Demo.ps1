@@ -6,6 +6,7 @@ param(
     [Parameter(ParameterSetName = 'Start')][switch]$LoopbackOnly,
     [Parameter(ParameterSetName = 'Start')][switch]$NoOpen,
     [Parameter(ParameterSetName = 'Start')][string]$LanAddress,
+    [Parameter(ParameterSetName = 'Start')][string]$MemberOrigin = $env:TDS_MEMBER_ORIGIN,
     [Parameter(Mandatory, ParameterSetName = 'Configure')][switch]$ConfigureFirewall,
     [Parameter(Mandatory, ParameterSetName = 'Remove')][switch]$RemoveFirewall
 )
@@ -26,7 +27,9 @@ $plan = @(Get-TdsFirewallPlan $paths $network $ports $PortBase)
 if ($LanAddress -and $LanAddress -notin @($network | Select-Object -ExpandProperty Address)) {
     throw '-LanAddress must match an eligible Wi-Fi or Hyper-V Default Switch IPv4 address.'
 }
-$links = Get-TdsLauncherLinks $network $ports $LanAddress
+if (!$ConfigureFirewall) {
+    $memberEnvironment = Get-TdsMemberEnvironment $network $ports['check-collect'] $LanAddress $MemberOrigin
+}
 
 if ($WhatIfPreference) {
     Write-Host "Data root: $($paths.Home)"
@@ -36,10 +39,15 @@ if ($WhatIfPreference) {
     foreach ($app in $paths.Apps) {
         Write-Host "$app HTTP $($ports[$app].Http), HTTPS $($ports[$app].Https)"
     }
+    Write-Host "Mock external form HTTPS $($ports['service-desk'].Mock)"
     foreach ($entry in $plan) {
         Write-Host "Firewall: $($entry.InterfaceAlias) [$($entry.Profile)] $($entry.RemoteAddress) -> $($entry.LocalAddress) TCP $($entry.LocalPort -join ', ')"
     }
-    foreach ($label in $links.Keys) { Write-Host "$label  $($links[$label])" }
+    if (!$ConfigureFirewall) {
+        $links = Get-TdsLauncherLinks $network $ports $LanAddress
+        foreach ($label in $links.Keys) { Write-Host "$label  $($links[$label])" }
+        Write-Host "Member origin: $($memberEnvironment.TDS_MEMBER_ORIGIN)"
+    }
     return
 }
 
@@ -70,7 +78,7 @@ try {
     $memory = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory * 1KB
     if ($memory -lt 3GB) { Write-Warning 'Less than 3 GB of RAM is free.' }
     elseif ($memory -lt 5GB) { Write-Warning 'Less than 5 GB of RAM is free. Allow 5 GB when also using the kiosk VM.' }
-    $wanted = @($ports.Values | ForEach-Object { $_.Http; $_.Https })
+    $wanted = @(Get-TdsListenerPorts $ports)
     $occupied = @(Get-NetTCPConnection -State Listen | Where-Object LocalPort -In $wanted)
     if ($occupied.Count) { throw "Demo ports already in use: $(($occupied.LocalPort | Sort-Object -Unique) -join ', ')." }
 
@@ -95,19 +103,31 @@ try {
     }
     Assert-TdsPrivateTree $paths.Caddy
 
+    $ccEnvironment = Get-TdsAppEnvironment $paths (Join-Path $paths.Data 'check-collect')
+    $ccEnvironment += $memberEnvironment
+    $ccEnvironment.APP_URL = "https://127.0.0.1:$($ports['check-collect'].Https)"
+    $slug = Get-TdsDemoMemberSlug $paths $ccEnvironment
+    $links = Get-TdsLauncherLinks $network $ports $LanAddress $ccEnvironment.TDS_MEMBER_ORIGIN $slug
+
     Assert-TdsNoReparsePoints $paths.Logs
     New-Item -ItemType Directory -Force -Path $paths.Logs | Out-Null
     try {
         foreach ($app in $paths.Apps) {
             $appPorts = $ports[$app]
             $config = New-TdsCaddyfile $paths $app $appPorts $addresses
-            $environment = Get-TdsAppEnvironment $paths (Join-Path $paths.Data $app)
-            $environment.APP_URL = "https://127.0.0.1:$($appPorts.Https)"
-            $environment.LARAVEL_PDF_CHROME_BINARY = $chrome.Replace('\', '/')
             if ($app -eq 'check-collect') {
-                $environment.TDS_MEMBER_ORIGINS = (@(Get-TdsOrigins $addresses 'http' $appPorts.Http) +
-                    @(Get-TdsOrigins $addresses 'https' $appPorts.Https)) -join ','
+                $environment = $ccEnvironment
+                $environment.PHP_INI_SCAN_DIR = Join-Path (Get-TdsAppPath $paths $app) 'config'
+            } else {
+                $environment = Get-TdsAppEnvironment $paths (Join-Path $paths.Data $app)
+                $environment.APP_URL = "https://127.0.0.1:$($appPorts.Https)"
+                $kioskAddress = ([uri]$links['访客屏 · Visitor kiosk']).Host
+                $environment.TDS_MOCK_FORM_ORIGIN = "https://${kioskAddress}:$($appPorts.Mock)"
+                $environment.TDS_KIOSK_ORIGINS = (Get-TdsOrigins $addresses 'https' $appPorts.Https) -join ','
+                $environment.TDS_KIOSK_FRAME_ORIGINS = (@($environment.TDS_MOCK_FORM_ORIGIN) +
+                    @($env:TDS_KIOSK_FRAME_ORIGINS -split ',' | Where-Object { $_ })) -join ','
             }
+            $environment.LARAVEL_PDF_CHROME_BINARY = $chrome.Replace('\', '/')
             Start-TdsServer $paths $app $config $environment
         }
         foreach ($app in $paths.Apps) {

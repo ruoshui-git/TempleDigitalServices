@@ -1,7 +1,25 @@
+import type { ManualAssetRef } from '../../../../../docs/project/contracts/contracts';
 import { csrfHeaders } from '@/lib/csrf';
 
 export type {
+    CompleteExternal,
     ConsolePage,
+    DocumentSummary,
+    ExternalApp,
+    ExternalAppCreate,
+    ExternalAppEdit,
+    ExternalAppSetting,
+    ExternalLaunch,
+    ExternalScreen,
+    ExternalWrite,
+    Page,
+    RegistrationDraft,
+    RegistrationFields,
+    SessionEvent,
+    SessionPage,
+    SessionHistoryPage,
+    SessionSummary,
+    ViewScreen,
     DraftSnapshot,
     DraftValue,
     KioskActive,
@@ -16,6 +34,11 @@ export type {
     Workstation,
     WorkstationResult,
 } from '../../../../../docs/project/contracts/contracts';
+
+export function kioskDocumentUrl(asset: ManualAssetRef, generation: number) {
+    const slot = asset.mime === 'application/pdf' ? 'reviewed_pdf' : 'image';
+    return `/kiosk/documents/${asset.document_public_id}/files/${slot}?generation=${generation}`;
+}
 
 export class DeskRequestError extends Error {
     constructor(
@@ -47,6 +70,7 @@ export async function deskRequest(
         credentials: 'same-origin',
         signal: options.signal,
         headers: {
+            'X-Requested-With': 'XMLHttpRequest',
             Accept: 'application/json',
             ...(options.method ? csrfHeaders() : {}),
             ...(options.data === undefined

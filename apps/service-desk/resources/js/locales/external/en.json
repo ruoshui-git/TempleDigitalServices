@@ -1,0 +1,42 @@
+{
+    "settings": "External forms",
+    "add": "Add external form",
+    "edit": "Edit {name}",
+    "key": "Application key",
+    "nameZh": "Chinese name",
+    "nameEn": "English name",
+    "displayMode": "Display mode",
+    "availability": "Availability",
+    "note": "Note",
+    "url": "Form URL",
+    "origin": "Approved origin",
+    "save": "Save settings",
+    "viewOnly": "View only",
+    "liveConfiguration": "The live link is configured through TDS_CHMEETINGS_URL. Display is limited to the embedded view.",
+    "mockConfiguration": "Leave the address fields blank to use the configured demo listener.",
+    "none": "No external forms are configured.",
+    "noneActive": "No external forms are active.",
+    "selectApp": "Approved external form",
+    "present": "Open form on visitor kiosk",
+    "launch": "Open form",
+    "requestReturn": "Request return to Service Desk",
+    "returnPending": "The form was opened. Ask the employee to return to Service Desk.",
+    "returnRequested": "The visitor has requested to return.",
+    "phase": {
+        "ready": "Ready to open on the visitor kiosk.",
+        "return_pending": "Opened on the visitor kiosk."
+    },
+    "markCompleted": "Mark mock form completed",
+    "completed": "Mock form completion recorded.",
+    "veyon": "Veyon assistance",
+    "veyonHelp": "If the visitor kiosk navigates away from Service Desk, select the kiosk in Veyon Master and run the following action.",
+    "status": {
+        "active": "Active",
+        "blocked": "Blocked"
+    },
+    "mode": {
+        "iframe": "Embedded form",
+        "top_level": "Full-page form"
+    },
+    "visitorReturnRequested": "You’ve requested to return to Service Desk. Please wait."
+}

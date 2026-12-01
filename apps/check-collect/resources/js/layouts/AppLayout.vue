@@ -17,7 +17,11 @@ const page = usePage();
                 <template v-if="page.props.auth.user">
                     <Button as-child variant="ghost"
                         ><Link :href="dashboard()">{{
-                            $t('dashboard')
+                            $t(
+                                page.props.auth.user.role === 'secretary'
+                                    ? 'secretary.title'
+                                    : 'dashboard',
+                            )
                         }}</Link></Button
                     >
                     <Button as-child variant="ghost"

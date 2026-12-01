@@ -11,7 +11,6 @@ use App\Support\IdempotencyAccess;
 use App\Support\IdempotencyOutcome;
 use App\Support\Tx;
 use Illuminate\Http\Request;
-use Illuminate\Validation\ValidationException;
 use LogicException;
 use stdClass;
 
@@ -92,31 +91,26 @@ final class KioskProtocol
         $input = DeskJson::read($request);
         ScreenInput::response($input);
 
-        $authorize = static function () use ($request, $station, $screenId, $session): IdempotencyAccess {
+        $currentScreen = static function () use ($request, $station, $screenId, $session): array {
             $current = Devices::resolve($request->cookie(Devices::COOKIE), $station->id);
             $active = self::current($current, $screenId);
             if ($active->generation !== $session->generation) {
                 throw new DeskError('E-STALE-SCREEN', DeskState::kiosk($current));
             }
 
+            return [$current, $active];
+        };
+        $authorize = static function () use ($currentScreen): IdempotencyAccess {
+            $currentScreen();
+
             return IdempotencyAccess::Write;
         };
 
-        // The guided slice owns registration/signature mutations. Reject those
-        // inputs before reserving a lease or passing any signature bytes to it.
-        if ($input->origin === 'guided') {
-            $key = $request->header('Idempotency-Key');
-            if ($key === null || preg_match('/\A[A-Za-z0-9_-]{16,64}\z/', $key) !== 1) {
-                throw ValidationException::withMessages(['Idempotency-Key' => __('idempotency.invalid_key')]);
-            }
-
-            return Tx::write(static function () use ($request, $station, $screenId, $input): never {
-                $current = Devices::resolve($request->cookie(Devices::COOKIE), $station->id);
-                $active = self::current($current, $screenId);
-                GuidedResponse::validate($current, $active, $input);
-
-                throw new DeskError('E-TRANSITION', DeskState::active($active));
-            });
+        $ink = null;
+        if ($input->action === 'sign') {
+            $ink = SignaturePng::decode($input->signature_png);
+            unset($input->signature_png);
+            $input->signature_sha256 = hash('sha256', $ink);
         }
 
         $reservation = Idempotency::reserve(
@@ -132,23 +126,63 @@ final class KioskProtocol
             $authorize,
         );
 
-        $outcome = $reservation->outcome ?? Idempotency::mutate($reservation, static function () use (
+        $outcome =
+            $reservation->outcome
+            ?? (
+                $ink === null
+                    ? Idempotency::mutate($reservation, static function () use (
+                        $currentScreen,
+                        $input,
+                        $screenId,
+                    ): IdempotencyOutcome {
+                        [$current, $active] = $currentScreen();
+                        if ($input->origin === 'manual') {
+                            return self::record($active, $current, $screenId, $input);
+                        }
+                        $registration = GuidedResponse::eligible($current, $active, $input);
+                        if ($registration instanceof IdempotencyOutcome) {
+                            return $registration;
+                        }
+
+                        return GuidedResponse::record(
+                            $current,
+                            $active,
+                            $registration,
+                            $input,
+                            GuidedResponse::apply($registration, $input),
+                        );
+                    })
+                    : app(SignAgreement::class)->sign($request, $reservation, $currentScreen, $input, $ink)
+            );
+
+        return self::responseState(
             $request,
             $station,
-            $input,
+            $session->generation,
             $screenId,
-        ): IdempotencyOutcome {
-            $current = Devices::resolve($request->cookie(Devices::COOKIE), $station->id);
+            $outcome,
+            $reservation->outcome !== null,
+        );
+    }
 
-            return self::record(self::current($current, $screenId), $current, $screenId, $input);
-        });
-
+    /** @return array<string, mixed> */
+    // The replay distinction is required to authorize the correct screen before responding.
+    // @mago-expect lint:excessive-parameter-list
+    private static function responseState(
+        Request $request,
+        Workstation $station,
+        int $generation,
+        string $screenId,
+        IdempotencyOutcome $outcome,
+        bool $replay,
+    ): array {
         $current = Devices::resolve($request->cookie(Devices::COOKIE), $station->id);
         $state = self::snapshot($request->cookie(Devices::COOKIE), $current);
+        $resultScreen = !$replay ? $outcome->reference->next_screen_id ?? $screenId : $screenId;
         if (
-            $state['generation'] !== $session->generation
+            $state['generation'] !== $generation
             || !$state['screen'] instanceof stdClass
-            || $state['screen']->screen_id !== $screenId
+            || $state['screen']->screen_id !== $resultScreen
         ) {
             throw new DeskError('E-STALE-SCREEN', $state);
         }

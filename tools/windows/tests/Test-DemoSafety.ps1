@@ -193,12 +193,36 @@ try {
             [pscustomobject]@{ Kind = 'DefaultSwitch'; Index = 3; Interface = 'vEthernet (Default Switch)'; Address = '203.0.113.4'; PrefixLength = 26 }
         )
         $ports = Get-TdsPorts 8350
+        Assert-True ((Get-TdsPorts 8110)['service-desk'].Mock -eq 8112) 'default mock listener uses the reserved static port'
+        Assert-True ($ports['service-desk'].Mock -eq 8352) 'mock listener follows alternate port base'
+        $rendered = Get-Content -Raw (New-TdsCaddyfile $p 'service-desk' $ports['service-desk'] @('127.0.0.1', '203.0.113.4'))
+        Assert-True ($rendered.Contains('https://127.0.0.1:8352, https://203.0.113.4:8352') -and
+            $rendered.Contains("frame-ancestors https://127.0.0.1:8351 https://203.0.113.4:8351")) 'Windows Caddy renders the isolated mock and its exact kiosk ancestor origins'
+        $rendered = Get-Content -Raw (New-TdsCaddyfile $p 'check-collect' $ports['check-collect'] @('127.0.0.1', '198.51.100.3'))
+        Assert-True ($rendered.Contains('https://127.0.0.1:8361, https://198.51.100.3:8361') -and
+            $rendered.Contains('http://127.0.0.1:8360, http://198.51.100.3:8360') -and
+            [regex]::Matches($rendered, 'import member_body_limits').Count -eq 2 -and
+            $rendered.Contains('import bounded_body 1MiB') -and $rendered.Contains('import bounded_body 9MiB')) 'Windows Caddy renders member body limits for both listeners'
         $rules = @(Get-TdsFirewallPlan $p $network $ports 8350)
+        Assert-True (@($rules | Where-Object { 8352 -notin $_.LocalPort }).Count -eq 0) 'mock port follows existing scoped firewall rules'
         Assert-True (($rules.Profile -join ';') -eq 'Private;Private,Domain;Public') 'firewall profiles follow D-014'
         Assert-True ($rules[2].RemoteAddress -eq '203.0.113.0/26' -and $rules[2].LocalAddress -eq '203.0.113.4') 'Public rule has host and subnet scopes'
-        $links = @( (Get-TdsLauncherLinks $network $ports '198.51.100.3').Values )
-        Assert-True ($links[1] -eq 'https://198.51.100.3:8351/kiosk' -and
-            $links[-1] -eq 'http://198.51.100.3:8360/s/') 'LAN selection changes the primary kiosk and member URLs'
+        $ccPorts = $ports['check-collect']
+        $member = Get-TdsMemberEnvironment $network $ccPorts '198.51.100.3'
+        Assert-True ($member.TDS_MEMBER_ORIGIN -ceq 'http://198.51.100.3:8360' -and
+            $member.TDS_MEMBER_ORIGIN -cin ($member.TDS_MEMBER_ORIGINS -split ',') -and
+            'https://127.0.0.1:8361' -cin ($member.TDS_MEMBER_ORIGINS -split ',')) 'selected LAN member origin and loopback HTTPS are allowed together'
+        $links = Get-TdsLauncherLinks $network $ports '198.51.100.3' $member.TDS_MEMBER_ORIGIN 'demoabc234'
+        Assert-True ($links['访客屏 · Visitor kiosk'] -ceq 'https://198.51.100.3:8351/kiosk' -and
+            $links['信众登记 · Member submission'] -ceq 'http://198.51.100.3:8360/s/demoabc234' -and
+            $links['收集员工作台 · Collector workspace'] -ceq 'https://127.0.0.1:8361/login') 'LAN member and kiosk links coexist with loopback staff links'
+        $member = Get-TdsMemberEnvironment $network $ccPorts '' 'https://198.51.100.3:8361'
+        Assert-True ($member.TDS_MEMBER_ORIGIN -ceq 'https://198.51.100.3:8361') 'explicit member origin can select a bound HTTPS listener'
+        foreach ($invalid in 'http://198.51.100.3:8361', 'http://198.51.100.99:8360', 'http://198.51.100.3:8360/s/', 'http://user@198.51.100.3:8360') {
+            Assert-Denied { Get-TdsMemberEnvironment $network $ccPorts '' $invalid } 'enabled Check Collect listener' 'invalid configured member origin rejected'
+        }
+        Assert-Denied { Get-TdsMemberEnvironment @() $ccPorts '' 'http://198.51.100.3:8360' } 'enabled Check Collect listener' 'loopback-only mode rejects a LAN member origin'
+        Assert-True ((Get-TdsMemberEnvironment @() $ccPorts).TDS_MEMBER_ORIGIN -ceq 'http://127.0.0.1:8360') 'loopback-only mode selects the local member origin'
         $network[2].Interface = 'Unrelated adapter'
         Assert-Denied { Get-TdsFirewallPlan $p $network $ports 8350 } 'Unexpected' 'Public rule denied on another adapter'
         $network[2].Interface = 'vEthernet (Default Switch)'
@@ -224,6 +248,24 @@ try {
         Assert-True ($fixture.Rules.Count -eq 4 -and
             @($fixture.Rules.Values | Where-Object Group -eq (Get-TdsFirewallGroup $other 8350)).Count -eq 3 -and
             $fixture.Rules.ContainsKey('TDS-Demo-8350-2')) 'firewall removal is root-scoped for current and legacy rules'
+    } $paths
+
+    & $module {
+        param($p)
+        function Invoke-TdsNative($File, $Arguments, $Environment, $WorkingDirectory) {
+            if (($Arguments -join ' ') -cne 'artisan tds:demo-member-slug --no-ansi' -or
+                $WorkingDirectory -cne (Get-TdsAppPath $p 'check-collect') -or
+                $Environment.TDS_MEMBER_ORIGIN -cne 'http://198.51.100.3:8360') {
+                throw 'Unexpected slug command inputs.'
+            }
+            $Environment.TestSlug
+        }
+        $environment = @{ TDS_MEMBER_ORIGIN = 'http://198.51.100.3:8360'; TestSlug = 'demoabc234' }
+        Assert-True ((Get-TdsDemoMemberSlug $p $environment) -ceq 'demoabc234') 'launcher consumes the app active location slug'
+        $environment.TestSlug = @('demoabc234', 'extra stdout')
+        Assert-Denied { Get-TdsDemoMemberSlug $p $environment } 'valid active collection location slug' 'extra slug-command output rejected'
+        $environment.TestSlug = '../../login'
+        Assert-Denied { Get-TdsDemoMemberSlug $p $environment } 'valid active collection location slug' 'unsafe slug rejected'
     } $paths
 
     & $module {

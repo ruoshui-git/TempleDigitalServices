@@ -1,7 +1,16 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import {
+    computed,
+    onBeforeUnmount,
+    onMounted,
+    ref,
+    shallowRef,
+    watch,
+} from 'vue';
 import { useI18n } from 'vue-i18n';
 import { AppShell } from '@tds/design';
+import ExternalKiosk from '@/components/desk/ExternalKiosk.vue';
+import GuidedKiosk from '@/components/desk/guided/GuidedKiosk.vue';
 import KioskFile from '@/components/desk/KioskFile.vue';
 import ScreenContent from '@/components/desk/ScreenContent.vue';
 import { Button } from '@/components/ui/button';
@@ -12,8 +21,15 @@ import {
     deskActionKey,
     DeskRequestError,
     deskRequest,
+    kioskDocumentUrl,
 } from '@/lib/desk';
-import type { KioskInput, KioskState } from '@/lib/desk';
+import type {
+    ExternalLaunch,
+    ExternalWrite,
+    KioskActive,
+    KioskInput,
+    KioskState,
+} from '@/lib/desk';
 
 const { t, locale } = useI18n();
 const state = shallowRef<KioskState | null>(null);
@@ -25,6 +41,7 @@ const phone = ref('');
 const saved = ref(false);
 const busy = ref(false);
 const message = ref('');
+const iframeUrl = ref<string | null>(null);
 const screen = computed(() => state.value?.screen);
 const manualInfo = computed(() => {
     const value = screen.value;
@@ -66,6 +83,7 @@ function resetInput() {
     saved.value = false;
     busy.value = false;
     message.value = '';
+    iframeUrl.value = null;
 }
 
 function clearState() {
@@ -171,7 +189,8 @@ function suspend() {
 }
 
 function revalidate() {
-    clearState();
+    if (iframeUrl.value) etag = null;
+    else clearState();
     status.value = 'checking';
     lastSuccess = performance.now();
     if (document.visibilityState === 'hidden') poll.pause();
@@ -356,6 +375,66 @@ async function answer(
     }
 }
 
+function acceptGuided(result: KioskActive) {
+    etag = null;
+    accept(result);
+    poll.restart();
+}
+
+async function externalAction(action: 'launch' | 'return-request') {
+    const current = state.value;
+    if (
+        !current ||
+        !('revision' in current) ||
+        current.screen.type !== 'external_app' ||
+        busy.value
+    )
+        return;
+
+    const version = epoch;
+    const signal = writes.signal;
+    const data: ExternalWrite = { expected_revision: current.revision };
+    busy.value = true;
+    message.value = '';
+    try {
+        const response = await deskRequest(
+            `/kiosk/screens/${current.screen.screen_id}/external-${action}`,
+            { method: 'POST', data, signal },
+        );
+        const result: ExternalLaunch | KioskActive = await response.json();
+        if (version !== epoch) return;
+        const next = 'result' in result ? result.state : result;
+        accept(next);
+        etag = null;
+        poll.restart();
+        if ('result' in result && result.result === 'launch') {
+            if (result.mode === 'top_level')
+                window.location.replace(result.url);
+            else iframeUrl.value = result.url;
+        }
+    } catch (error) {
+        if (version === epoch) handleWriteError(error);
+    } finally {
+        if (version === epoch) busy.value = false;
+    }
+}
+
+watch(
+    () => {
+        const current = screen.value;
+        return status.value === 'ready' &&
+            current?.type === 'external_app' &&
+            current.payload.phase === 'ready' &&
+            !current.payload.return_requested
+            ? current.screen_id
+            : null;
+    },
+    (id) => {
+        if (id) void externalAction('launch');
+    },
+    { flush: 'post' },
+);
+
 function toggleLocale() {
     locale.value = locale.value === 'en' ? 'zh-CN' : 'en';
     document.documentElement.lang = locale.value;
@@ -395,7 +474,7 @@ onBeforeUnmount(() => {
         product-english="Service Desk"
     >
         <template #status>
-            <span v-if="status !== 'ready'">{{
+            <span v-if="status === 'unpaired' || status === 'checking'">{{
                 t('desk.connection.' + status)
             }}</span>
             <Button
@@ -412,11 +491,11 @@ onBeforeUnmount(() => {
 
         <div
             v-if="status === 'blank'"
-            class="fixed inset-0 z-50 bg-background"
+            class="fixed inset-0 z-50 grid place-items-center bg-background p-6 text-center"
             data-testid="heartbeat-blank"
             role="status"
         >
-            <span class="sr-only">{{ t('desk.connection.blank') }}</span>
+            <p>{{ t('desk.connection.blank') }}</p>
         </div>
         <div
             v-else
@@ -450,15 +529,33 @@ onBeforeUnmount(() => {
             </form>
             <div
                 v-else-if="screen && state"
+                v-show="status === 'ready'"
                 :key="`${workstation}:${state.generation}:${screen.screen_id}`"
                 class="w-full text-center"
             >
                 <h1 v-if="saved">{{ t('desk.responseSaved') }}</h1>
+                <GuidedKiosk
+                    v-else-if="
+                        screen.origin === 'guided' && 'revision' in state
+                    "
+                    :screen="screen"
+                    :state="state"
+                    @answered="acceptGuided"
+                    @invalidated="handleWriteError"
+                />
+                <ExternalKiosk
+                    v-else-if="screen.type === 'external_app'"
+                    :screen="screen"
+                    :iframe-url="iframeUrl"
+                    :busy="busy"
+                    @launch="externalAction('launch')"
+                    @return="externalAction('return-request')"
+                />
                 <ScreenContent v-else :screen="screen">
                     <KioskFile
                         v-if="file"
                         :asset="file"
-                        :generation="state.generation"
+                        :url="kioskDocumentUrl(file, state.generation)"
                         :title="t('desk.screens.document')"
                     />
                     <form

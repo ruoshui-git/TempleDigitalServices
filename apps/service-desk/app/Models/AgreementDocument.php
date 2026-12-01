@@ -18,6 +18,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property int $reviewed_pages
  * @property string|null $signed_pdf_path
  * @property string|null $signed_sha256
+ * @property string|null $certificate
  * @property string $prepared_at
  */
 final class AgreementDocument extends Model

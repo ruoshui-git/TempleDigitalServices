@@ -52,27 +52,24 @@ final class SessionRecords
     public static function close(
         User $actor,
         ServiceSession $session,
-        string $reason,
+        ?string $reason,
         ?string $reasonCode,
-        string $auditAction = 'session.end',
+        string $action = 'session.end',
     ): void {
         $registration = self::openRegistration($session);
         if ($registration !== null) {
-            AgreementDocument::query()
-                ->where('registration_id', $registration->id)
-                ->where('status', AgreementStatus::Prepared->value)
-                ->update(['status' => AgreementStatus::Superseded->value]);
-            $registration->state = RegistrationState::Cancelled;
-            $registration->ended_at = DeskState::now();
-            $registration->paused = false;
-            $registration->paused_payload = null;
+            self::cancelRegistration($registration);
             $registration->revision++;
             $registration->save();
             self::registrationEvent($actor, $session, $registration);
         }
 
         $session->status = ServiceSessionStatus::Ended;
-        $session->end_reason = $reason;
+        $session->end_reason = match ($action) {
+            'workstation.reset' => 'reset',
+            'session.takeover' => 'takeover',
+            default => 'ended',
+        };
         $session->ended_at = DeskState::now();
         $session->revision++;
         $session->save();
@@ -80,8 +77,28 @@ final class SessionRecords
         SessionEvents::record($session, $actor, 'session.ended', [
             'generation' => $session->generation,
             'reason_code' => $reasonCode,
+            ...($action === 'session.end' && $reason !== null ? ['reason' => $reason] : []),
         ]);
-        self::audit($actor, $session, $auditAction, $reasonCode);
+        if ($action !== 'session.end') {
+            SessionEvents::record($session, $actor, $action, [
+                'generation' => $session->generation + (int) ($action === 'workstation.reset'),
+                'reason_code' => $reasonCode,
+                'reason' => $reason,
+            ]);
+        }
+        self::audit($actor, $session, $action === 'workstation.reset' ? 'session.end' : $action, $reasonCode);
+    }
+
+    public static function cancelRegistration(Registration $registration): void
+    {
+        AgreementDocument::query()
+            ->where('registration_id', $registration->id)
+            ->where('status', AgreementStatus::Prepared->value)
+            ->update(['status' => AgreementStatus::Superseded->value]);
+        $registration->state = RegistrationState::Cancelled;
+        $registration->ended_at = DeskState::now();
+        $registration->paused = false;
+        $registration->paused_payload = null;
     }
 
     public static function openRegistration(ServiceSession $session): ?Registration
@@ -92,8 +109,11 @@ final class SessionRecords
             ->first();
     }
 
-    public static function registrationEvent(User $actor, ServiceSession $session, Registration $registration): void
-    {
+    public static function registrationEvent(
+        User|Workstation $actor,
+        ServiceSession $session,
+        Registration $registration,
+    ): void {
         SessionEvents::record($session, $actor, 'registration.transition', [
             'registration_public_id' => $registration->public_id,
             'state' => $registration->state->value,
@@ -119,5 +139,21 @@ final class SessionRecords
             ],
             $reason,
         );
+    }
+
+    /** @return array<string, mixed> */
+    public static function summary(ServiceSession $session): array
+    {
+        return [
+            'public_id' => $session->public_id,
+            'workstation_public_id' => $session->workstation->public_id,
+            'employee_public_id' => strtoupper($session->employee->public_id),
+            'generation' => $session->generation,
+            'status' => $session->status->value,
+            'revision' => $session->revision,
+            'started_at' => $session->started_at,
+            'ended_at' => $session->ended_at,
+            'end_reason' => $session->end_reason,
+        ];
     }
 }

@@ -1,0 +1,70 @@
+body {
+    margin: 0;
+    background: var(--tds-bg);
+    color: var(--tds-text);
+    font: var(--tds-body-size) / var(--tds-body-leading) var(--tds-font-sans);
+}
+
+main {
+    max-width: 36rem;
+    margin: 1.5rem auto;
+    padding: 1.5rem;
+}
+
+h1 {
+    margin: 0 0 0.5rem;
+    font-size: var(--tds-h1-size);
+}
+
+fieldset {
+    margin: 1.25rem 0;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--tds-border);
+    border-radius: var(--tds-radius-panel);
+    background: var(--tds-surface);
+}
+
+label {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    min-height: var(--tds-target);
+}
+
+input {
+    inline-size: var(--tds-target);
+    block-size: var(--tds-target);
+    margin: 0;
+    font: inherit;
+    accent-color: var(--tds-primary);
+}
+
+button {
+    min-inline-size: var(--tds-target);
+    min-height: var(--tds-target);
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--tds-border);
+    border-radius: var(--tds-radius-control);
+    background: var(--tds-primary);
+    color: var(--tds-surface);
+    font: inherit;
+    cursor: pointer;
+}
+
+.language {
+    float: inline-end;
+    background: var(--tds-surface);
+    color: var(--tds-text);
+}
+
+:focus-visible {
+    outline: 3px solid var(--tds-focus);
+    outline-offset: 2px;
+}
+
+#completion {
+    padding: 1rem;
+    border-radius: var(--tds-radius-panel);
+    background: var(--tds-success-tint);
+    color: var(--tds-success);
+}

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>外部表单演示</title>
+        <link rel="stylesheet" href="/tokens.css">
+        <link rel="stylesheet" href="/mock-form.css">
+        <script src="/mock-form.js" defer></script>
+    </head>
+    <body data-tds-audience="kiosk">
+        <main>
+            <button id="language" class="language" type="button" lang="en">English</button>
+            <h1 data-copy="title">外部表单演示</h1>
+            <p data-copy="description">请选择一个虚构的活动场次，体验表单填写。</p>
+            <form id="mock-form">
+                <fieldset>
+                    <legend data-copy="legend">活动场次</legend>
+                    <label>
+                        <input type="radio" name="session" value="morning" required>
+                        <span data-copy="morning">上午场</span>
+                    </label>
+                    <label>
+                        <input type="radio" name="session" value="afternoon" required>
+                        <span data-copy="afternoon">下午场</span>
+                    </label>
+                </fieldset>
+                <button type="submit" data-copy="finish" disabled>完成演示</button>
+            </form>
+            <p id="completion" role="status" tabindex="-1" data-copy="complete" hidden>演示已完成。请返回服务台。</p>
+        </main>
+    </body>
+</html>

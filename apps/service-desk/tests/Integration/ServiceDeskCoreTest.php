@@ -300,7 +300,7 @@ final class ServiceDeskCoreTest extends FileBackedSqliteTestCase
         $this
             ->getJson($session . '/state')
             ->assertOk()
-            ->assertJsonPath('session.end_reason', 'Sample handover')
+            ->assertJsonPath('session.end_reason', 'takeover')
             ->assertJsonPath('session.revision', 2);
         self::assertDatabaseHas('audit_events', ['action' => 'session.takeover', 'reason' => 'admin_intervention']);
         self::assertStringNotContainsString('Sample handover', json_encode(
@@ -683,6 +683,107 @@ final class ServiceDeskCoreTest extends FileBackedSqliteTestCase
             'reason' => null,
         ])->assertOk();
         $this->getJson($url, ['Range' => 'bytes=0-2', 'If-None-Match' => '*'])->assertNotFound();
+    }
+
+    public function test_staff_manual_assets_require_owner_or_admin_current_approved_snapshot_and_exact_slot(): void
+    {
+        $owner = User::factory()->create();
+        $other = User::factory()->create();
+        $admin = User::factory()->create(['role' => StaffRole::Admin]);
+        $this->station(self::OTHER);
+        $unrelated = $this->open($owner, self::OTHER);
+        $session = $this->open($owner, self::STATION);
+        $path = self::ORIGIN . '/console/sessions/' . $session['session']['public_id'];
+        $assets = $path . '/assets/';
+        $pdf = '%PDF fictional manual';
+        $image = 'fictional image bytes';
+        Storage::fake('local');
+        Storage::disk('local')->put('manual/sample.pdf', $pdf);
+        Storage::disk('local')->put('manual/sample.png', $image);
+        DB::table('manual_assets')->insert([
+            [
+                'public_id' => self::ASSET,
+                'path' => 'manual/sample.pdf',
+                'sha256' => hash('sha256', $pdf),
+                'mime' => 'application/pdf',
+                'pages' => 1,
+            ],
+            [
+                'public_id' => self::OTHER,
+                'path' => 'manual/sample.png',
+                'sha256' => hash('sha256', $image),
+                'mime' => 'image/png',
+                'pages' => null,
+            ],
+        ]);
+        $this->get($assets . 'reviewed_pdf')->assertNotFound();
+        $shown = $this
+            ->present($session, 'document', [
+                'document_public_id' => self::ASSET,
+                'title' => ['zh' => '演示 PDF', 'en' => 'Sample PDF'],
+            ])
+            ->assertOk()
+            ->json();
+
+        $range = ['Range' => 'bytes=0-3'];
+        self::assertSame(
+            '%PDF',
+            $this
+                ->get($assets . 'reviewed_pdf', $range)
+                ->assertStatus(206)
+                ->assertHeader('Cache-Control', 'no-store, private')
+                ->streamedContent(),
+        );
+        $this->get($assets . 'reviewed_pdf', ['Range' => 'bytes=9000-'])->assertStatus(416);
+        $this->get($assets . 'image')->assertNotFound();
+        $this->get($assets . 'signed_pdf')->assertNotFound();
+        $this->get(
+            self::ORIGIN . '/console/sessions/' . $unrelated['session']['public_id'] . '/assets/reviewed_pdf',
+        )->assertNotFound();
+
+        $this
+            ->actingAs($other)
+            ->get($assets . 'reviewed_pdf', $range)
+            ->assertNotFound();
+        Auth::forgetGuards();
+        $this
+            ->withCookie(Devices::COOKIE, $this->device(self::STATION))
+            ->get($assets . 'reviewed_pdf', $range)
+            ->assertNotFound();
+        $this->actingAs($admin);
+        self::assertSame(
+            $pdf,
+            $this
+                ->get($assets . 'reviewed_pdf')
+                ->assertOk()
+                ->assertHeader('Content-Type', 'application/pdf')
+                ->streamedContent(),
+        );
+
+        $this->actingAs($owner);
+        $next = $this
+            ->present($shown, 'document', [
+                'document_public_id' => self::OTHER,
+                'title' => ['zh' => '演示图片', 'en' => 'Sample image'],
+            ])
+            ->assertOk()
+            ->json();
+        $this->get($assets . 'reviewed_pdf')->assertNotFound();
+        self::assertSame(
+            $image,
+            $this
+                ->get($assets . 'image')
+                ->assertOk()
+                ->assertHeader('Content-Type', 'image/png')
+                ->streamedContent(),
+        );
+        $this->postJson($path . '/end', [
+            'expected_revision' => $next['session']['revision'],
+            'reason' => null,
+        ])->assertOk();
+        $this->get($assets . 'image')->assertOk();
+        DB::table('manual_assets')->where('public_id', self::OTHER)->delete();
+        $this->get($assets . 'image')->assertNotFound();
     }
 
     /** @return array<string, mixed> */

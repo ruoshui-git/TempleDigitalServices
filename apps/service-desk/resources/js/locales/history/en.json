@@ -1,0 +1,120 @@
+{
+    "title": "Session history",
+    "details": "Session details",
+    "timeline": "Session timeline",
+    "viewTimeline": "View session timeline",
+    "lastScreen": "Visitor kiosk preview",
+    "documents": "Agreement documents",
+    "noDocuments": "This session has no agreement documents.",
+    "noSessions": "No sessions match these filters.",
+    "noEvents": "No events match these filters.",
+    "sessionId": "Session ID",
+    "employeeId": "Employee ID",
+    "sessionStatus": "Session status",
+    "started": "Started",
+    "ended": "Ended",
+    "endReason": "End reason",
+    "endReasons": {
+        "ended": "Session ended",
+        "reset": "Workstation reset",
+        "takeover": "Session taken over"
+    },
+    "from": "Started from (UTC)",
+    "to": "Started through (UTC)",
+    "sort": "Sort by",
+    "apply": "Apply filters",
+    "clear": "Clear filters",
+    "all": "All",
+    "eventType": "Event type",
+    "pagination": "Pages",
+    "page": "Page {page} of {pages}",
+    "previous": "Previous page",
+    "next": "Next page",
+    "pages": "{count} page(s)",
+    "documentVersion": "Agreement version {version}",
+    "yes": "Yes",
+    "no": "No",
+    "paused": "Paused",
+    "status": {
+        "active": "Active",
+        "ended": "Ended"
+    },
+    "sorts": {
+        "-started_at": "Newest first",
+        "started_at": "Oldest first",
+        "-ended_at": "Latest end first",
+        "ended_at": "Earliest end first",
+        "status": "Active first",
+        "-status": "Ended first"
+    },
+    "actor": {
+        "staff": "Staff",
+        "kiosk": "Visitor kiosk",
+        "system": "System"
+    },
+    "documentStatus": {
+        "prepared": "Prepared",
+        "superseded": "Superseded",
+        "signed": "Signed",
+        "signed_superseded": "Signed, superseded"
+    },
+    "slots": {
+        "reviewed_pdf": "Reviewed PDF",
+        "signed_pdf": "Signed PDF",
+        "certificate": "Certificate",
+        "signature": "Signature"
+    },
+    "guidedMessages": {
+        "wait_for_staff": "Please wait for the employee.",
+        "signed": "Your signature was received.",
+        "completed": "Registration is complete."
+    },
+    "fields": {
+        "name": "Name",
+        "phone": "Phone number",
+        "email": "Email",
+        "address": "Address",
+        "preferred_language": "Preferred language",
+        "emergency_contact": "Emergency contact",
+        "consent_registration": "Registration consent",
+        "consent_contact": "Contact consent"
+    },
+    "registration": {
+        "collecting": "Collecting information",
+        "under_review": "Under review",
+        "correction_requested": "Correction requested",
+        "awaiting_confirmation": "Awaiting confirmation",
+        "confirmed": "Confirmed",
+        "agreement_prepared": "Agreement prepared",
+        "document_review": "Document review",
+        "awaiting_signature": "Awaiting signature",
+        "signed": "Signed",
+        "completed": "Completed",
+        "cancelled": "Cancelled"
+    },
+    "events": {
+        "session": {
+            "started": "Session started",
+            "ended": "Session ended",
+            "takeover": "Session taken over"
+        },
+        "workstation": {
+            "reset": "Workstation reset"
+        },
+        "screen": {
+            "presented": "Screen presented"
+        },
+        "registration": {
+            "transition": "Registration updated"
+        },
+        "kiosk": {
+            "response": "Visitor responded"
+        },
+        "external": {
+            "launched": "External form opened",
+            "return_requested": "Visitor requested return",
+            "completed": "Mock form completion recorded"
+        }
+    },
+    "reason": "Reason"
+}

@@ -17,6 +17,7 @@
 - [ ] Decide whether to rotate the QR slug on collection days, limit the submission window or require another member access mechanism. Verify that a public QR grants no record retrieval and retired entry points stop accepting drafts. Exercise grant expiry, correction and replacement, lost-response recovery, upload limits and abuse controls (CC-2/6/10/14, SEC-3).
 - [ ] Verify both apps with fictional data against the [acceptance criteria](project/ACCEPTANCE_CRITERIA.md). Include device pairing and revocation, kiosk reset, denied file/export access, custody matching and report handover and amendments (SD-11–13, CC-13/21/22, SEC-1–4).
 - [ ] Resolve the kiosk limits for the deployment. Assess physical access, X11 isolation, safe administration and one-way Veyon control. Approve a signing procedure that prevents remote input during signing or select a different control model. Confirm the required identity and signature assurance. Use a dedicated test form to establish the ChMeetings login, submission and return workflow before enabling an operational form (SD-17–25, D-011).
+- [ ] Approve an accessible signing procedure. Both POC signature pads require pointer input. Members who need signing assistance can ask a collector to use quick entry with staff attestation. Visitors who need signing assistance can ask an employee (CC-16, SD-20–23, D-019).
 
 ## Data, recovery and operations
 

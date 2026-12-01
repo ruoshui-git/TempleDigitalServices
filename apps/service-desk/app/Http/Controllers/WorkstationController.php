@@ -34,6 +34,9 @@ final class WorkstationController
             ? Sessions::station(DeskInput::id($parameters['workstation'], 'workstation'))->public_id
             : $workstations[0]['public_id'] ?? null;
 
+        // The locale form redirects back without a Referer, including after an Inertia visit.
+        $request->session()->setPreviousUrl($request->fullUrl());
+
         return Inertia::render('Console', [
             'workstations' => $workstations,
             'selected_workstation_id' => $selected,

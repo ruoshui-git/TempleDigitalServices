@@ -3,6 +3,12 @@ import { createI18n } from 'vue-i18n';
 import { designMessages } from '@tds/design/messages';
 import en from '@/locales/en.json';
 import zh from '@/locales/zh-CN.json';
+import guidedEn from '@/locales/guided/en.json';
+import guidedZh from '@/locales/guided/zh-CN.json';
+import externalEn from '@/locales/external/en.json';
+import externalZh from '@/locales/external/zh-CN.json';
+import historyEn from '@/locales/history/en.json';
+import historyZh from '@/locales/history/zh-CN.json';
 
 export function createUiI18n(initialLocale: unknown, ssr: boolean) {
     const i18n = createI18n({
@@ -10,8 +16,20 @@ export function createUiI18n(initialLocale: unknown, ssr: boolean) {
         locale: initialLocale === 'en' ? 'en' : 'zh-CN',
         fallbackLocale: 'zh-CN',
         messages: {
-            'zh-CN': { ...zh, design: designMessages['zh-CN'] },
-            en: { ...en, design: designMessages.en },
+            'zh-CN': {
+                ...zh,
+                design: designMessages['zh-CN'],
+                guided: guidedZh,
+                external: externalZh,
+                history: historyZh,
+            },
+            en: {
+                ...en,
+                design: designMessages.en,
+                guided: guidedEn,
+                external: externalEn,
+                history: historyEn,
+            },
         },
     });
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, usePage } from '@inertiajs/vue3';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import {
     computed,
     onBeforeUnmount,
@@ -12,7 +12,9 @@ import { useI18n } from 'vue-i18n';
 import { StatusBadge } from '@tds/design';
 import { TriangleAlert } from '@lucide/vue';
 import { Badge } from '@/components/ui/badge';
-import ScreenContent from '@/components/desk/ScreenContent.vue';
+import DeskMirror from '@/components/desk/DeskMirror.vue';
+import GuidedPanel from '@/components/desk/guided/GuidedPanel.vue';
+import RegistrationFieldsView from '@/components/desk/guided/RegistrationFieldsView.vue';
 import {
     AlertDialog,
     AlertDialogCancel,
@@ -31,12 +33,18 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import { createDeskPoll, DeskRequestError, deskRequest } from '@/lib/desk';
+import { deskTime, readDeskPage } from '@/lib/deskPage';
 import type {
+    CompleteExternal,
     ConsolePage,
     DraftSnapshot,
+    ExternalApp,
+    Page,
     Pairing,
     Present,
+    SessionEvent,
     SessionState,
+    ViewScreen,
     Workstation,
 } from '@/lib/desk';
 
@@ -50,38 +58,11 @@ const station = computed(() =>
     stations.value.find((item) => item.public_id === selected.value),
 );
 const active = computed(() => station.value?.active_session);
-const lastSeen = computed(() => {
-    const timestamp = station.value?.last_seen_at;
-    if (!timestamp) return null;
-    const utc = timestamp.replace(' ', 'T') + 'Z';
-    const timezone =
-        typeof document === 'undefined'
-            ? undefined
-            : document.querySelector<HTMLMetaElement>(
-                  'meta[name="display-timezone"]',
-              )?.content;
-    const options: Intl.DateTimeFormatOptions = {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-    };
-    try {
-        return {
-            iso: utc,
-            label: new Intl.DateTimeFormat(locale.value, {
-                ...options,
-                timeZone: timezone ?? 'UTC',
-            }).format(new Date(utc)),
-        };
-    } catch {
-        return {
-            iso: utc,
-            label: new Intl.DateTimeFormat(locale.value, {
-                ...options,
-                timeZone: 'UTC',
-            }).format(new Date(utc)),
-        };
-    }
-});
+const lastSeen = computed(() =>
+    station.value?.last_seen_at
+        ? deskTime(station.value.last_seen_at, locale.value)
+        : null,
+);
 const state = shallowRef<SessionState | null>(null);
 const draft = shallowRef<DraftSnapshot | null>(null);
 const busy = ref(false);
@@ -98,18 +79,38 @@ const choices = [
     'document',
     'info_request',
     'confirmation',
+    'external_app',
     'completion',
 ] as const;
 const type = ref<(typeof choices)[number]>('text');
+
 const headingZh = ref('');
 const headingEn = ref('');
 const bodyZh = ref('');
 const bodyEn = ref('');
 const asset = ref('');
+const externalKey = ref('');
+const externalApps = shallowRef<ExternalApp[]>([]);
+const externalListFailed = ref(false);
+const externalListRequest = new AbortController();
+const activeExternalApps = computed(() =>
+    externalApps.value.filter((item) => item.status === 'active'),
+);
+const externalScreen = computed(() => {
+    const screen = state.value?.kiosk.screen;
+    return screen?.type === 'external_app' ? screen : null;
+});
+const mockScreenId = computed(() =>
+    externalScreen.value?.payload.app_key === 'mock-form' &&
+    externalScreen.value.payload.phase === 'return_pending'
+        ? externalScreen.value.screen_id
+        : null,
+);
+const completedScreen = ref<string | null>(null);
 let etag: string | null = null;
 
 const titleNeeded = computed(
-    () => type.value !== 'welcome' && type.value !== 'waiting',
+    () => !['welcome', 'waiting', 'external_app'].includes(type.value),
 );
 const bodyNeeded = computed(() =>
     ['waiting', 'text', 'confirmation', 'completion'].includes(type.value),
@@ -123,7 +124,21 @@ const visibleDraft = computed(() => {
         ? (draft.value?.draft ?? null)
         : (current?.draft.draft ?? null);
 });
-const recorded = computed(() => state.value?.response?.value);
+const recorded = computed(() => state.value?.response);
+const mirror = computed<Extract<ViewScreen, { mode: 'mirror' }> | null>(() => {
+    const screen = state.value?.kiosk.screen;
+    return screen
+        ? {
+              mode: 'mirror',
+              screen,
+              draft: visibleDraft.value,
+              response:
+                  recorded.value?.screen_id === screen.screen_id
+                      ? recorded.value.value
+                      : null,
+          }
+        : null;
+});
 const canControl = computed(() => active.value?.own || admin.value);
 
 const poll = createDeskPoll(async (signal) => {
@@ -152,16 +167,6 @@ const poll = createDeskPoll(async (signal) => {
             if (signal.aborted || active.value?.public_id !== id) return;
             if (next) state.value = next;
             etag = response.headers.get('ETag');
-            const screen = state.value?.kiosk.screen;
-            if (screen?.type === 'info_request') {
-                const snapshot: DraftSnapshot = await (
-                    await deskRequest(`/console/sessions/${id}/draft`, {
-                        signal,
-                    })
-                ).json();
-                if (!signal.aborted && snapshot.screen_id === screen.screen_id)
-                    draft.value = snapshot;
-            } else draft.value = null;
         } else {
             state.value = null;
             draft.value = null;
@@ -176,7 +181,44 @@ const poll = createDeskPoll(async (signal) => {
     }
 });
 
-watch(selected, () => {
+const draftScope = computed(() => {
+    const current = state.value;
+    if (
+        current?.kiosk.screen.type !== 'info_request' ||
+        current.session.public_id !== active.value?.public_id
+    )
+        return null;
+    return current.kiosk.screen.screen_id;
+});
+const draftPoll = createDeskPoll(async (signal) => {
+    const id = active.value?.public_id;
+    const screenId = draftScope.value;
+    if (!id || !screenId) return;
+    const snapshot: DraftSnapshot = await (
+        await deskRequest(`/console/sessions/${id}/draft`, { signal })
+    ).json();
+    if (
+        !signal.aborted &&
+        screenId === draftScope.value &&
+        snapshot.screen_id === screenId
+    )
+        draft.value = snapshot;
+});
+watch(draftScope, (screenId) => {
+    draft.value = null;
+    if (screenId) draftPoll.restart();
+    else draftPoll.pause();
+});
+
+watch(selected, (id) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('workstation', id);
+    router.replace({
+        url: url.pathname + url.search,
+        preserveState: true,
+        preserveScroll: true,
+    });
+
     state.value = null;
     draft.value = null;
     pairing.value = null;
@@ -186,8 +228,65 @@ watch(selected, () => {
     poll.restart();
 });
 
-onMounted(() => poll.restart());
-onBeforeUnmount(() => poll.pause());
+async function loadExternalApps() {
+    try {
+        const result = await readDeskPage<{ apps: ExternalApp[] }>(
+            '/console/external-apps',
+            'External/Settings',
+            ['apps'],
+            page.version,
+            externalListRequest.signal,
+        );
+        externalApps.value = result.apps;
+        externalKey.value = activeExternalApps.value[0]?.key ?? '';
+    } catch {
+        if (!externalListRequest.signal.aborted)
+            externalListFailed.value = true;
+    }
+}
+
+watch(
+    [mockScreenId, () => state.value?.event_seq],
+    async ([screenId], _, cleanup) => {
+        if (!screenId || completedScreen.value === screenId) return;
+        const controller = new AbortController();
+        cleanup(() => controller.abort());
+        try {
+            const result = await readDeskPage<{ timeline: Page<SessionEvent> }>(
+                `${sessionPath()}?per_page=1&filter[type]=external.completed`,
+                'History/Show',
+                ['timeline'],
+                page.version,
+                controller.signal,
+            );
+            const event = result.timeline.items[0];
+            if (
+                !controller.signal.aborted &&
+                event?.type === 'external.completed' &&
+                event.data.screen_id === screenId
+            )
+                completedScreen.value = screenId;
+        } catch {
+            // The completion command remains safe to repeat if the timeline is unavailable.
+        }
+    },
+);
+
+onMounted(() => {
+    poll.restart();
+    void loadExternalApps();
+});
+function setPaletteOpen(open: boolean) {
+    // The select list is teleported outside the Inertia application.
+    document.getElementById('app')?.toggleAttribute('inert', open);
+}
+
+onBeforeUnmount(() => {
+    setPaletteOpen(false);
+    poll.pause();
+    draftPoll.pause();
+    externalListRequest.abort();
+});
 
 const path = () => `/console/workstations/${station.value?.public_id}`;
 const sessionPath = () => `/console/sessions/${active.value?.public_id}`;
@@ -294,6 +393,12 @@ function definePresentation(): Present | null {
                 type: type.value,
                 payload: { document_public_id: asset.value, title: heading },
             };
+        case 'external_app':
+            return {
+                ...base,
+                type: type.value,
+                payload: { app_key: externalKey.value },
+            };
         case 'info_request':
             return {
                 ...base,
@@ -314,6 +419,28 @@ function present() {
             data,
         });
         keepSession(await result.json());
+    });
+}
+
+function completeExternal() {
+    const current = state.value;
+    const screenId = mockScreenId.value;
+    if (!current || !screenId) return;
+    const data: CompleteExternal = {
+        expected_revision: current.session.revision,
+        reason: intervention.value || null,
+        screen_id: screenId,
+    };
+    void operate(async () => {
+        const result = await deskRequest(
+            `${sessionPath()}/external-completion`,
+            {
+                method: 'POST',
+                data,
+            },
+        );
+        keepSession(await result.json());
+        completedScreen.value = screenId;
     });
 }
 
@@ -366,7 +493,24 @@ function finish() {
         <header
             class="sticky top-0 z-10 flex flex-wrap items-end gap-4 rounded-lg border bg-card p-4"
         >
-            <h1 class="me-auto">{{ t('desk.console') }}</h1>
+            <div class="me-auto space-y-2">
+                <h1>{{ t('desk.console') }}</h1>
+                <nav
+                    class="flex flex-wrap gap-x-4 gap-y-1 text-sm"
+                    :aria-label="t('desk.console')"
+                >
+                    <Link
+                        href="/console/sessions"
+                        class="underline underline-offset-4"
+                        >{{ t('history.title') }}</Link
+                    >
+                    <Link
+                        href="/console/external-apps"
+                        class="underline underline-offset-4"
+                        >{{ t('external.settings') }}</Link
+                    >
+                </nav>
+            </div>
             <div v-if="stations.length" class="space-y-1">
                 <Label for="desk-workstation">{{
                     t('desk.workstation')
@@ -459,6 +603,18 @@ function finish() {
                 </div>
                 <p v-else>{{ t('desk.noStations') }}</p>
 
+                <GuidedPanel
+                    v-if="state && canControl"
+                    :key="state.session.public_id"
+                    :state="state"
+                    :busy="busy"
+                    :admin="admin"
+                    :reason="intervention"
+                    :needs-reason="needsReason"
+                    :operate="operate"
+                    @updated="keepSession"
+                />
+
                 <form
                     v-if="active?.public_id && canControl"
                     class="space-y-4 border-t pt-4"
@@ -469,7 +625,11 @@ function finish() {
                         <Label for="desk-screen-type">{{
                             t('desk.screenType')
                         }}</Label>
-                        <Select v-model="type" :disabled="busy">
+                        <Select
+                            v-model="type"
+                            :disabled="busy"
+                            @update:open="setPaletteOpen"
+                        >
                             <SelectTrigger id="desk-screen-type"
                                 ><SelectValue
                             /></SelectTrigger>
@@ -577,14 +737,59 @@ function finish() {
                             </SelectContent>
                         </Select>
                     </div>
+                    <div v-if="type === 'external_app'" class="space-y-2">
+                        <Label for="desk-external">{{
+                            t('external.selectApp')
+                        }}</Label>
+                        <Select
+                            v-model="externalKey"
+                            :disabled="busy || !activeExternalApps.length"
+                        >
+                            <SelectTrigger id="desk-external"
+                                ><SelectValue
+                                    :placeholder="t('external.selectApp')"
+                            /></SelectTrigger>
+                            <SelectContent>
+                                <SelectItem
+                                    v-for="app in activeExternalApps"
+                                    :key="app.key"
+                                    :value="app.key"
+                                >
+                                    {{
+                                        app.names[locale === 'en' ? 'en' : 'zh']
+                                    }}
+                                </SelectItem>
+                            </SelectContent>
+                        </Select>
+                        <p
+                            v-if="externalListFailed"
+                            role="alert"
+                            class="text-destructive"
+                        >
+                            {{ t('desk.networkError') }}
+                        </p>
+                        <p
+                            v-else-if="!activeExternalApps.length"
+                            class="text-muted-foreground"
+                        >
+                            {{ t('external.noneActive') }}
+                        </p>
+                    </div>
                     <Button
                         :disabled="
                             busy ||
                             (type === 'document' && !asset) ||
+                            (type === 'external_app' && !externalKey) ||
                             (needsReason && !intervention.trim())
                         "
                     >
-                        {{ t('desk.present') }}
+                        {{
+                            t(
+                                type === 'external_app'
+                                    ? 'external.present'
+                                    : 'desk.present',
+                            )
+                        }}
                     </Button>
                 </form>
 
@@ -639,36 +844,86 @@ function finish() {
                 aria-live="polite"
             >
                 <h2>{{ t('desk.mirror') }}</h2>
-                <div
-                    class="rounded-[var(--tds-radius-panel)] border bg-background px-4 py-8 text-center"
+                <DeskMirror
+                    v-if="mirror && state"
+                    :view="mirror"
+                    :session-id="state.session.public_id"
+                />
+                <p
+                    v-else
+                    class="rounded-[var(--tds-radius-panel)] border bg-background p-6"
                 >
-                    <ScreenContent v-if="state" :screen="state.kiosk.screen" />
-                    <p v-else>
-                        {{
-                            t(active ? 'desk.occupied' : 'desk.screens.welcome')
-                        }}
-                    </p>
-                </div>
+                    {{ t(active ? 'desk.occupied' : 'desk.screens.welcome') }}
+                </p>
                 <p
                     v-if="state?.registration?.state === 'awaiting_signature'"
                     role="status"
+                    class="font-medium text-tds-warning"
                 >
                     {{ t('desk.signatureNotice') }}
                 </p>
-                <div v-if="visibleDraft?.origin === 'manual'" class="space-y-1">
-                    <h3>{{ t('desk.draft') }}</h3>
-                    <p>
-                        {{ visibleDraft.values.name }} ·
-                        {{ visibleDraft.values.phone }}
-                    </p>
-                </div>
-                <div v-if="recorded" class="space-y-1">
+                <div
+                    v-if="
+                        recorded &&
+                        recorded.screen_id !== mirror?.screen.screen_id
+                    "
+                    class="space-y-1"
+                >
                     <h3>{{ t('desk.response') }}</h3>
-                    <p>{{ t('desk.actions.' + recorded.action) }}</p>
-                    <p v-if="'values' in recorded">
-                        {{ recorded.values.name }} · {{ recorded.values.phone }}
+                    <p>{{ t('desk.actions.' + recorded.value.action) }}</p>
+                    <RegistrationFieldsView
+                        v-if="recorded.value.action === 'submit_registration'"
+                        :values="recorded.value.values"
+                    />
+                    <p
+                        v-else-if="recorded.value.action === 'submit_info'"
+                        class="break-words"
+                    >
+                        {{ recorded.value.values.name }} ·
+                        {{ recorded.value.values.phone }}
                     </p>
                 </div>
+                <div v-if="mockScreenId" class="space-y-2">
+                    <p
+                        v-if="completedScreen === mockScreenId"
+                        role="status"
+                        class="font-medium text-tds-success"
+                    >
+                        {{ t('external.completed') }}
+                    </p>
+                    <Button
+                        v-else-if="canControl"
+                        variant="outline"
+                        :disabled="
+                            busy || (needsReason && !intervention.trim())
+                        "
+                        @click="completeExternal"
+                    >
+                        {{ t('external.markCompleted') }}
+                    </Button>
+                </div>
+                <Button v-if="state" as-child variant="outline">
+                    <Link :href="sessionPath()">{{
+                        t('history.viewTimeline')
+                    }}</Link>
+                </Button>
+                <details class="space-y-2 border-t pt-3">
+                    <summary class="cursor-pointer font-medium">
+                        {{ t('external.veyon') }}
+                    </summary>
+                    <p class="text-sm text-muted-foreground">
+                        {{ t('external.veyonHelp') }}
+                    </p>
+                    <p
+                        class="flex flex-wrap items-center gap-2 text-sm font-medium"
+                    >
+                        <span lang="en">Start application</span>
+                        <span aria-hidden="true">/</span>
+                        <span lang="zh-CN">启动应用程序</span>
+                        <span aria-hidden="true">→</span>
+                        <code>kiosk-return</code>
+                    </p>
+                </details>
             </section>
         </div>
     </div>

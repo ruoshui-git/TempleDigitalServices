@@ -21,6 +21,24 @@ final class RegistrationInput
         return $value;
     }
 
+    private static function emergencyContact(mixed $value, bool $draft): ?stdClass
+    {
+        $field = 'values.emergency_contact';
+        $value = DeskInput::object($value, ['name', 'phone'], $field);
+        $value->name = DeskInput::nullableText($value->name, "$field.name", 120);
+        $value->phone = DeskInput::nullableText($value->phone, "$field.phone", 25);
+        if ($draft) {
+            return $value;
+        }
+        if ($value->name === null && $value->phone === null) {
+            return null;
+        }
+        $value->name = DeskInput::text($value->name, "$field.name", 120);
+        $value->phone = DeskInput::phone($value->phone, "$field.phone");
+
+        return $value;
+    }
+
     public static function registration(mixed $value, bool $draft): stdClass
     {
         $value = DeskInput::object(
@@ -39,7 +57,7 @@ final class RegistrationInput
         );
 
         if ($value->emergency_contact !== null) {
-            $value->emergency_contact = self::preset($value->emergency_contact, required: !$draft);
+            $value->emergency_contact = self::emergencyContact($value->emergency_contact, $draft);
         }
         if (!in_array($value->preferred_language, $draft ? ['zh-CN', 'en', null] : ['zh-CN', 'en'], true)) {
             DeskInput::invalid('values.preferred_language');
