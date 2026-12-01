@@ -190,3 +190,14 @@ Reviewed source at `cf82344` against the design system, D-019, the handover requ
 | M5-DOC-02 | Low | **The visitor instructions omitted the control and scroll target for multi-page agreement review.** The viewer displays a single page at a time and measures scroll inside its own region. | Added **Next page** and the document-viewer scroll step to the User and Demo guides. [User guide](../USER_GUIDE.md#访客屏--visitor-kiosk), [Demo guide](../DEMO_GUIDE.md#demo-1--service-desk) |
 
 The source and prior browser evidence support a fictional-data rehearsal of the documented employee, kiosk, member, collector and secretary workflows. Full accessibility acceptance remains open. At the release SHA, check 200% zoom, end-to-end keyboard and screen-reader use in both languages, and inspect screenshots of primary, error and recovery states. Review the paper handover on a physical printer and follow the device and VM drills. [Accessibility baseline](../design/DESIGN_SYSTEM.md#10-accessibility-baseline), [Outstanding acceptance](../TEST_RESULTS.md#outstanding-acceptance)
+
+## M5 application security and correctness review
+
+Independent static review of both apps at `cf82344`. The reviewer traced money handling, signing, report publication and export authorization. The Check Collect remediation at `0730116` passed 167 tests and 6,060 assertions on Windows PHP 8.5.13. Five regression cases reproduced the original failures. Larastan passed with zero errors, and Mago formatting and lint passed.
+
+| ID | Finding | Disposition |
+| --- | --- | --- |
+| M5-CC-01 | Renaming a catalog purpose could show an administrator correction warning against the original signed evidence. | Compare category identity and custom purpose for divergence. Preserve the labels captured in the evidence. |
+| M5-CC-02 | Initial and amended handover could commit with a missing or modified report PDF. | Verify the stored PDF checksum and manifest before recording either handover. |
+| M5-CC-03 | Nearly transparent signature pixels on a white canvas could be indistinguishable from a blank image. | Check visible ink after alpha compositing and retain support for visible translucent strokes. |
+| M5-SD-01 | An interrupted signing process could leave unreferenced signature material or intermediate PDFs on private storage. | Cleanup and regression coverage assigned in task 7.4. |
