@@ -24,6 +24,9 @@ async function screenshot(page: Page, name: string) {
 }
 
 async function audit(page: Page) {
+  await page.locator('[data-slot="select-content"]').evaluateAll((menus) =>
+    Promise.allSettled(menus.flatMap((menu) => menu.getAnimations().map((animation) => animation.finished))),
+  );
   await page.evaluate(axe.source);
   const violations = await page.evaluate(async () =>
     (await window.axe.run()).violations

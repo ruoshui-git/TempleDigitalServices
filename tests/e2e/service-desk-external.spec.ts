@@ -1,4 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Frame, type Page } from "@playwright/test";
 import axe from "axe-core";
@@ -31,7 +32,23 @@ async function startSession(staff: Page, kiosk: Page, station: string) {
   expect(shell?.headers()["content-security-policy"]).toContain(`frame-src ${mock};`);
   expect(shell?.headers()["content-security-policy-report-only"]).toBeUndefined();
   await kiosk.locator("#pairing-code").fill(await code.innerText());
-  await kiosk.getByRole("button", { name: "配对访客屏" }).click();
+  const pair = async () => {
+    const [response] = await Promise.all([
+      kiosk.waitForResponse((candidate) => candidate.url() === `${serviceDesk}/kiosk/pair`),
+      kiosk.getByRole("button", { name: "配对访客屏" }).click(),
+    ]);
+    return response;
+  };
+  let response = await pair();
+  if (response.status() === 429) {
+    // All kiosk contexts in the integration suite share the loopback rate limit.
+    const retryAfter = Number(response.headers()["retry-after"]);
+    expect(retryAfter).toBeGreaterThan(0);
+    expect(retryAfter).toBeLessThanOrEqual(60);
+    await delay(retryAfter * 1_000);
+    response = await pair();
+  }
+  expect(response.status()).toBe(200);
   await expect(kiosk.getByRole("heading", { name: "欢迎光临" })).toBeVisible();
   await staff.getByRole("button", { name: "开始会话" }).click();
   await expect(staff.getByRole("button", { name: "显示画面" })).toBeVisible();
@@ -259,7 +276,7 @@ test("isolates the iframe, keeps return state after reload, and mirrors draft an
 });
 
 test("admin can configure the mock's full-page mode and return to the paired kiosk", async ({ browser, page: staff }) => {
-  test.setTimeout(70_000);
+  test.setTimeout(90_000);
   const visitor = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
   try {
     const kiosk = await visitor.newPage();
@@ -273,6 +290,8 @@ test("admin can configure the mock's full-page mode and return to the paired kio
     await staff.locator("#external-mode").selectOption("top_level");
     await staff.getByRole("button", { name: "保存设置" }).click();
     await expect(staff.getByRole("paragraph").filter({ hasText: "整页显示" })).toBeVisible();
+    const notice = staff.locator("[data-sonner-toast]").filter({ hasText: "外部表单设置已保存。" });
+    await expect(notice).toHaveCSS("opacity", "1");
     await scan(staff, "Chinese external settings");
     await shot(staff, "zh-CN-external-settings");
     await staff.getByTestId("locale-toggle").click();

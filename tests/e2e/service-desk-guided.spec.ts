@@ -215,8 +215,8 @@ test("guides registration, review, signing and historical downloads in separate 
       staff.getByTestId("locale-toggle").click(),
     ]);
     expect(localeResponse.status()).toBe(303);
-    expect(localeResponse.headers().location).toBe(consoleUrl);
     await expect(button(staff, "Approve for visitor confirmation")).toBeVisible();
+    await expect(staff).toHaveURL(consoleUrl);
     await audit(staff);
     await staff.getByTestId("locale-toggle").click();
 
