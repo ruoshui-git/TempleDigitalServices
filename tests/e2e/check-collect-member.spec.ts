@@ -225,9 +225,9 @@ for (const { name, language } of [
       const created = await started;
       expect(created.status()).toBe(201);
       // The Windows WebKit cookie API does not report the Set-Cookie SameSite attribute.
-      expect(await created.headerValues("set-cookie")).toEqual([
-        expect.stringMatching(/(?:^|;\s*)samesite=strict(?:;|$)/i),
-      ]);
+      const cookieHeaders = await created.headerValues("set-cookie");
+      expect(cookieHeaders.length).toBe(1);
+      expect(/(?:^|;\s*)samesite=strict(?:;|$)/i.test(cookieHeaders[0])).toBe(true);
       const draft = (await created.json()) as { public_id: string; revision: number };
       const path = `${memberHttp}/s/drafts/${draft.public_id}`;
       const cookies = await context.cookies(memberHttp + "/s/");
