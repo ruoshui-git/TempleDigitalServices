@@ -61,15 +61,11 @@ function Get-TdsKioskHostAddress {
 
 function Get-TdsChMeetingsFilter([string]$Origin) {
     if (!$Origin) { return }
-    $uri = $null
-    if (![uri]::TryCreate($Origin, [UriKind]::Absolute, [ref]$uri) -or
-        $uri.Scheme -ne 'https' -or $uri.HostNameType -ne 'Dns' -or
-        $uri.IdnHost -notmatch '(^|\.)chmeetings\.com$' -or
-        $uri.UserInfo -or $uri.AbsolutePath -ne '/' -or $uri.Query -or $uri.Fragment -or
-        $Origin.TrimEnd('/') -ine $uri.GetLeftPart([UriPartial]::Authority)) {
-        throw 'Supply only an HTTPS origin on chmeetings.com, without a form path, query or credentials.'
+    # The Service Desk contract accepts live forms at this exact origin.
+    if ($Origin -notmatch '^https://app\.chmeetings\.com(:443)?/?\z') {
+        throw 'Supply the canonical HTTPS origin https://app.chmeetings.com.'
     }
-    "https://.$($uri.IdnHost):$($uri.Port)"
+    'https://.app.chmeetings.com:443'
 }
 
 function New-TdsKioskUserData {

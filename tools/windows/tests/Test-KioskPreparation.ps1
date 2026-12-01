@@ -60,6 +60,8 @@ foreach ($case in @(
     @{ Key = 'MaintenanceHash'; Value = 'sample-plaintext'; Message = '*SHA-512 crypt hash*' },
     @{ Key = 'ChMeetingsOrigin'; Value = 'https://app.chmeetings.com/example-form'; Message = '*HTTPS origin*' },
     @{ Key = 'ChMeetingsOrigin'; Value = 'https://chmeetings.com.example.test'; Message = '*HTTPS origin*' },
+    @{ Key = 'ChMeetingsOrigin'; Value = 'https://fictional.chmeetings.com'; Message = '*HTTPS origin*' },
+    @{ Key = 'ChMeetingsOrigin'; Value = 'https://app.chmeetings.com:8443'; Message = '*HTTPS origin*' },
     @{ Key = 'PublicKeyPath'; Value = $invalidKeyPath; Message = '*public PEM key*' },
     @{ Key = 'CertificatePath'; Value = $keyPath; Message = '*' }
 )) {
