@@ -10,10 +10,10 @@ final class PairingAttemptsTest extends FileBackedSqliteTestCase
     public function test_only_five_pairing_attempts_are_allowed_across_concurrent_processes(): void
     {
         $worker = <<<'PHP_WORKER'
-            require $argv[1] . '/vendor/autoload.php';
-            $app = require $argv[1] . '/bootstrap/app.php';
+            require './vendor/autoload.php';
+            $app = require './bootstrap/app.php';
             $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-            config(['database.connections.sqlite.database' => $argv[2]]);
+            config(['database.connections.sqlite.database' => base64_decode($argv[1])]);
             echo "ready\n";
             $results = [];
             for ($i = 0; $i < 5; ++$i) {
@@ -22,18 +22,18 @@ final class PairingAttemptsTest extends FileBackedSqliteTestCase
             echo json_encode($results, JSON_THROW_ON_ERROR);
             PHP_WORKER;
 
-        $workers = [
-            new Process([PHP_BINARY, '-r', $worker, base_path(), $this->database], base_path()),
-            new Process([PHP_BINARY, '-r', $worker, base_path(), $this->database], base_path()),
-        ];
+        // Use the working directory for the checkout and pass only ASCII on the command line.
+        $command = [PHP_BINARY, '-r', $worker, base64_encode($this->database)];
+        $workers = [new Process($command, base_path()), new Process($command, base_path())];
         // Hold the writer lock until both workers are ready to enter the same window.
         DB::beginTransaction();
         try {
             foreach ($workers as $process) {
                 $process->start();
-                self::assertTrue($process->waitUntil(
-                    static fn(string $_type, string $line): bool => str_contains($line, "ready\n"),
-                ));
+                self::assertTrue(
+                    $process->waitUntil(static fn(string $_type, string $line): bool => str_contains($line, "ready\n")),
+                    $process->getErrorOutput() . $process->getOutput(),
+                );
             }
             DB::rollBack();
             $results = [];

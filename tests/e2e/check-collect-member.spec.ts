@@ -1,58 +1,29 @@
 import AxeBuilder from "@axe-core/playwright";
 import { devices, expect, test, webkit, type Locator, type Page, type Response } from "@playwright/test";
-import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fixtureEnvironment, runFixture } from "./check-collect-fixtures";
 import { checkCollect, memberHttp } from "./origins";
 
-const app = fileURLToPath(new URL("../../apps/check-collect/", import.meta.url));
 const evidence = fileURLToPath(new URL("../../artifacts/phase-b-fixes/check-collect/member/", import.meta.url));
 const fixtures = fileURLToPath(new URL("../../artifacts/phase-b/cc-member/fixtures/", import.meta.url));
 const write = { Origin: memberHttp, "X-TDS-Client": "1", Accept: "application/json" };
 const cookieName = "tds_cc_member";
-const localPhp = join(homedir(), ".config", "herd-lite", "bin", "php");
-const php = process.env.TDS_MEMBER_E2E_PHP ?? (existsSync(localPhp) ? localPhp : "php");
-let database: string;
+let fixtureEnv: NodeJS.ProcessEnv;
 let landing: string;
 
 function browserFixture<T>(...arguments_: string[]): T {
-  const env = {
-    ...process.env,
-    ...(process.env.TDS_MEMBER_E2E_ENV_PATH && { TDS_ENV_PATH: process.env.TDS_MEMBER_E2E_ENV_PATH }),
-    APP_ENV: "testing",
-    APP_DEBUG: "false",
-    DB_CONNECTION: "sqlite",
-    DB_DATABASE: database,
-  };
-  const output = execFileSync(php, ["tests/Fixtures/member-browser.php", ...arguments_], {
-    cwd: app,
-    env,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const output = runFixture(["tests/Fixtures/member-browser.php", ...arguments_], fixtureEnv);
   return JSON.parse(output) as T;
-}
-
-function newestSmokeDatabase() {
-  const runs = fileURLToPath(new URL("../../runtime-data/dev/", import.meta.url));
-  const newest = readdirSync(runs)
-    .filter((name) => name.startsWith("smoke."))
-    .sort((a, b) => statSync(join(runs, b)).mtimeMs - statSync(join(runs, a)).mtimeMs)[0];
-  if (!newest) throw new Error("A disposable Check Collect smoke database is required.");
-  return join(runs, newest, "check-collect.sqlite");
 }
 
 test.beforeAll(async ({ request }) => {
   await expect
     .poll(async () => (await request.get(`${checkCollect}/up`).catch(() => null))?.status())
     .toBe(200);
-  database = process.env.TDS_MEMBER_E2E_DATABASE ?? newestSmokeDatabase();
-  execFileSync(php, ["artisan", "tds:member-check-fixtures", "--no-ansi"], {
-    cwd: app,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  fixtureEnv = fixtureEnvironment("testing");
+  runFixture(["artisan", "tds:member-check-fixtures", "--no-ansi"], fixtureEnv, true);
   const { slug } = browserFixture<{ slug: string }>("catalog");
   landing = `${memberHttp}/s/${slug}`;
 });
@@ -253,6 +224,10 @@ for (const { name, language } of [
       await page.getByRole("button", { name: labels.start }).click();
       const created = await started;
       expect(created.status()).toBe(201);
+      // The Windows WebKit cookie API does not report the Set-Cookie SameSite attribute.
+      const cookieHeaders = await created.headerValues("set-cookie");
+      expect(cookieHeaders.length).toBe(1);
+      expect(/(?:^|;\s*)samesite=strict(?:;|$)/i.test(cookieHeaders[0])).toBe(true);
       const draft = (await created.json()) as { public_id: string; revision: number };
       const path = `${memberHttp}/s/drafts/${draft.public_id}`;
       const cookies = await context.cookies(memberHttp + "/s/");
@@ -260,7 +235,6 @@ for (const { name, language } of [
       expect(cookies[0]).toMatchObject({
         httpOnly: true,
         secure: false,
-        sameSite: "Strict",
         path: "/s/",
       });
 

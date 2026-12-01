@@ -42,6 +42,7 @@ final class MemberHttpTest extends FileBackedSqliteTestCase
 
     public function test_landing_transport_and_strict_json_boundary(): void
     {
+        config(['tds.demo' => false]);
         $path = '/s/' . $this->location->slug;
         $landing = $this
             ->get($path)
@@ -118,6 +119,16 @@ final class MemberHttpTest extends FileBackedSqliteTestCase
             ])
             ->assertOk()
             ->assertJsonPath('locale', 'en');
+    }
+
+    public function test_demo_http_keeps_staff_login_on_https(): void
+    {
+        config(['tds.demo' => true]);
+        $this
+            ->get('http://localhost/login')
+            ->assertStatus(308)
+            ->assertHeader('Location', self::ORIGIN . '/login')
+            ->assertCookieMissing('__Host-tds_cc');
     }
 
     public function test_photo_authority_and_failed_uploads_preserve_the_exact_slot(): void

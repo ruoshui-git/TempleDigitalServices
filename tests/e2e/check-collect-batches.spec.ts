@@ -1,12 +1,11 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { devices, expect, test, type Page } from "@playwright/test";
-import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { mkdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { fixtureEnvironment, runFixture } from "./check-collect-fixtures";
 import { checkCollect } from "./origins";
 import type {
   BatchDetail,
@@ -31,32 +30,11 @@ type Fixture = {
   checks: Array<{ public_id: string; revision: number }>;
 };
 
-async function fixture(): Promise<Fixture> {
-  const runs = join(root, "runtime-data", "dev");
-  const entries = (await readdir(runs, { withFileTypes: true })).filter(
-    (entry) => entry.isDirectory() && entry.name.startsWith("smoke."),
-  );
-  const candidates = await Promise.all(
-    entries.map(async (entry) => ({
-      directory: join(runs, entry.name),
-      modified: (await stat(join(runs, entry.name))).mtimeMs,
-    })),
-  );
-  candidates.sort((a, b) => b.modified - a.modified);
-  const active = candidates[0]?.directory;
-  if (!active) throw new Error("The isolated Playwright smoke database is missing.");
+function fixture(): Fixture {
   return JSON.parse(
-    execFileSync("php", ["tests/Fixtures/batch-browser.php", String(count - 1)], {
-      cwd: join(root, "apps", "check-collect"),
-      encoding: "utf-8",
-      env: {
-        ...process.env,
-        PATH: join(homedir(), ".config", "herd-lite", "bin") + delimiter + process.env.PATH,
-        APP_ENV: "local",
-        APP_DEMO: "true",
-        DB_DATABASE: join(active, "check-collect.sqlite"),
-        LARAVEL_STORAGE_PATH: join(active, "check-collect"),
-      },
+    runFixture(["tests/Fixtures/batch-browser.php", String(count - 1)], {
+      ...fixtureEnvironment("local"),
+      APP_DEMO: "true",
     }),
   ) as Fixture;
 }
@@ -174,14 +152,10 @@ test("collector prepares paper handover and secretary reviews exact revisions an
   browser,
   page,
 }) => {
-  test.skip(
-    Boolean(process.env.TDS_WINDOWS_SMOKE_PORT_BASE),
-    "This fixture targets the isolated WSL smoke database.",
-  );
   test.setTimeout(150_000);
   await expect.poll(async () => (await page.request.get(checkCollect + "/up")).status()).toBe(200);
   await mkdir(evidence, { recursive: true });
-  const sample = await fixture();
+  const sample = fixture();
   const secretaryContext = await browser.newContext({
     ignoreHTTPSErrors: true,
     viewport: { width: 1280, height: 800 },
