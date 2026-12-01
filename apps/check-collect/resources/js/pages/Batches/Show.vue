@@ -179,7 +179,7 @@ function edit(input: BatchInput) {
         },
         () => {
             editing.value = false;
-            refreshBatch();
+            return refreshBatch();
         },
     );
 }
@@ -199,7 +199,7 @@ function add() {
         },
         () => {
             candidate.value = '';
-            refreshBatch();
+            return refreshBatch();
         },
     );
 }
@@ -214,7 +214,7 @@ function membership(action: 'move' | 'remove') {
     if (action === 'remove') {
         return run(url, { method: 'DELETE', data: body }, () => {
             removing.value = false;
-            refreshBatch();
+            return refreshBatch();
         });
     }
     const destination = controls.value.destinations.find(
@@ -241,7 +241,7 @@ function prepare() {
             selectedNumber.value = String(
                 result.prepared_report.report_revision,
             );
-            refreshBatch();
+            return refreshBatch();
         },
     );
 }
@@ -252,7 +252,7 @@ function reopen() {
         () => {
             reason.value = '';
             reopening.value = false;
-            refreshBatch();
+            return refreshBatch();
         },
     );
 }
@@ -270,7 +270,7 @@ function handover(revision: number) {
         },
         (result) => {
             selectedNumber.value = String(result.report.report_revision);
-            refreshBatch();
+            return refreshBatch();
         },
     );
 }
@@ -280,7 +280,7 @@ function amend(data: AmendmentPublish) {
         { data, idempotent: true },
         (result) => {
             selectedNumber.value = String(result.report.report_revision);
-            refreshBatch();
+            return refreshBatch();
         },
     );
 }

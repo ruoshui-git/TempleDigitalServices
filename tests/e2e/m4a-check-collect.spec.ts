@@ -146,7 +146,8 @@ test("DEMO-2 matches seeded checks and reconciles the secretary handover downloa
   const seed: DemoSeed = JSON.parse(await readFile(
     new URL("../../apps/check-collect/app/CheckCollect/Fixtures/demo.json", import.meta.url), "utf8",
   ));
-  const live = [seed.samples.live_regular, seed.samples.live_same_number];
+  const { live_regular: first, live_same_number: second } = seed.samples;
+  const live = [first, second];
   await page.setViewportSize({ width: 1440, height: 1000 });
   const secretaryContext = await browser.newContext({
     ignoreHTTPSErrors: true,
@@ -215,10 +216,26 @@ test("DEMO-2 matches seeded checks and reconciles the secretary handover downloa
     const secretaryBatch = `${secretaryBatches}/${created.public_id}`;
     const report = `/batches/${created.public_id}/reports/1`;
     await expect(page).toHaveURL(checkCollect + batch);
-    for (const check of live) {
-      await select(page, "check-candidate", `${check.check_number} · ${check.member_name}`);
+    await select(page, "check-candidate", `${first.check_number} · ${first.member_name}`);
+    await action<BatchDetail>(page, batch + "/checks", "添加支票");
+    await expect(page.getByRole("row").filter({ hasText: first.member_name })).toBeVisible();
+
+    const refreshStarted = Promise.withResolvers<void>();
+    const releaseRefresh = Promise.withResolvers<void>();
+    await page.route(checkCollect + batch, async (route) => {
+      refreshStarted.resolve();
+      await releaseRefresh.promise;
+      await route.continue();
+    }, { times: 1 });
+    await select(page, "check-candidate", `${second.check_number} · ${second.member_name}`);
+    try {
       await action<BatchDetail>(page, batch + "/checks", "添加支票");
+      await refreshStarted.promise;
+      await expect(page.getByRole("button", { name: "生成移交报表", exact: true })).toBeDisabled();
+    } finally {
+      releaseRefresh.resolve();
     }
+    await expect(page.getByRole("row").filter({ hasText: second.member_name })).toBeVisible();
     const prepared = await action<BatchPrepared>(page, batch + "/prepare", "生成移交报表");
     expect(prepared.prepared_report.report_revision).toBe(1);
     expect((await secretary.request.get(checkCollect + secretaryBatch)).status()).toBe(404);

@@ -90,7 +90,7 @@ export function useBatchAction() {
             idempotent?: boolean;
             filename?: string;
         },
-        complete?: (result: T) => void,
+        complete?: (result: T) => void | Promise<void>,
     ) {
         if (busy.value) return;
         busy.value = true;
@@ -124,7 +124,7 @@ export function useBatchAction() {
                     if (options.filename) {
                         saveFile(await response.blob(), options.filename);
                     } else if (complete) {
-                        complete((await response.json()) as T);
+                        await complete((await response.json()) as T);
                     }
                     saved = undefined;
                     toast.success(
@@ -168,7 +168,9 @@ export function useBatchAction() {
 }
 
 export function refreshBatch() {
-    router.reload({ preserveErrors: true });
+    return new Promise<void>((resolve) => {
+        router.reload({ preserveErrors: true, onFinish: () => resolve() });
+    });
 }
 
 function saveFile(file: Blob, filename: string) {
