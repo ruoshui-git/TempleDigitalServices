@@ -81,3 +81,9 @@ The owner approved the consolidated plan with these changes and answers:
   - The rewrite took place while the repo was private and unshared; both clones were re-synced and the old remote branch deleted.
 - Real values live in the git-ignored `docs/project/ENVIRONMENT.local.md` (Windows clone).
 - **Publication rules from now on:** no host-specific values, credentials, real data or live form URLs in tracked files. Placeholders and `.env`/`*.local.md` only. Every milestone review includes a scan for these.
+
+## D-013 — CONTRACTS v1 frozen (2026-12-01)
+- `docs/project/CONTRACTS.md` v1 plus `docs/project/contracts/` (DDL, triggers, TS types, `verify.py`) is the frozen implementation contract for M2/M3. It resolves R1–R12 and CR-01…CR-13.
+- **Root sign-off evidence:** reran `verify.py` independently on SQLite 3.45.1, with a file-backed database, `foreign_keys` ON and `recursive_triggers` ON. Results: 28 allowed + 76 denied probes, 34 trigger witnesses, 0 failures; lease fencing passed on two connections; the 3 canonical vectors and the signature/multipart fixtures matched. `contracts.ts` passes `tsc --strict` (TS 5.9).
+- **The three former conflicts are ratified** as specified (CONTRACTS §11): drafts are excluded from duplicate matching; invalidated originals are hidden from secretaries; Inertia uses redirects with the error bag while JSON uses 422.
+- **Changing a frozen contract** requires root approval, recorded here. Implementation slices treat `contracts/*.sql` as the source of migrations: the CC domain step and SD core step translate it into Laravel migrations, and a test asserts the migrated schema matches the contract SQL.

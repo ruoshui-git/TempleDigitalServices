@@ -16,5 +16,5 @@
 | 3.2 | Independent review: M1a code | Windows | codex_personal / gpt-6.2-sol (high) | `delegate-task:8dc70d2e` | REVIEW_FINDINGS M1R-01..09 | Done (merge with fixes) |
 | 3.3 | Independent review: CONTRACTS.md + R1–R12 | Windows | codex_ws2 / gpt-6.2-sol (high) | `delegate-task:b3a8619e` | REVIEW_FINDINGS CR-01..13 (all accepted) | Done |
 | 3.4 | M1b: Windows runtime scripts + Windows smokes W1–W5 | Windows (worktree) | codex_ws1 / gpt-6.2-sol (high) | `delegate-task:a2d139a0` | `t3/m1b-windows-runtime` | Running |
-| 3.5 | CONTRACTS v1: resolve CR-01..13, full DDL/triggers/TS types, executable probes | Windows (worktree) | codex_ws3 / gpt-6.2-sol (xhigh) | `delegate-task:473195fb` | `t3/contracts-v1` | Running |
+| 3.5 | CONTRACTS v1: resolve CR-01..13, full DDL/triggers/TS types, executable probes | Windows (worktree) | codex_ws3 / gpt-6.2-sol (xhigh) | `delegate-task:473195fb` | `t3/contracts-v1` @ `5de419f` | Done; root reran verify.py (28+76 probes, 0 fail) and tsc --strict; FROZEN (D-013) |
 | 3.6 | M1a review fixes M1R-01, 04–09 | WSL (own worktree) | codex (personal) / gpt-6.2-sol (high) | `remote-delegate:6a2b7dd1`, WSL thread `mcp:launch:a958d127` | `t3/m1a-review-fixes` | Done @ `b145ad9`, merged `616d988`. **Root re-verified:** Pest SD 79/427, CC 81/448 (only placeholder tests removed); e2e 3/3 |
