@@ -11,6 +11,7 @@ import { checkCollect } from "./origins";
 import type {
   BatchDetail,
   BatchPrepared,
+  CheckDetail,
   ReportView,
 } from "../../docs/project/contracts/contracts";
 
@@ -24,7 +25,11 @@ const secretaryList = "/secretary/batches";
 
 test.use({ actionTimeout: 10_000, navigationTimeout: 15_000 });
 
-type Fixture = { location: string; checks: Array<{ public_id: string; revision: number }> };
+type Fixture = {
+  location: string;
+  purpose: string;
+  checks: Array<{ public_id: string; revision: number }>;
+};
 
 async function fixture(): Promise<Fixture> {
   const runs = join(root, "runtime-data", "dev");
@@ -41,7 +46,7 @@ async function fixture(): Promise<Fixture> {
   const active = candidates[0]?.directory;
   if (!active) throw new Error("The isolated Playwright smoke database is missing.");
   return JSON.parse(
-    execFileSync("php", ["tests/Fixtures/batch-browser.php", String(count)], {
+    execFileSync("php", ["tests/Fixtures/batch-browser.php", String(count - 1)], {
       cwd: join(root, "apps", "check-collect"),
       encoding: "utf-8",
       env: {
@@ -57,7 +62,7 @@ async function fixture(): Promise<Fixture> {
 }
 
 async function login(page: Page, role: string) {
-  const password = process.env.TDS_DEMO_PASSWORD;
+  const password = process.env.TDS_CC_DEMO_PASSWORD ?? process.env.TDS_DEMO_PASSWORD;
   if (!password) throw new Error("The isolated Playwright demo password is missing.");
   const response = await page.goto(checkCollect + "/login");
   expect(response?.status()).toBe(200);
@@ -186,12 +191,36 @@ test("collector prepares paper handover and secretary reviews exact revisions an
 
   await login(page, "collector");
   await login(secretary, "secretary");
-  const response = await page.goto(checkCollect + batchList);
+  await expect(secretary.getByRole("heading", { name: "总秘书处", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: /^快速登记/ }).click();
+  await page.locator("#quick-location").selectOption(sample.location);
+  await page.locator("#quick-purpose").selectOption(sample.purpose);
+  const number = String(count).padStart(6, "0");
+  await page.locator("#quick-member_name").fill(`虚构信众${number}`);
+  await page.locator("#quick-check_number").fill(number);
+  await page.locator("#quick-check_date").fill("2026-12-01");
+  await page.locator("#quick-amount").fill("12.34");
+  await page.locator("#quick-verification").selectOption("verified");
+  await page.getByRole("checkbox", { name: "登记后审核通过" }).check();
+  await page.locator("#quick-intent").check();
+  const entered = await action<CheckDetail>(
+    page,
+    "/collector/checks",
+    () => page.getByRole("button", { name: "登记支票", exact: true }).click(),
+    201,
+  );
+  expect(entered.status).toBe("accepted");
+  await page.getByRole("link", { name: "收集员工作台", exact: true }).click();
+  const [response] = await Promise.all([
+    page.waitForResponse(checkCollect + batchList),
+    page.getByRole("link", { name: /^批次/ }).click(),
+  ]);
+  await expect(page).toHaveURL(checkCollect + batchList);
   expect(response?.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");
   await expect(page.getByRole("heading", { name: "批次管理" })).toBeVisible();
   await axe(page);
   await page.getByRole("button", { name: "新建批次", exact: true }).click();
-  await select(page, "batch-location_public_id", "演示收款点");
+  await select(page, "batch-location_public_id", "演示批次收款点");
   await page.getByLabel("批次名称 *", { exact: true }).fill(title);
   await page.getByLabel("印刷报表标题").fill(heading);
   await page.getByLabel("备注").fill("演示批次跨日移交");
@@ -210,7 +239,7 @@ test("collector prepares paper handover and secretary reviews exact revisions an
   let batch = await action<BatchDetail>(page, base + "/checks", () =>
     page.getByRole("button", { name: "添加支票", exact: true }).click(),
   );
-  for (const check of sample.checks.slice(1)) {
+  for (const check of [...sample.checks.slice(1), entered]) {
     batch = await fetchJson<BatchDetail>(page, base + "/checks", {
       expected_revision: batch.revision,
       check_public_id: check.public_id,
@@ -261,7 +290,8 @@ test("collector prepares paper handover and secretary reviews exact revisions an
   await expect(page.getByRole("heading", { name: "Batches", exact: true })).toBeVisible();
   await axe(page);
 
-  await secretary.goto(checkCollect + secretaryList);
+  await secretary.reload();
+  await expect(secretary).toHaveURL(checkCollect + "/dashboard");
   await expect(secretary.getByRole("link", { name: title })).toBeVisible();
   await secretary.screenshot({ path: join(evidence, "secretary-batches.png") });
   await axe(secretary);

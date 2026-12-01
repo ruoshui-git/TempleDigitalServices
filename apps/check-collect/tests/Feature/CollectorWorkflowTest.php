@@ -71,7 +71,9 @@ final class CollectorWorkflowTest extends FileBackedSqliteTestCase
             ->where('locations.0.public_id', $this->location));
         $this->get('/admin/purposes')->assertForbidden();
         $this->actingAs(User::factory()->create(['role' => StaffRole::Secretary]));
-        $this->get('/dashboard')->assertInertia(static fn(Assert $page) => $page->component('Dashboard'));
+        $this->get('/dashboard?verified=1')->assertInertia(
+            static fn(Assert $page) => $page->component('Secretary/Index')->where('total', 0),
+        );
         $this->get(self::ROOT)->assertForbidden();
         $this->get(self::ROOT . '/new')->assertForbidden();
         $this->get(self::ROOT . '/' . $id)->assertForbidden();

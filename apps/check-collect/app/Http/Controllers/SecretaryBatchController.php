@@ -28,7 +28,7 @@ final readonly class SecretaryBatchController
         }
         Inertia::share('batchLocations', BatchPageOptions::locations(secretary: true));
 
-        return Inertia::render('Secretary/Index', BatchPages::listing($request, secretary: true));
+        return Inertia::render('Secretary/Index', BatchPages::listing($request->query(), secretary: true));
     }
 
     public function show(Request $request, string $id): Response

@@ -40,7 +40,7 @@ final readonly class BatchController
         CheckCollectPolicy::collector($request->user());
         Inertia::share('batchLocations', BatchPageOptions::locations());
 
-        return Inertia::render('Batches/Index', BatchPages::listing($request));
+        return Inertia::render('Batches/Index', BatchPages::listing($request->query()));
     }
 
     public function show(Request $request, string $id): Response

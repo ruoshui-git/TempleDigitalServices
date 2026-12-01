@@ -10,7 +10,7 @@ $admin = App\Models\User::query()->where('email', 'admin@cc.example.test')->firs
 $collector = App\Models\User::query()->where('email', 'collector@cc.example.test')->firstOrFail();
 $catalog = new App\CheckCollect\Services\Catalog();
 $location = $catalog->location($admin, [
-    'name' => '演示收款点',
+    'name' => '演示批次收款点',
     'active' => true,
     'required' => ['front' => false, 'back' => false],
 ]);
@@ -60,4 +60,8 @@ for ($n = 1; $n <= (int) $argv[1]; $n++) {
     $rows[] = ['public_id' => $row->public_id, 'revision' => $row->revision];
 }
 
-echo json_encode(['location' => $location['public_id'], 'checks' => $rows], JSON_THROW_ON_ERROR);
+echo json_encode([
+    'location' => $location['public_id'],
+    'purpose' => $purpose['public_id'],
+    'checks' => $rows,
+], JSON_THROW_ON_ERROR);

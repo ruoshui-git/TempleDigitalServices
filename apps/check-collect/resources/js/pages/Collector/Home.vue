@@ -64,6 +64,11 @@ defineProps<{ admin: boolean }>();
                         $t('collector.' + path)
                     }}</Link></Button
                 >
+                <Button as-child variant="outline">
+                    <Link href="/secretary/batches">{{
+                        $t('secretary.title')
+                    }}</Link>
+                </Button>
             </div>
         </div>
     </section>

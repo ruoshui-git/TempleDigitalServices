@@ -6,7 +6,6 @@ use App\CheckCollect\Data\Input;
 use App\Enums\BatchStatus;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\JoinClause;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use stdClass;
@@ -24,10 +23,12 @@ final class BatchPages
         'created_at' => 'public_id',
     ];
 
-    /** @return array<string, mixed> */
-    public static function listing(Request $request, bool $secretary = false): array
+    /**
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public static function listing(array $input = [], bool $secretary = false): array
     {
-        $input = $request->query();
         $parameters = validator($input, [
             'filter' => ['sometimes', 'array:status,location_id,date_from,date_to,q'],
             'filter.status' => ['nullable', Rule::enum(BatchStatus::class)],
