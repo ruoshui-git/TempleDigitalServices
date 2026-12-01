@@ -9,3 +9,39 @@ Rejected alternatives: (a) `t3_thread_launch` worktree threads per worker, which
 
 ## D-003 — No WSL resource change during Phase 0–1 (2026-12-01)
 WSL hosts unrelated live workloads. Concurrency is limited instead (≤ 3 heavy workers). Proposed profiles are in `ENVIRONMENT.md` and will be applied only with owner approval.
+
+## D-004 — Primary stack: Laravel 13 + Inertia 3 + Vue 3 + TypeScript (2026-12-01)
+- **Framework:** PHP 8.5 (Laravel 13 supports 8.3–8.5; not 8.6 yet), from the official Laravel Vue starter kit via `laravel new --vue --pest`. Pest for tests, Playwright for browser tests, Laravel Boost for agent assistance.
+- **Data:** SQLite in WAL mode with a non-zero `busy_timeout`.
+- **Documents:** PDFs via spatie/laravel-pdf with the Chrome driver and bundled Noto Sans CJK SC (Regular + Bold). XLSX via PhpSpreadsheet with explicit cell types.
+- **Evidence:** research 01, spikes 05 and 06.
+- **Rejected:** ASP.NET Core/Blazor (more admin and export wiring, circuit reconnect behaviour); AdonisJS (more custom staff UI work); Django (admin poorly suited to process-centric UIs).
+
+## D-005 — One component system: shadcn-vue (Reka UI), as shipped by the starter kit (2026-12-01)
+- No Filament and no Nuxt UI.
+- **Filament** would add a second UI stack (Livewire/Blade) with its own look, testing conventions and asset pipeline. Its biggest win, CRUD tables, is a small part of this scope, while the collector review flow needs custom fast interactions anyway.
+- **Nuxt UI** conflicted with the kit's components and needed a prefixed second stylesheet (spike 06).
+- **shadcn-vue** components are owned source code themed by CSS variables, which map directly onto our design tokens.
+- **Cost:** we build one shared data-table component (TanStack Table recipe), once.
+
+## D-006 — Demo runtime: FrankenPHP 1.13.x, natively on Windows; development in WSL (2026-12-01)
+- **Why Windows:** `artisan serve` serializes requests on Windows (20 × 500 ms took 10.9 s, against 0.7 s on FrankenPHP).
+- **Why not WSL for the demo:** serving from WSL NAT would need portproxy rules that break whenever the WSL IP changes. Native Windows serving reaches the Hyper-V VM (Default Switch) and phones (Wi-Fi) directly.
+- **Versions:** both OSes use FrankenPHP 1.13.x with PHP 8.5.x (1.14 bundles PHP 8.6, which Laravel 13 doesn't support).
+- **Consequence:** code must stay OS-portable, and the acceptance suite runs on both Windows and WSL.
+
+## D-007 — LAN demo over HTTP; production requires trusted HTTPS (2026-12-01)
+- Members' phones can't reasonably install a local CA during a live demo.
+- Native `<input capture>` camera capture doesn't need a secure context, and getUserMedia is not used.
+- Optional HTTPS with the FrankenPHP internal CA is documented for devices the owner controls.
+- **Risk:** the POC carries fictional data only; production must use a publicly trusted certificate.
+
+## D-008 — Service Desk synchronization: short polling of a revisioned state snapshot (2026-12-01)
+- Kiosk and console poll a small authenticated endpoint about every 750 ms, sending `If-None-Match`/revision so unchanged state returns 304.
+- Every transition is validated, persisted and revision-bumped server-side before the response. A reload gets the same snapshot.
+- **No extra processes:** no Reverb or Redis. SSE or Mercure (built into FrankenPHP) remain upgrade paths if latency matters.
+
+## D-009 — WSL development profile applied (2026-12-01)
+- **Change:** owner-authorized. `.wslconfig` memory 14 GB → **10 GB**, `processors=12` added. Other settings preserved. Backup: `%USERPROFILE%\.wslconfig.bak-2026-12-01-before-tds`.
+- **Verified:** the guest shows 12 CPUs and 9.7 GiB. The ERPNext containers restarted automatically.
+- **Incident:** the first `wsl --shutdown` raced with T3's automatic WSL relaunch and produced `Wsl/Service/E_UNEXPECTED`. A second shutdown/start succeeded. See `ENVIRONMENT.md`.
