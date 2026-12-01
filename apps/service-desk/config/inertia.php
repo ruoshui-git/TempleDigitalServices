@@ -1,6 +1,9 @@
 <?php
 
 return [
+    // Inertia's local recorder persists request payloads and response props.
+    'devtools' => ['enabled' => false],
+
     /*
      |--------------------------------------------------------------------------
      | Server Side Rendering
