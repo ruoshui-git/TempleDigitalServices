@@ -16,6 +16,7 @@ let observer: ResizeObserver | undefined;
 let resolution: MediaQueryList | undefined;
 let previousWidth = 0;
 let previousHeight = 0;
+const maxPngDimension = 2048;
 
 function resize() {
     const el = canvas.value;
@@ -24,9 +25,12 @@ function resize() {
     const { width, height } = el.getBoundingClientRect();
     if (!width || !height) return;
 
-    const ratio = Math.max(window.devicePixelRatio || 1, 1);
-    const pixelWidth = Math.round(width * ratio);
-    const pixelHeight = Math.round(height * ratio);
+    const ratio = Math.min(
+        Math.max(window.devicePixelRatio || 1, 1),
+        maxPngDimension / Math.max(width, height),
+    );
+    const pixelWidth = Math.max(1, Math.round(width * ratio));
+    const pixelHeight = Math.max(1, Math.round(height * ratio));
     if (
         width === previousWidth &&
         height === previousHeight &&
