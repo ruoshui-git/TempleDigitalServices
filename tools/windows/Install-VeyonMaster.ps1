@@ -72,9 +72,37 @@ if ($LASTEXITCODE -or !(Test-Path -LiteralPath $cli -PathType Leaf) -or
     throw 'Failed to extract the verified Veyon operator programs and dependencies.'
 }
 
+function ConvertTo-TdsSortedJson([string]$Json) {
+    function Sort-TdsNode($Node) {
+        if ($Node -is [System.Collections.IDictionary]) {
+            $sorted = [ordered]@{}
+            foreach ($key in ($Node.Keys | Sort-Object { [string]$_ } -CaseSensitive)) { $sorted[$key] = Sort-TdsNode $Node[$key] }
+            return $sorted
+        }
+        if ($Node -is [System.Collections.IList]) { return , @($Node | ForEach-Object { Sort-TdsNode $_ }) }
+        return $Node
+    }
+    return ConvertTo-Json -InputObject (Sort-TdsNode (ConvertFrom-Json $Json -AsHashtable -NoEnumerate)) -Compress -Depth 20
+}
+
 function Invoke-VeyonCli {
-    & $cli @args
-    if ($LASTEXITCODE) { throw "Veyon CLI $($args[0]) $($args[1]) failed (exit $LASTEXITCODE)." }
+    $output = @(& $cli @args 2>&1)
+    $code = $LASTEXITCODE
+    if (!$code) { return $output }
+    # This setup deliberately runs Veyon without registering its Windows service (see KIOSK_SETUP).
+    # `config set` stores the value and then fails only while applying the service autostart flag.
+    # Accept exactly that case, and only when reading the key back proves the value was stored.
+    if ($args.Count -ge 4 -and $args[0] -eq 'config' -and $args[1] -eq 'set' -and
+        ($output -join "`n") -match 'Could not modify the autostart property for the Veyon Service') {
+        $stored = (@(& $cli config get $args[2] 2>&1) -join "`n").Trim()
+        $expected = [string]$args[3]
+        if (!$LASTEXITCODE -and ($stored -ceq $expected -or
+                ($args.Count -ge 5 -and $args[4] -eq 'json' -and
+                (ConvertTo-TdsSortedJson $stored) -ceq (ConvertTo-TdsSortedJson $expected)))) {
+            return $output
+        }
+    }
+    throw "Veyon CLI $($args[0]) $($args[1]) failed (exit $code): $(($output | Select-Object -Last 2) -join ' ')"
 }
 
 $keyHome = Join-Path $homePath 'veyon-keys'
@@ -117,8 +145,17 @@ if (!(Test-Path -LiteralPath $publicKey -PathType Leaf)) {
 $temporary = "$export.$([guid]::NewGuid()).pem"
 try {
     Invoke-VeyonCli authkeys export servicedesk/public $temporary | Out-Null
+    # Veyon marks exported key files ReadOnly; clear it so the atomic replace and cleanup succeed.
+    foreach ($file in $temporary, $export) {
+        if ([IO.File]::Exists($file)) { [IO.File]::SetAttributes($file, [IO.File]::GetAttributes($file) -band -bnot [IO.FileAttributes]::ReadOnly) }
+    }
     [IO.File]::Move($temporary, $export, $true)
-} finally { [IO.File]::Delete($temporary) }
+} finally {
+    if ([IO.File]::Exists($temporary)) {
+        [IO.File]::SetAttributes($temporary, [IO.FileAttributes]::Normal)
+        [IO.File]::Delete($temporary)
+    }
+}
 
 $application = @{
     Type = 1; Name = '返回服务台 · Return to service desk'; Path = '/usr/local/bin/kiosk-return'
