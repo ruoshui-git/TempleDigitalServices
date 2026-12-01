@@ -1,0 +1,46 @@
+# Dependencies / build output
+node_modules/
+vendor/
+dist/
+build/
+public/build/
+public/hot
+
+# Runtime data — never commit (POC uses fictional data, but runtime stores stay local)
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+storage/app/private/
+storage/app/public/
+storage/logs/
+storage/framework/
+runtime-data/
+exports/
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_*
+veyon-keys/
+
+# Tooling
+.phpunit.result.cache
+.phpunit.cache/
+coverage/
+playwright-report/
+test-results/
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Agent scratch
+.claude/settings.local.json
+phase0-smoke/
