@@ -1,4 +1,4 @@
-# M1a development on WSL
+# Development and demo on WSL
 
 From the repository root, run `tools/dev/setup-wsl.sh` with Node.js 26 and npm available. It installs PHP 8.5 through php.new only if needed, downloads and verifies pinned runtime assets, installs the Composer and npm locks, initializes missing app keys, migrates SQLite, and builds Vite assets. It uses a process-local PATH and preserves existing app keys and databases.
 
@@ -17,7 +17,9 @@ The Service Desk launcher adds the mock origin to `TDS_KIOSK_FRAME_ORIGINS`. To 
 
 ## Local sample accounts
 
-Set `APP_DEMO=true` and choose a disposable `TDS_DEMO_PASSWORD` in each app's ignored `.env` before running `php artisan db:seed --class=DemoSeeder` in that app. The browser smoke sets these for its isolated runtime. Demo credentials are for fictional data.
+Choose a disposable `TDS_DEMO_PASSWORD` in each app's ignored `.env`, then run `tools/dev/dev.sh --demo`. The command creates and seeds fresh SQLite databases and private storage under ignored `runtime-data/dev/` for that run. Stop with Ctrl+C and restart with the same command to reset. The launcher prints the account names, passwords when run in a terminal, kiosk pairing steps, member link and local QR file path. A phone on a separate device needs the native Windows LAN demo, since WSL binds to loopback.
+
+To seed a development database separately, set `APP_DEMO=true` in its local `.env` and run `php artisan db:seed --class=DemoSeeder` in the app directory. The browser smoke sets demo mode and generates its own disposable credentials and data.
 
 ## Quality tooling
 

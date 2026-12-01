@@ -100,6 +100,11 @@ try {
             }
         }
         Assert-TdsPrivateAcl (Join-Path $data '.env')
+        $seeded = Join-Path $data '.demo-seeded'
+        Assert-TdsNoReparsePoints $seeded
+        if (!(Test-Path -LiteralPath $seeded -PathType Leaf)) {
+            throw "Provision $app by running Reset-DemoData.ps1 before starting the demo."
+        }
     }
     Assert-TdsPrivateTree $paths.Caddy
 
