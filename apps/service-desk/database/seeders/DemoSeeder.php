@@ -33,5 +33,7 @@ class DemoSeeder extends Seeder
                 $user->save();
             }
         });
+
+        ServiceDeskDemo::seed();
     }
 }

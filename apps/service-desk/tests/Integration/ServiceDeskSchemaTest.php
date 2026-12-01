@@ -1,0 +1,136 @@
+<?php
+
+namespace Tests\Integration;
+
+use App\Support\Tx;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use PDO;
+
+final class ServiceDeskSchemaTest extends FileBackedSqliteTestCase
+{
+    private const string TS = '2026-01-01 00:00:00';
+
+    public function test_fresh_laravel_schema_matches_frozen_file_backed_schema(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'tds-frozen-sd-');
+        self::assertIsString($file);
+
+        try {
+            $frozen = new PDO('sqlite:' . $file);
+            $frozen->exec(
+                'PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON;',
+            );
+            $frozen->exec('CREATE TABLE users (id INTEGER PRIMARY KEY);');
+            $sql = file_get_contents(base_path('../../docs/project/contracts/service-desk.sql'));
+            self::assertIsString($sql);
+            $frozen->exec($sql);
+
+            $reference = $frozen->query(
+                'SELECT name FROM sqlite_master WHERE type = \'table\' AND name <> \'users\' ORDER BY name',
+            );
+            self::assertNotFalse($reference);
+            $tables = $reference->fetchAll(PDO::FETCH_COLUMN);
+            unset($reference);
+            self::assertCount(10, $tables);
+            self::assertSame(self::schema($frozen, $tables), self::schema(DB::getPdo(), $tables));
+            self::assertSame([], DB::select('PRAGMA foreign_key_check'));
+        } finally {
+            unset($frozen);
+            unlink($file);
+        }
+    }
+
+    public function test_frozen_service_desk_probes_against_migrated_database(): void
+    {
+        DB::table('users')->insert([
+            'id' => 1,
+            'name' => 'Sample',
+            'email' => 'sample@example.test',
+            'password' => 'fictional-test-hash',
+            'public_id' => self::uid(1),
+        ]);
+        self::probe("INSERT INTO workstations (id,public_id,name,generation_changed_at) VALUES (1,?,'Sample',?),(2,?,'Sample',?)", [
+            self::uid(1),
+            self::TS,
+            self::uid(2),
+            self::TS,
+        ]);
+        $session = <<<'SQL'
+            INSERT INTO service_sessions (id,public_id,workstation_id,generation,employee_id,status,revision,screen,started_at)
+            VALUES (?,?,1,?,1,'active',1,'{}',?)
+            SQL;
+        self::probe($session, [1, self::uid(1), 1, self::TS]);
+        self::probe($session, [2, self::uid(2), 2, self::TS], 'UNIQUE constraint failed');
+        self::probe(
+            'UPDATE workstations SET session_generation=1,active_session_id=1 WHERE id=2',
+            [],
+            'FOREIGN KEY constraint failed',
+        );
+        self::probe('UPDATE workstations SET session_generation=1,active_session_id=1 WHERE id=1');
+
+        $registration = <<<'SQL'
+            INSERT INTO registrations (public_id,session_id,state,revision,created_at)
+            VALUES (?,1,'collecting',1,?)
+            SQL;
+        self::probe($registration, [self::uid(1), self::TS]);
+        self::probe($registration, [self::uid(2), self::TS], 'UNIQUE constraint failed');
+        self::probe(
+            "INSERT INTO external_apps VALUES ('chmeetings-test','演示','Sample',NULL,NULL,'iframe','blocked',NULL)",
+        );
+        self::probe(
+            "UPDATE external_apps SET url='https://example.invalid/',origin='https://example.invalid'",
+            [],
+            'CHECK constraint failed',
+        );
+    }
+
+    /** @param list<string> $tables
+     * @return array<string, mixed>
+     */
+    private static function schema(PDO $db, array $tables): array
+    {
+        $master = $db->prepare(
+            'SELECT type,name,tbl_name,sql FROM sqlite_master WHERE tbl_name IN ('
+            . implode(',', array_fill(0, count($tables), '?'))
+            . ') ORDER BY type,name',
+        );
+        $master->execute($tables);
+        $schema = [];
+        foreach ($master->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $row['sql'] = $row['sql'] === null ? null : preg_replace('/\s+/', ' ', trim($row['sql']));
+            $schema['sqlite_master'][] = $row;
+        }
+        foreach ($tables as $table) {
+            foreach (['table_xinfo', 'foreign_key_list', 'index_list'] as $pragma) {
+                $statement = $db->prepare('SELECT * FROM pragma_' . $pragma . '(?)');
+                $statement->execute([$table]);
+                $schema[$table][$pragma] = $statement->fetchAll(PDO::FETCH_ASSOC);
+            }
+            foreach ($schema[$table]['index_list'] as $index) {
+                $statement = $db->prepare('SELECT * FROM pragma_index_xinfo(?)');
+                $statement->execute([$index['name']]);
+                $schema[$table]['indexes'][$index['name']] = $statement->fetchAll(PDO::FETCH_ASSOC);
+            }
+        }
+
+        return $schema;
+    }
+
+    /** @param list<int|string> $bindings */
+    private static function probe(string $sql, array $bindings = [], ?string $error = null): void
+    {
+        try {
+            self::assertTrue(Tx::write(static fn(): bool => DB::statement($sql, $bindings)));
+            self::assertNull($error, 'Expected SQLite to reject the statement.');
+        } catch (QueryException $exception) {
+            self::assertNotNull($error);
+            self::assertStringContainsString($error, $exception->getMessage());
+        }
+    }
+
+    private static function uid(int $number): string
+    {
+        return str_pad((string) $number, 26, '0', STR_PAD_LEFT);
+    }
+}

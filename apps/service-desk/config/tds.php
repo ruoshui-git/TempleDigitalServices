@@ -7,5 +7,7 @@ return [
     'frankenphp_version' => env('TDS_FRANKENPHP_VERSION'),
     'peer_session_cookie' => env('TDS_PEER_SESSION_COOKIE', '__Host-tds_cc'),
     'frame_origins' => env('TDS_KIOSK_FRAME_ORIGINS', ''),
+    'chmeetings_url' => env('TDS_CHMEETINGS_URL'),
+    'mock_form_origin' => env('TDS_MOCK_FORM_ORIGIN'),
     'member_origins' => env('TDS_MEMBER_ORIGINS', ''),
 ];

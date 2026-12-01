@@ -1,0 +1,479 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { AppShell } from '@tds/design';
+import KioskFile from '@/components/desk/KioskFile.vue';
+import ScreenContent from '@/components/desk/ScreenContent.vue';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+    createDeskPoll,
+    deskActionKey,
+    DeskRequestError,
+    deskRequest,
+} from '@/lib/desk';
+import type { KioskInput, KioskState } from '@/lib/desk';
+
+const { t, locale } = useI18n();
+const state = shallowRef<KioskState | null>(null);
+const status = ref<'checking' | 'unpaired' | 'ready' | 'blank'>('checking');
+const pairingCode = ref('');
+const name = ref('');
+const phone = ref('');
+const saved = ref(false);
+const busy = ref(false);
+const message = ref('');
+const screen = computed(() => state.value?.screen);
+const manualInfo = computed(() => {
+    const value = screen.value;
+    return value?.type === 'info_request' && value.origin === 'manual'
+        ? value.payload
+        : null;
+});
+const manualConfirmation = computed(
+    () =>
+        screen.value?.type === 'confirmation' &&
+        screen.value.origin === 'manual',
+);
+const file = computed(() => {
+    const value = screen.value;
+    return value?.type === 'document' || value?.type === 'signature'
+        ? value.payload.document
+        : null;
+});
+let etag: string | null = null;
+let lastSuccess = performance.now();
+let epoch = 0;
+let draftSeq = 0;
+let draftTimer: ReturnType<typeof setTimeout>;
+let draftInFlight = false;
+let dirtyDraft = false;
+let writes = new AbortController();
+let heartbeat: ReturnType<typeof setInterval>;
+
+function resetInput() {
+    epoch += 1;
+    clearTimeout(draftTimer);
+    dirtyDraft = false;
+    draftInFlight = false;
+    writes.abort();
+    writes = new AbortController();
+    draftSeq = 0;
+    name.value = '';
+    phone.value = '';
+    saved.value = false;
+    busy.value = false;
+    message.value = '';
+}
+
+function clearState() {
+    resetInput();
+    etag = null;
+    state.value = null;
+}
+
+function accept(next: KioskState) {
+    const previous = state.value;
+    if (
+        previous &&
+        (next.generation < previous.generation ||
+            (next.generation === previous.generation &&
+                'revision' in previous &&
+                'revision' in next &&
+                next.revision < previous.revision))
+    )
+        return;
+
+    if (
+        next.generation !== previous?.generation ||
+        next.screen.screen_id !== previous.screen.screen_id
+    ) {
+        resetInput();
+        if (
+            next.screen.type === 'info_request' &&
+            next.screen.origin === 'manual'
+        ) {
+            name.value = next.screen.payload.prefill.name ?? '';
+            phone.value = next.screen.payload.prefill.phone ?? '';
+        }
+        if (previous && 'revision' in previous && !('revision' in next)) {
+            history.replaceState(null, '', '/kiosk');
+        }
+    }
+
+    if ('draft_seq' in next) draftSeq = Math.max(next.draft_seq, draftSeq);
+    state.value = next;
+    status.value = 'ready';
+}
+
+function unpaired() {
+    clearState();
+    status.value = 'unpaired';
+    poll.pause();
+}
+
+const poll = createDeskPoll(async (signal) => {
+    const version = epoch;
+    try {
+        const response = await deskRequest('/kiosk/state', {
+            signal,
+            etag: state.value ? etag : null,
+        });
+        const next: KioskState | null =
+            response.status === 304 ? null : await response.json();
+        if (signal.aborted || version !== epoch) return;
+        lastSuccess = performance.now();
+        if (next) accept(next);
+        etag = response.headers.get('ETag');
+    } catch (error) {
+        if (
+            version !== epoch ||
+            (signal.aborted && signal.reason !== 'timeout')
+        )
+            return;
+        if (error instanceof DeskRequestError && error.status === 401) {
+            unpaired();
+            return;
+        }
+        throw error;
+    }
+});
+
+function revalidate() {
+    clearState();
+    status.value = 'checking';
+    lastSuccess = performance.now();
+    if (document.visibilityState === 'hidden') poll.pause();
+    else poll.restart();
+}
+
+async function pair() {
+    const version = epoch;
+    busy.value = true;
+    message.value = '';
+    try {
+        const response = await deskRequest('/kiosk/pair', {
+            method: 'POST',
+            data: { code: pairingCode.value },
+            signal: writes.signal,
+        });
+        const next: KioskState = await response.json();
+        if (version !== epoch) return;
+        pairingCode.value = '';
+        lastSuccess = performance.now();
+        accept(next);
+        poll.restart();
+    } catch (error) {
+        if (version === epoch) message.value = errorText(error);
+    } finally {
+        if (version === epoch) busy.value = false;
+    }
+}
+
+function errorText(error: unknown) {
+    return error instanceof DeskRequestError && error.message
+        ? error.message
+        : t('desk.networkError');
+}
+
+function handleWriteError(error: unknown) {
+    if (error instanceof DeskRequestError) {
+        if (error.status === 401) {
+            unpaired();
+            return;
+        }
+        const previous = state.value?.screen.screen_id;
+        if (error.detail?.snapshot) accept(error.detail.snapshot as KioskState);
+        if (
+            error.detail?.code === 'E-STALE-SCREEN' &&
+            previous === state.value?.screen.screen_id
+        ) {
+            name.value = '';
+            phone.value = '';
+            saved.value = true;
+        }
+    }
+    message.value = errorText(error);
+}
+
+function queueDraft() {
+    dirtyDraft = true;
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => void saveDraft(), 350);
+}
+
+async function saveDraft() {
+    const current = state.value;
+    if (
+        !current ||
+        draftInFlight ||
+        !dirtyDraft ||
+        busy.value ||
+        saved.value ||
+        !manualInfo.value
+    )
+        return;
+    const version = epoch;
+    dirtyDraft = false;
+    draftInFlight = true;
+    try {
+        const response = await deskRequest(
+            `/kiosk/screens/${current.screen.screen_id}/draft`,
+            {
+                method: 'PUT',
+                data: {
+                    seq: draftSeq + 1,
+                    type: 'info_request',
+                    origin: 'manual',
+                    values: {
+                        name: name.value || null,
+                        phone: phone.value || null,
+                    },
+                },
+                signal: writes.signal,
+            },
+        );
+        const result: { draft_seq: number } = await response.json();
+        if (version === epoch) draftSeq = Math.max(draftSeq, result.draft_seq);
+    } catch (error) {
+        if (version === epoch && !saved.value && !busy.value)
+            handleWriteError(error);
+    } finally {
+        if (version === epoch) {
+            draftInFlight = false;
+            if (dirtyDraft) queueDraft();
+        }
+    }
+}
+
+async function answer(
+    action: 'submit_info' | 'confirm' | 'request_correction',
+) {
+    const current = state.value;
+    if (!current || !('revision' in current) || busy.value) return;
+    const version = epoch;
+    const signal = writes.signal;
+    const key = deskActionKey();
+    const data: KioskInput =
+        action === 'submit_info'
+            ? {
+                  action,
+                  type: 'info_request',
+                  origin: 'manual',
+                  expected_revision: current.revision,
+                  values: { name: name.value, phone: phone.value },
+              }
+            : {
+                  action,
+                  type: 'confirmation',
+                  origin: 'manual',
+                  expected_revision: current.revision,
+              };
+    clearTimeout(draftTimer);
+    busy.value = true;
+    message.value = '';
+    try {
+        for (let attempt = 0; ; attempt++) {
+            try {
+                const response = await deskRequest(
+                    `/kiosk/screens/${current.screen.screen_id}/response`,
+                    {
+                        method: 'POST',
+                        data,
+                        key,
+                        signal,
+                    },
+                );
+                const next: KioskState = await response.json();
+                if (version !== epoch) return;
+                name.value = '';
+                phone.value = '';
+                saved.value = true;
+                etag = null;
+                accept(next);
+                poll.restart();
+                break;
+            } catch (error) {
+                if (version !== epoch) return;
+                if (
+                    !(error instanceof DeskRequestError) ||
+                    error.detail?.code !== 'E-IDEMP-PENDING' ||
+                    attempt >= 10
+                )
+                    throw error;
+                await new Promise((resolve) =>
+                    setTimeout(resolve, error.retryAfter * 1000),
+                );
+                if (signal.aborted) return;
+            }
+        }
+    } catch (error) {
+        if (version === epoch) handleWriteError(error);
+    } finally {
+        if (version === epoch) busy.value = false;
+    }
+}
+
+function toggleLocale() {
+    locale.value = locale.value === 'en' ? 'zh-CN' : 'en';
+    document.documentElement.lang = locale.value;
+}
+
+onMounted(() => {
+    window.addEventListener('pageshow', revalidate);
+    document.addEventListener('visibilitychange', revalidate);
+    heartbeat = setInterval(() => {
+        if (
+            status.value !== 'blank' &&
+            status.value !== 'unpaired' &&
+            performance.now() - lastSuccess >= 10_000
+        ) {
+            clearState();
+            status.value = 'blank';
+        }
+    }, 200);
+    revalidate();
+});
+
+onBeforeUnmount(() => {
+    window.removeEventListener('pageshow', revalidate);
+    document.removeEventListener('visibilitychange', revalidate);
+    clearInterval(heartbeat);
+    poll.pause();
+    clearState();
+});
+</script>
+
+<template>
+    <AppShell
+        audience="kiosk"
+        product-chinese="服务台"
+        product-english="Service Desk"
+    >
+        <template #status>
+            <span v-if="status !== 'ready'">{{
+                t('desk.connection.' + status)
+            }}</span>
+            <Button
+                v-if="status !== 'blank'"
+                variant="ghost"
+                class="ms-2"
+                @click="toggleLocale"
+            >
+                <span :lang="locale === 'en' ? 'zh-CN' : 'en'">{{
+                    locale === 'en' ? '简体中文' : 'English'
+                }}</span>
+            </Button>
+        </template>
+
+        <div
+            v-if="status === 'blank'"
+            class="fixed inset-0 z-50 bg-background"
+            data-testid="heartbeat-blank"
+            role="status"
+        >
+            <span class="sr-only">{{ t('desk.connection.blank') }}</span>
+        </div>
+        <div
+            v-else
+            class="grid min-h-[65dvh] place-items-center"
+            aria-live="polite"
+        >
+            <form
+                v-if="status === 'unpaired'"
+                class="w-full max-w-md space-y-6"
+                @submit.prevent="pair"
+            >
+                <h1>{{ t('desk.pairHeading') }}</h1>
+                <div class="space-y-2">
+                    <Label for="pairing-code">{{ t('desk.pairCode') }}</Label>
+                    <Input
+                        id="pairing-code"
+                        v-model="pairingCode"
+                        class="uppercase"
+                        maxlength="8"
+                        autocomplete="off"
+                        autocapitalize="characters"
+                        required
+                    />
+                </div>
+                <p v-if="message" role="alert" class="text-destructive">
+                    {{ message }}
+                </p>
+                <Button class="w-full" :disabled="busy">{{
+                    t('desk.pair')
+                }}</Button>
+            </form>
+            <div
+                v-else-if="screen && state"
+                :key="`${state.generation}:${screen.screen_id}`"
+                class="w-full text-center"
+            >
+                <h1 v-if="saved">{{ t('desk.responseSaved') }}</h1>
+                <ScreenContent v-else :screen="screen">
+                    <KioskFile
+                        v-if="file"
+                        :asset="file"
+                        :generation="state.generation"
+                        :title="t('desk.screens.document')"
+                    />
+                    <form
+                        v-if="manualInfo"
+                        autocomplete="off"
+                        class="mx-auto mt-8 w-full max-w-md space-y-6 text-start"
+                        @submit.prevent="answer('submit_info')"
+                    >
+                        <div class="space-y-2">
+                            <Label for="visitor-name">{{
+                                t('desk.visitorName')
+                            }}</Label>
+                            <Input
+                                id="visitor-name"
+                                v-model="name"
+                                :disabled="busy"
+                                maxlength="120"
+                                required
+                                @update:model-value="queueDraft"
+                            />
+                        </div>
+                        <div class="space-y-2">
+                            <Label for="visitor-phone">{{
+                                t('desk.visitorPhone')
+                            }}</Label>
+                            <Input
+                                id="visitor-phone"
+                                v-model="phone"
+                                :disabled="busy"
+                                type="tel"
+                                maxlength="25"
+                                required
+                                @update:model-value="queueDraft"
+                            />
+                        </div>
+                        <Button class="w-full" :disabled="busy">{{
+                            t('desk.submit')
+                        }}</Button>
+                    </form>
+                    <div
+                        v-if="manualConfirmation"
+                        class="flex flex-wrap justify-center gap-4"
+                    >
+                        <Button :disabled="busy" @click="answer('confirm')">{{
+                            t('desk.confirm')
+                        }}</Button>
+                        <Button
+                            variant="outline"
+                            :disabled="busy"
+                            @click="answer('request_correction')"
+                            >{{ t('desk.correction') }}</Button
+                        >
+                    </div>
+                </ScreenContent>
+                <p v-if="message" role="alert" class="mt-4 text-destructive">
+                    {{ message }}
+                </p>
+            </div>
+        </div>
+    </AppShell>
+</template>

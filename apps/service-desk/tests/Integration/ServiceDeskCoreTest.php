@@ -1,0 +1,704 @@
+<?php
+
+namespace Tests\Integration;
+
+use App\Enums\StaffRole;
+use App\Models\User;
+use App\ServiceDesk\Devices;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Testing\TestResponse;
+use stdClass;
+
+// Integration scenarios share the same file-backed workstation and device fixtures.
+// @mago-expect lint:too-many-methods
+final class ServiceDeskCoreTest extends FileBackedSqliteTestCase
+{
+    private const string ORIGIN = 'https://localhost';
+    private const string STATION = '01K00DE0000000000000000001';
+    private const string OTHER = '01K00DE0000000000000000002';
+    private const string ASSET = '01K00DE0000000000000000003';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->withCredentials();
+        $this->travelTo(Date::parse('2026-12-02 14:20:12', 'UTC'));
+        $this->station(self::STATION);
+    }
+
+    protected function tearDown(): void
+    {
+        $this->travelBack();
+        parent::tearDown();
+    }
+
+    public function test_pairing_issuance_expiry_consumption_rotation_and_revoke(): void
+    {
+        $endpoint = self::ORIGIN . '/console/workstations/' . self::STATION;
+        $admin = User::factory()->create(['role' => StaffRole::Admin]);
+        $employee = User::factory()->create();
+        $this->getJson($endpoint . '/state')->assertNotFound();
+        $this
+            ->actingAs($employee)
+            ->post($endpoint . '/pairings')
+            ->assertForbidden();
+        $this->postJson(self::ORIGIN . '/console/workstations', ['name' => 'Sample'])->assertForbidden();
+        $this
+            ->actingAs($admin)
+            ->postJson(self::ORIGIN . '/console/workstations', ['name' => ' Sample counter '])
+            ->assertCreated()
+            ->assertExactJson([
+                'public_id' => DB::table('workstations')->latest('id')->value('public_id'),
+                'name' => 'Sample counter',
+                'generation' => 0,
+                'last_seen_at' => null,
+                'presence' => 'offline',
+                'paired' => false,
+                'active_session' => null,
+            ]);
+
+        $old = $this
+            ->post($endpoint . '/pairings')
+            ->assertCreated()
+            ->json('code');
+        $code = $this
+            ->post($endpoint . '/pairings')
+            ->assertCreated()
+            ->assertJsonPath('expires_at', '2026-12-02 14:30:12')
+            ->json('code');
+        self::assertMatchesRegularExpression('/\A[' . Devices::ALPHABET . ']{8}\z/', $code);
+        self::assertDatabaseHas('workstation_pairings', [
+            'code_hash' => hash('sha256', $old),
+            'consumed_at' => '2026-12-02 14:20:12',
+        ]);
+        Auth::forgetGuards();
+        $this
+            ->postJson(self::ORIGIN . '/kiosk/pair', ['code' => $old])
+            ->assertUnprocessable()
+            ->assertJsonPath('error.code', 'E-PAIR-CODE');
+        $first = $this
+            ->postJson(self::ORIGIN . '/kiosk/pair', ['code' => strtolower($code)])
+            ->assertOk()
+            ->assertExactJson($this->idle(0));
+        $cookie = $first->getCookie(Devices::COOKIE, false);
+        self::assertNotNull($cookie);
+        self::assertTrue($cookie->isSecure());
+        self::assertTrue($cookie->isHttpOnly());
+        self::assertNull($cookie->getDomain());
+        self::assertSame('/', $cookie->getPath());
+        self::assertSame('strict', $cookie->getSameSite());
+        self::assertSame(365 * 86_400, $cookie->getExpiresTime() - Date::now()->timestamp);
+        $token = $first->getCookie(Devices::COOKIE)?->getValue();
+        self::assertIsString($token);
+        self::assertDatabaseHas('workstations', ['device_token_hash' => hash('sha256', $token)]);
+        $this->postJson(self::ORIGIN . '/kiosk/pair', ['code' => $code])->assertUnprocessable();
+
+        $this
+            ->withCookie(Devices::COOKIE, $token)
+            ->getJson(self::ORIGIN . '/kiosk/state')
+            ->assertOk();
+        $code = $this
+            ->actingAs($admin)
+            ->post($endpoint . '/pairings')
+            ->assertCreated()
+            ->json('code');
+        $second = $this
+            ->postJson(self::ORIGIN . '/kiosk/pair', ['code' => $code])
+            ->assertOk()
+            ->getCookie(Devices::COOKIE)
+            ?->getValue();
+        self::assertIsString($second);
+        self::assertNotSame($token, $second);
+        $this
+            ->getJson(self::ORIGIN . '/kiosk/state', ['If-None-Match' => 'W/"' . self::STATION . '.0.0"'])
+            ->assertUnauthorized()
+            ->assertJsonPath('error.code', 'E-AUTH');
+        $this
+            ->withCookie(Devices::COOKIE, $second)
+            ->getJson(self::ORIGIN . '/kiosk/state')
+            ->assertOk();
+
+        $unused = $this
+            ->post($endpoint . '/pairings')
+            ->assertCreated()
+            ->json('code');
+        $this->delete($endpoint . '/pairing')->assertNoContent();
+        $this->getJson(self::ORIGIN . '/kiosk/state')->assertUnauthorized();
+        $this->postJson(self::ORIGIN . '/kiosk/pair', ['code' => $unused])->assertUnprocessable();
+        $this
+            ->postJson(self::ORIGIN . '/kiosk/pair', ['code' => '22222222'])
+            ->assertTooManyRequests()
+            ->assertJsonPath('error.code', 'E-RATE')
+            ->assertHeader('Retry-After', '60');
+
+        $aged = $this
+            ->post($endpoint . '/pairings')
+            ->assertCreated()
+            ->json('code');
+        $this->travel(10)->minutes();
+        $this->postJson(self::ORIGIN . '/kiosk/pair', ['code' => $aged])->assertUnprocessable();
+    }
+
+    public function test_staff_scope_revision_conflicts_and_intervention_for_session_transitions(): void
+    {
+        $employee = User::factory()->create();
+        $other = User::factory()->create();
+        $admin = User::factory()->create(['role' => StaffRole::Admin]);
+        $endpoint = self::ORIGIN . '/console/workstations/' . self::STATION;
+        $this->getJson(self::ORIGIN . '/console/workstations')->assertUnauthorized();
+        $this
+            ->actingAs(User::factory()->unverified()->create())
+            ->getJson(self::ORIGIN . '/console/workstations')
+            ->assertUnauthorized();
+        $this->actingAs($employee)->getJson('http://localhost/console/workstations')->assertNotFound();
+        $this
+            ->postJson($endpoint . '/sessions', ['expected_generation' => 1])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-STALE-REVISION');
+        $this->postJson($endpoint . '/reset', [
+            'expected_generation' => 0,
+            'expected_revision' => 1,
+            'reason' => null,
+        ])->assertConflict();
+        $this
+            ->postJson($endpoint . '/reset', [
+                'expected_generation' => 0,
+                'expected_revision' => null,
+                'reason' => null,
+            ])
+            ->assertOk()
+            ->assertJsonPath('kiosk.generation', 1);
+        self::assertDatabaseCount('session_events', 0);
+
+        $opened = $this
+            ->postJson($endpoint . '/sessions', ['expected_generation' => 1])
+            ->assertCreated()
+            ->json();
+        $id = $opened['session']['public_id'];
+        $session = self::ORIGIN . '/console/sessions/' . $id;
+        self::assertSame(['kiosk', 'session', 'registration', 'draft', 'response', 'event_seq'], array_keys($opened));
+        self::assertSame(['generation', 'revision', 'screen', 'draft_seq'], array_keys($opened['kiosk']));
+        self::assertNull($opened['registration']);
+        self::assertNull($opened['response']);
+        self::assertSame(1, $opened['event_seq']);
+        $tag = 'W/"' . self::STATION . '.2.1"';
+        $this
+            ->getJson($session . '/state')
+            ->assertOk()
+            ->assertHeader('ETag', $tag);
+        $this
+            ->getJson($session . '/state', ['If-None-Match' => $tag])
+            ->assertStatus(304)
+            ->assertHeader('Cache-Control', 'no-store, private');
+
+        $this
+            ->actingAs($other)
+            ->getJson($session . '/state', ['If-None-Match' => $tag])
+            ->assertNotFound();
+        $this->getJson($session . '/draft')->assertNotFound();
+        $this->postJson($session . '/screen', [
+            'type' => 'welcome',
+            'payload' => new stdClass(),
+            'expected_revision' => 99,
+            'reason' => null,
+        ])->assertNotFound();
+        $this
+            ->postJson($endpoint . '/sessions', ['expected_generation' => 1])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-TRANSITION')
+            ->assertJsonPath('error.snapshot.state', null)
+            ->assertJsonPath('error.snapshot.workstation.active_session', [
+                'public_id' => null,
+                'revision' => null,
+                'own' => false,
+            ]);
+        $this->postJson($endpoint . '/reset', [
+            'expected_generation' => 0,
+            'expected_revision' => null,
+            'reason' => null,
+        ])->assertForbidden();
+        $this->postJson($endpoint . '/takeover', [
+            'expected_generation' => 2,
+            'expected_revision' => 1,
+            'reason' => 'Sample',
+        ])->assertForbidden();
+        $this->postJson($session . '/end', ['expected_revision' => 1, 'reason' => null])->assertNotFound();
+
+        $this
+            ->actingAs($admin)
+            ->getJson($session . '/state')
+            ->assertOk();
+        $this
+            ->postJson($session . '/end', ['expected_revision' => 99, 'reason' => null])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('reason');
+        $this
+            ->postJson($endpoint . '/takeover', [
+                'expected_generation' => 2,
+                'expected_revision' => 2,
+                'reason' => 'Sample handover',
+            ])
+            ->assertConflict()
+            ->assertJsonPath('error.snapshot.state.session.public_id', $id);
+        $replacement = $this
+            ->postJson($endpoint . '/takeover', [
+                'expected_generation' => 2,
+                'expected_revision' => 1,
+                'reason' => 'Sample handover',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('session.generation', 3)
+            ->assertJsonPath('session.employee_public_id', strtoupper($admin->public_id));
+        $this
+            ->getJson($session . '/state')
+            ->assertOk()
+            ->assertJsonPath('session.end_reason', 'Sample handover')
+            ->assertJsonPath('session.revision', 2);
+        self::assertDatabaseHas('audit_events', ['action' => 'session.takeover', 'reason' => 'admin_intervention']);
+        self::assertStringNotContainsString('Sample handover', json_encode(
+            DB::table('audit_events')->get(),
+            JSON_THROW_ON_ERROR,
+        ));
+
+        $this
+            ->postJson($endpoint . '/reset', ['expected_generation' => 3, 'expected_revision' => 1, 'reason' => null])
+            ->assertOk()
+            ->assertJsonPath('kiosk.generation', 4);
+        self::assertDatabaseHas('session_events', ['type' => 'workstation.reset', 'seq' => 3]);
+        self::assertDatabaseCount('service_sessions', 2);
+        $this
+            ->postJson($endpoint . '/takeover', [
+                'expected_generation' => 4,
+                'expected_revision' => 1,
+                'reason' => 'Sample',
+            ])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-TRANSITION');
+        $this
+            ->postJson(self::ORIGIN . '/console/sessions/' . $replacement->json('session.public_id') . '/end', [
+                'expected_revision' => 2,
+                'reason' => null,
+            ])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-TRANSITION');
+    }
+
+    public function test_kiosk_heartbeats_and_stable_idle_etag(): void
+    {
+        $token = $this->device(self::STATION);
+        $this->getJson(self::ORIGIN . '/kiosk/state')->assertUnauthorized();
+        $this->withCookie(Devices::COOKIE, $token);
+        $endpoint = self::ORIGIN . '/kiosk/state';
+        $tag = 'W/"' . self::STATION . '.0.0"';
+        $this->getJson($endpoint)->assertOk()->assertHeader('ETag', $tag)->assertExactJson($this->idle(0));
+        $this->travel(4)->seconds();
+        $this->getJson($endpoint, ['If-None-Match' => $tag])->assertStatus(304);
+        self::assertDatabaseHas('workstations', ['last_seen_at' => '2026-12-02 14:20:12']);
+        $this->travel(1)->seconds();
+        $this->getJson($endpoint, ['If-None-Match' => $tag])->assertStatus(304);
+        self::assertDatabaseHas('workstations', ['last_seen_at' => '2026-12-02 14:20:17']);
+        $staff = User::factory()->create();
+        $this
+            ->actingAs($staff)
+            ->getJson(self::ORIGIN . '/console/workstations')
+            ->assertJsonPath('0.presence', 'online');
+        $this->travel(6)->seconds();
+        $this->getJson(self::ORIGIN . '/console/workstations')->assertJsonPath('0.presence', 'stale');
+        $this->travel(25)->seconds();
+        $this->getJson(self::ORIGIN . '/console/workstations')->assertJsonPath('0.presence', 'offline');
+        DB::table('workstations')->update(['device_expires_at' => '2026-12-02 14:20:48']);
+        $this->getJson($endpoint, ['If-None-Match' => $tag])->assertUnauthorized();
+    }
+
+    public function test_device_revoked_during_snapshot_cannot_receive_an_authenticated_304(): void
+    {
+        $employee = User::factory()->create();
+        $this->open($employee, self::STATION);
+        $token = $this->device(self::STATION);
+        $revokedDuringRead = false;
+        DB::listen(static function (QueryExecuted $event) use (&$revokedDuringRead): void {
+            if (!$revokedDuringRead && str_starts_with($event->sql, 'select * from "service_sessions"')) {
+                $revokedDuringRead = true;
+                DB::table('workstations')
+                    ->where('public_id', self::STATION)
+                    ->update([
+                        'device_token_hash' => null,
+                        'paired_at' => null,
+                        'device_expires_at' => null,
+                    ]);
+            }
+        });
+        $this
+            ->withCookie(Devices::COOKIE, $token)
+            ->getJson(self::ORIGIN . '/kiosk/state', ['If-None-Match' => 'W/"' . self::STATION . '.1.1"'])
+            ->assertUnauthorized()
+            ->assertJsonPath('error.code', 'E-AUTH')
+            ->assertJsonMissingPath('error.snapshot');
+        self::assertTrue($revokedDuringRead);
+    }
+
+    public function test_manual_drafts_and_response_replay_use_only_the_calling_device_screen_and_generation(): void
+    {
+        $employee = User::factory()->create();
+        $this->station(self::OTHER);
+        $first = $this->open($employee, self::STATION);
+        $second = $this->open($employee, self::OTHER);
+        $firstPath = self::ORIGIN . '/console/sessions/' . $first['session']['public_id'];
+        $info = $this
+            ->present($first, 'info_request', [
+                'heading' => ['zh' => '演示', 'en' => 'Sample'],
+                'prefill' => ['name' => null, 'phone' => null],
+            ])
+            ->assertOk()
+            ->json();
+        $id = $info['kiosk']['screen']['screen_id'];
+        $path = self::ORIGIN . '/kiosk/screens/' . $id;
+        $key = 'FICTIONAL_REQUEST_01';
+        $input = [
+            'type' => 'info_request',
+            'origin' => 'manual',
+            'action' => 'submit_info',
+            'expected_revision' => 2,
+            'values' => ['name' => ' Sample Visitor ', 'phone' => ' 555-0100 '],
+        ];
+        $draft = [
+            'type' => 'info_request',
+            'origin' => 'manual',
+            'seq' => 3,
+            'values' => ['name' => 'Sample', 'phone' => null],
+        ];
+        $this->putJson($path . '/draft', $draft)->assertUnauthorized();
+        $this->postJson($path . '/response', $input, ['Idempotency-Key' => $key])->assertUnauthorized();
+
+        $token = $this->device(self::STATION);
+        $otherToken = $this->device(self::OTHER);
+        $this
+            ->withCookie(Devices::COOKIE, $otherToken)
+            ->postJson($path . '/response', $input, ['Idempotency-Key' => $key])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-STALE-SCREEN')
+            ->assertJsonPath('error.snapshot.screen.screen_id', $second['kiosk']['screen']['screen_id']);
+        self::assertDatabaseCount('idempotency_keys', 0);
+
+        $this
+            ->withCookie(Devices::COOKIE, $token)
+            ->putJson($path . '/draft', $draft)
+            ->assertOk()
+            ->assertExactJson(['draft_seq' => 3]);
+        $this
+            ->putJson($path . '/draft', $draft)
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-DRAFT-SEQ')
+            ->assertJsonPath('error.snapshot.draft_seq', 3);
+        $this
+            ->getJson($firstPath . '/draft')
+            ->assertOk()
+            ->assertExactJson([
+                'screen_id' => $id,
+                'draft_seq' => 3,
+                'draft' => array_diff_key($draft, ['seq' => true]),
+            ]);
+        $this
+            ->getJson(self::ORIGIN . '/kiosk/state')
+            ->assertJsonPath('draft_seq', 3)
+            ->assertJsonPath('revision', 2)
+            ->assertJsonMissingPath('draft');
+
+        $this
+            ->postJson($path . '/response', $input)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('Idempotency-Key');
+        self::assertDatabaseCount('idempotency_keys', 0);
+        $stale = $input;
+        $stale['expected_revision'] = 1;
+        $staleHeaders = ['Idempotency-Key' => 'FICTIONAL_STALE_0001'];
+        $this
+            ->postJson($path . '/response', $stale, $staleHeaders)
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-STALE-REVISION')
+            ->assertJsonPath('error.snapshot.revision', 2);
+        $headers = ['Idempotency-Key' => $key];
+        $accepted = $this
+            ->postJson($path . '/response', $input, $headers)
+            ->assertOk()
+            ->assertJsonPath('revision', 3);
+        $this
+            ->postJson($path . '/response', $input, $headers)
+            ->assertOk()
+            ->assertExactJson($accepted->json());
+        $this
+            ->postJson($path . '/response', $stale, $staleHeaders)
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-STALE-REVISION')
+            ->assertJsonPath('error.snapshot.revision', 3);
+        $input['values']['name'] = 'Different Sample';
+        $this
+            ->postJson($path . '/response', $input, $headers)
+            ->assertUnprocessable()
+            ->assertJsonPath('error.code', 'E-IDEMP-MISMATCH');
+        $this
+            ->putJson($path . '/draft', [...$draft, 'seq' => 4])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-STALE-SCREEN');
+        $lease = DB::table('idempotency_keys')->where('key', $key)->first();
+        self::assertSame(1, $lease->scope_version);
+        self::assertSame($id, $lease->resource_public_id);
+        self::assertSame(self::STATION, $lease->principal_id);
+        self::assertStringNotContainsString('Sample Visitor', $lease->response);
+        self::assertSame(1, DB::table('session_events')->where('type', 'kiosk.response')->count());
+
+        $latest = $this->present(
+            ['session' => ['public_id' => $first['session']['public_id'], 'revision' => 3]],
+            'welcome',
+            new stdClass(),
+        )->assertOk();
+        $latest
+            ->assertJsonPath('response.value.values.name', 'Sample Visitor')
+            ->assertJsonPath('draft.draft', null)
+            ->assertJsonPath('kiosk.draft_seq', 0);
+        $replacement = $latest->json('kiosk.screen.screen_id');
+        $this
+            ->postJson($path . '/response', $input, $headers)
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-STALE-SCREEN')
+            ->assertJsonPath('error.snapshot.screen.screen_id', $replacement)
+            ->assertJsonMissingPath('error.snapshot.response');
+        $this->postJson($firstPath . '/end', ['expected_revision' => 4, 'reason' => null])->assertOk();
+        $this
+            ->postJson($path . '/response', $input, $headers)
+            ->assertConflict()
+            ->assertJsonPath('error.snapshot.generation', 2)
+            ->assertJsonPath('error.snapshot.screen.type', 'welcome')
+            ->assertJsonMissingPath('error.snapshot.revision');
+    }
+
+    public function test_confirmation_records_one_response_and_display_only_screens_reject_it(): void
+    {
+        $employee = User::factory()->create();
+        $session = $this->open($employee, self::STATION);
+        $this->withCookie(Devices::COOKIE, $this->device(self::STATION));
+        $fields = [
+            'heading' => ['zh' => '示例确认', 'en' => 'Sample confirmation'],
+            'body' => ['zh' => '请确认内容。', 'en' => 'Please confirm.'],
+        ];
+        $presented = $this->present($session, 'confirmation', $fields)->assertOk()->json();
+        $response = static fn(array $snapshot): string => (
+            self::ORIGIN . '/kiosk/screens/' . $snapshot['kiosk']['screen']['screen_id'] . '/response'
+        );
+        $inputs = [
+            'origin' => 'manual',
+            'type' => 'confirmation',
+            'action' => 'request_correction',
+            'expected_revision' => 2,
+        ];
+        $this->postJson($response($presented), $inputs, [
+            'Idempotency-Key' => '01K00DE0000000000000000010',
+        ])->assertOk()->assertJsonPath('revision', 3);
+        $this
+            ->postJson(
+                $response($presented),
+                [...$inputs, 'expected_revision' => 3],
+                ['Idempotency-Key' => '01K00DE0000000000000000011'],
+            )
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-STALE-SCREEN');
+        $endpoint = self::ORIGIN . '/console/sessions/' . $session['session']['public_id'] . '/state';
+        $this->getJson($endpoint)->assertJsonPath('response.value.action', 'request_correction');
+        $next = $this->present($presented, 'completion', $fields);
+        $next->assertConflict()->assertJsonPath('error.code', 'E-STALE-REVISION');
+        $presented['session']['revision'] = 3;
+        $completed = $this->present($presented, 'completion', $fields)->assertOk()->json();
+        $this
+            ->postJson(
+                $response($completed),
+                [...$inputs, 'expected_revision' => 4],
+                ['Idempotency-Key' => '01K00DE0000000000000000012'],
+            )
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-STALE-SCREEN');
+        self::assertSame(1, DB::table('session_events')->where('type', 'kiosk.response')->count());
+    }
+
+    public function test_strict_request_dtos_reject_invalid_keys_duplicates_and_discriminators(): void
+    {
+        $employee = User::factory()->create();
+        $session = $this->open($employee, self::STATION);
+        $url = self::ORIGIN . '/console/sessions/' . $session['session']['public_id'] . '/screen';
+        foreach ([
+            '{"expected_revision":1,"expected_revision":1,"reason":null,"type":"welcome","payload":{}}',
+            '{"expected_revision":1,"reason":null,"type":"text","payload":{"heading":{"zh":"a","\\u007ah":"b","en":"example"},"body":{"zh":"a","en":"b"}}}',
+            '{"expected_revision":1,"reason":null,"type":"welcome","payload":[]}',
+            '{"expected_revision":9007199254740992,"reason":null,"type":"welcome","payload":{}}',
+            '{"expected_revision":1.0,"reason":null,"type":"welcome","payload":{}}',
+            '{"expected_revision":1,"type":"welcome","payload":{}}',
+            '{"expected_revision":1,"reason":null,"type":"signature","payload":{}}',
+            '{"expected_revision":1,"reason":null,"type":"welcome","payload":{"title":"invalid"}}',
+            "{\"expected_revision\":1,\"reason\":\"\xff\",\"type\":\"welcome\",\"payload\":{}}",
+        ] as $body) {
+            $this
+                ->call(
+                    'POST',
+                    $url,
+                    server: ['CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json'],
+                    content: $body,
+                )
+                ->assertUnprocessable()
+                ->assertJsonStructure(['message', 'errors']);
+        }
+        $this->post($url, ['type' => 'welcome'])->assertStatus(415);
+        $this
+            ->present($session, 'text', [
+                'heading' => ['zh' => ' 示例 ', 'en' => ' "sample": { } '],
+                'body' => ['zh' => "第一行\n第二行", 'en' => 'Sample text'],
+            ])
+            ->assertOk()
+            ->assertJsonPath('kiosk.screen.payload.heading.en', '"sample": { }');
+        self::assertDatabaseCount('session_events', 2);
+    }
+
+    public function test_cross_browser_csrf_and_device_authentication_are_independent(): void
+    {
+        $this->app->detectEnvironment(static fn(): string => 'local');
+        $url = self::ORIGIN . '/kiosk/screens/' . self::ASSET . '/draft';
+        $this->actingAs(User::factory()->create())->withSession(['_token' => 'employee-session-token']);
+        $this->putJson($url, [], ['X-CSRF-TOKEN' => 'employee-session-token'])->assertUnauthorized();
+
+        $this->withCookie(Devices::COOKIE, $this->device(self::STATION))->withSession([
+            '_token' => 'device-session-token',
+        ]);
+        $this
+            ->putJson($url, [], ['X-CSRF-TOKEN' => 'employee-session-token'])
+            ->assertStatus(419)
+            ->assertJsonPath('error.code', 'E-CSRF');
+        $this
+            ->putJson($url, [], ['X-CSRF-TOKEN' => 'device-session-token'])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-STALE-SCREEN');
+    }
+
+    public function test_manual_file_authorization_is_exact_for_device_generation_slot_hash_and_range(): void
+    {
+        $this->station(self::OTHER);
+        Storage::fake('local');
+        $bytes = 'fictional document bytes';
+        Storage::disk('local')->put('manual/sample.pdf', $bytes);
+        DB::table('manual_assets')->insert([
+            'public_id' => self::ASSET,
+            'path' => 'manual/sample.pdf',
+            'sha256' => hash('sha256', $bytes),
+            'mime' => 'application/pdf',
+            'pages' => 1,
+        ]);
+        $employee = User::factory()->create();
+        $session = $this->open($employee, self::STATION);
+        $grant = $this
+            ->present($session, 'document', [
+                'document_public_id' => self::ASSET,
+                'title' => ['zh' => '演示 PDF', 'en' => 'Sample PDF'],
+            ])
+            ->assertOk()
+            ->assertJsonPath('kiosk.screen.payload.documents', [self::ASSET])
+            ->assertJsonMissingPath('kiosk.screen.payload.document.path')
+            ->json();
+        $path = self::ORIGIN . '/kiosk/documents/' . self::ASSET . '/files/';
+        $url = $path . 'reviewed_pdf?generation=1';
+        $this->getJson($url, ['Range' => 'bytes=0-2'])->assertUnauthorized();
+        $this
+            ->withCookie(Devices::COOKIE, $this->device(self::OTHER))
+            ->getJson($url, ['Range' => 'bytes=999-'])
+            ->assertNotFound();
+        $this->withCookie(Devices::COOKIE, $this->device(self::STATION));
+        $this->getJson($path . 'signed_pdf?generation=1')->assertNotFound();
+        $this->getJson($path . 'image?generation=1')->assertNotFound();
+        $this->getJson($path . 'reviewed_pdf')->assertNotFound();
+        $this->getJson($path . 'reviewed_pdf?generation=0')->assertNotFound();
+        $this->getJson($url . '&generation=1')->assertNotFound();
+        $this->getJson($url, ['Range' => 'bytes=999-'])->assertStatus(416)->assertHeader('Content-Range', 'bytes */24');
+        $response = $this
+            ->get($url, ['Range' => 'bytes=0-8'])
+            ->assertStatus(206)
+            ->assertHeader('Content-Range', 'bytes 0-8/24')
+            ->assertHeader('Cache-Control', 'no-store, private');
+        self::assertSame('fictional', $response->streamedContent());
+        self::assertSame('bytes', $this->get($url, ['Range' => 'bytes=-5'])->assertStatus(206)->streamedContent());
+        self::assertSame(
+            $bytes,
+            $this->get($url)->assertOk()->assertHeader('Content-Type', 'application/pdf')->streamedContent(),
+        );
+        Storage::disk('local')->put('manual/sample.pdf', 'mismatched bytes');
+        $this->getJson($url)->assertNotFound();
+        Storage::disk('local')->put('manual/sample.pdf', $bytes);
+        $this->postJson(self::ORIGIN . '/console/sessions/' . $grant['session']['public_id'] . '/end', [
+            'expected_revision' => 2,
+            'reason' => null,
+        ])->assertOk();
+        $this->getJson($url, ['Range' => 'bytes=0-2', 'If-None-Match' => '*'])->assertNotFound();
+    }
+
+    /** @return array<string, mixed> */
+    private function open(User $staff, string $station): array
+    {
+        return $this
+            ->actingAs($staff)
+            ->postJson(self::ORIGIN . '/console/workstations/' . $station . '/sessions', ['expected_generation' => 0])
+            ->assertCreated()
+            ->json();
+    }
+
+    /**
+     * @param array<string, mixed> $state
+     * @param array<string, mixed>|stdClass $payload
+     */
+    private function present(array $state, string $type, array|stdClass $payload): TestResponse
+    {
+        return $this->postJson(self::ORIGIN . '/console/sessions/' . $state['session']['public_id'] . '/screen', [
+            'expected_revision' => $state['session']['revision'],
+            'reason' => null,
+            'type' => $type,
+            'payload' => $payload,
+        ]);
+    }
+
+    private function station(string $id): void
+    {
+        DB::table('workstations')->insert([
+            'public_id' => $id,
+            'name' => 'Sample counter',
+            'generation_changed_at' => '2026-12-02 14:20:12',
+        ]);
+    }
+
+    private function device(string $id): string
+    {
+        $token = str_replace(['+', '/', '='], ['-', '_', ''], base64_encode(random_bytes(32)));
+        DB::table('workstations')
+            ->where('public_id', $id)
+            ->update([
+                'device_token_hash' => hash('sha256', $token),
+                'paired_at' => '2026-12-02 14:20:12',
+                'device_expires_at' => '2027-12-02 14:20:12',
+                'last_seen_at' => '2026-12-02 14:20:12',
+            ]);
+
+        return $token;
+    }
+
+    /** @return array<string, mixed> */
+    private function idle(int $generation): array
+    {
+        return [
+            'generation' => $generation,
+            'screen' => [
+                'screen_id' => self::STATION,
+                'type' => 'welcome',
+                'origin' => 'manual',
+                'payload' => [],
+                'presented_at' => '2026-12-02 14:20:12',
+            ],
+        ];
+    }
+}
