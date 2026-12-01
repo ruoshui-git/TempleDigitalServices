@@ -26,10 +26,18 @@
 | 4.1 | M2/M3 phase A orchestrator: Phase 0 idempotency v1 (both apps) → A1 CC domain ‖ A2 SD core (+ minimal console/kiosk, two-context e2e) | WSL | codex_ws2 / gpt-6.2-sol (high) → workers ws3/ws4/personal | `remote-delegate:ed07aeca`, WSL thread `mcp:launch:d4cb222b`; workers `06877c7a` (idempotency), `646c24c6` (CC domain), `b727b9ce` (SD core) | `integration/m2a` @ `7eb60fb` | Done; 2 CONTRACT ISSUEs → D-015 (v1.1). Root verification + review pending |
 | 4.2 | Independent review: M2/M3 phase A | Windows | codex_personal / gpt-6.2-sol (high) | `delegate-task:cda6404a` | REVIEW_FINDINGS M2AR-01..08 | Done (do not merge) |
 | 4.3 | Phase A review fixes M2AR-01..08 + v1.2 implementation | WSL (own worktree) | codex_ws3 / gpt-6.2-sol (high) | `remote-delegate:316c2f74`, WSL thread `mcp:launch:28c1ff4b` | `t3/m2a-review-fixes` @ `85c3606` | Done. **Root re-verified:** SD 117/1050, CC 137/1244, e2e 5/5, npm audit 0; merged to main |
+| 5.1 | Phase B orchestrator: B1 CC member, collector, batches/exports/secretary; B2 SD guided/signing and external/history/mirror | WSL | codex_ws4 / gpt-6.2-sol (high) → workers ws1/ws2/ws3 | `remote-delegate:60313b0e`, WSL thread `mcp:launch:d18e3d98` | `integration/phase-b` | Running |
 
 Phase A worker integration details from `integration/m2a`
 
 - M2/M3-A Phase 0: shared idempotency leases and replay   WSL   codex_ws3 / gpt-6.2-sol (high)   `delegate-task:06877c7a`   `t3/shared-idempotency-support` @ `fd1b791`   Integrated. File-backed SQLite fencing and schema checks passed.
 - M2/M3-A Phase A1: Check Collect domain   WSL   codex_ws4 / gpt-6.2-sol (high)   `delegate-task:646c24c6`   `t3/check-collect-domain-phase-a1` @ `467c3a4`   Integrated. Migrated schema matched, with 28 allowed and 76 denied probes.
 - M2/M3-A Phase A2: Service Desk core   WSL   codex (personal) / gpt-6.2-sol (high)   `delegate-task:b727b9ce`   `t3/service-desk-core-phase-a2` @ `17971e2`   Integrated. Migrated schema matched, with 5 allowed and 4 denied probes. Four Playwright tests passed.
-| 5.1 | Phase B orchestrator: B1 CC member ‖ CC collector ‖ CC batches/exports/secretary; B2 SD guided+signing ‖ SD external/history/mirror (screenshots for root review) | WSL | codex_ws4 / gpt-6.2-sol (high) → workers ws1/ws2/ws3/personal | `remote-delegate:60313b0e`, WSL thread `mcp:launch:d18e3d98` | `integration/phase-b` | Running |
+
+Phase B worker integration details from `integration/phase-b`
+
+| Slice | Worker | Delegate task | Branch / revision | Integration |
+|---|---|---|---|---|
+| CC member | codex_ws1 | `delegate-task:ca0bd25c-cdda-4245-84eb-bacbe2b760fa` | Pending | Running |
+| CC collector | codex_ws2 | `delegate-task:2f6014c8-1b76-4e4a-9bf0-2ed7019642bf` | Pending | Running |
+| CC batches and secretary | codex_ws3 | `delegate-task:74ec1f41-0bc6-4b5c-bcd9-cb7acbb7b0b7` | Pending | Running |

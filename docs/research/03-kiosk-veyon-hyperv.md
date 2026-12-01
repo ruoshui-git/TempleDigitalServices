@@ -55,11 +55,11 @@ _Delegate: codex_ws4 / gpt-6.2-sol (high). Task `delegate-task:df3a0b89`. Receiv
 - If embedding fails, use top-level navigation plus the Veyon reset action and a local idle watchdog.
 
 ## Networking
-- Host addresses: **Default Switch 172.25.16.1/20**, **Wi-Fi <HOST_WIFI_IP>/24** (Private). Both can change.
+- Host addresses: **Default Switch `<DEFAULT_SWITCH_GATEWAY>`**, **Wi-Fi `<HOST_WIFI_IP>`** (Private). Both can change.
 - **App served natively on Windows** (simplest):
   - Bind to those interfaces.
   - The VM uses the Default Switch gateway IP; phones use the Wi-Fi IP.
-  - Two inbound firewall rules, scoped by interface and source CIDR (172.25.16.0/20, 192.168.0.0/24).
+  - Two inbound firewall rules, scoped by interface and source CIDR (`<DEFAULT_SWITCH_SUBNET>` and `<WIFI_SUBNET>`).
 - **App served from WSL NAT:**
   - Needs `netsh interface portproxy` per Windows IP to the current WSL IP, refreshed whenever the WSL IP changes, with the same firewall scopes.
   - Mirrored mode is an alternative, but it changes WSL networking for every workload.
