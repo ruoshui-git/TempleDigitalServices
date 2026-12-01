@@ -4,7 +4,7 @@ From the repository root, run `tools/dev/setup-wsl.sh` with Node.js 26 and npm a
 
 - `tools/dev/check.sh service-desk`, `tools/dev/check.sh check-collect`, or `tools/dev/check.sh all` runs the format, lint, type and Pest checks.
 - `tools/dev/dev.sh` starts both FrankenPHP instances using the built frontend. Set `TDS_DEV_PORT_BLOCK` to your assigned block. The block starts at 8300 plus ten times the worker number. HTTPS uses offsets 1 and 2, and Check Collect member HTTP uses offset 3. Stop both with Ctrl+C.
-- `cd tests/e2e && npm test` runs the browser smoke with the cached Playwright Chromium. It uses disposable application keys, a generated demo password, and isolated SQLite and storage directories. The browser and health probe accept the runtime's internal CA for this test. Normal staff access requires trusting the CA.
+- `cd tests/e2e && npm test` runs the browser smoke with Playwright 1.65.0 and cached Chromium revision 1254. It uses disposable application keys, a generated demo password, and isolated SQLite and storage directories. The browser and health probe accept the runtime's internal CA for this test. Normal staff access requires trusting the CA.
 - `tools/dev/pdf-smokes/run.sh` produces the Linux PDF evidence under ignored `artifacts/`. The runner uses `uv` and the cached headless shell. `LARAVEL_PDF_CHROME_BINARY` overrides the Chrome path.
 
 The Caddy templates in `infra/caddy` accept `TDS_HTTPS_SITES`, `TDS_BIND_ADDRESSES`, `TDS_PUBLIC_ROOT`, and `TDS_CA_STORAGE`. Check Collect also accepts `TDS_HTTP_SITES` and `TDS_HTTPS_ORIGIN`. Keep the CA storage stable across starts. The templates run in classic mode and keep Caddy's admin endpoint off. The Linux script restricts its listeners to loopback.
@@ -15,6 +15,6 @@ Set `APP_DEMO=true` and choose a disposable `TDS_DEMO_PASSWORD` in each app's ig
 
 ## Quality tooling
 
-Mago 1.62.0 formats and lints PHP. Larastan runs at level 6. In the untouched Laravel scaffold, `mago analyze` reported 91 diagnostics with vendor types included, including unresolved Laravel request properties, Inertia route macros and Pest's test context. Larastan understood the Laravel application types and passed. The Mago analyzer is optional and outside the gate.
+Mago 1.62.0 formats and lints PHP. Larastan runs at level 6. On integrated Service Desk, `mago analyze` reported 277 diagnostics with vendor types included. The findings included unresolved Laravel request properties, Inertia route macros and Pest's test context. Larastan understood the Laravel application types and passed. The Mago analyzer is optional and outside the gate.
 
 Oxfmt 0.81.0 formats the Vue and TypeScript sources. Oxlint 1.96.0 checks TypeScript and Vue script rules, including invalid exports in `<script setup>`. The gate also runs `vue-tsc` for TypeScript in templates and component props. The Vite+ build compiles the SFCs.

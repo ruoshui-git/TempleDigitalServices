@@ -47,6 +47,7 @@ async function logIn(page: Page, origin: string, email: string, password: string
     ),
   ).toBe(true);
 
+  await expect(page.locator("#email")).toBeVisible();
   await page.screenshot({ path: fileURLToPath(new URL(`${appName}-login.png`, smokeEvidence)) });
   await page.locator("#email").fill(email);
   await page.locator("#password").fill(password);
@@ -172,6 +173,11 @@ test("limits the Check Collect HTTP listener to member pages and built assets", 
   expect(member.status()).toBe(200);
   expect(member.headers()["content-type"]).toContain("text/html");
   expect(Boolean(member.headers()["set-cookie"]?.includes("__Host-tds_cc"))).toBe(false);
+  const stylesheet = (await member.text()).match(/href="([^"]+\.css)"/)?.[1];
+  expect(Boolean(stylesheet)).toBe(true);
+  const cssUrl = new URL(stylesheet ?? "", memberHttp);
+  expect(cssUrl.origin).toBe(memberHttp);
+  expect((await request.get(cssUrl.href, { maxRedirects: 0 })).status()).toBe(200);
 
   for (const path of ["/login", "/dashboard", "/up", "/admin/diagnostics"]) {
     const redirect = await request.get(`${memberHttp}${path}`, { maxRedirects: 0 });
