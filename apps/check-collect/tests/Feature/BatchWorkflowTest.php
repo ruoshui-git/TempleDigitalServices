@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\CheckCollect\Fixtures\CheckPhotoFixtures;
 use App\CheckCollect\Services\Catalog;
 use App\CheckCollect\Services\CheckTransitions;
 use App\CheckCollect\Services\MemberWorkflow;
@@ -537,13 +538,7 @@ final class BatchWorkflowTest extends FileBackedSqliteTestCase
             'amount' => '10.00',
             'purpose_category_id' => $this->purpose['public_id'],
         ]);
-        $image = imagecreatetruecolor(1000, 900);
-        imagefill($image, 0, 0, 0xFFFFFF);
-        imagefttext($image, 38, 0, 30, 300, 0, config('laravel-pdf.fonts.regular'), 'SAMPLE · VOID · 演示', []);
-        imagestring($image, 5, 30, 800, '000000000 000000000000 000000', 0);
-        ob_start();
-        imagepng($image);
-        $imageBytes = (string) ob_get_clean();
+        $imageBytes = CheckPhotoFixtures::front((string) config('laravel-pdf.fonts.regular'));
         $member->photo($token, $id, Locale::Chinese, 2, PhotoSide::Front, $imageBytes);
 
         $ink = imagecreatetruecolor(24, 24);

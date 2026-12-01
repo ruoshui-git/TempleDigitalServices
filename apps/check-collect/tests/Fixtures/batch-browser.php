@@ -1,5 +1,7 @@
 <?php
 
+use App\CheckCollect\Fixtures\CheckPhotoFixtures;
+
 require 'vendor/autoload.php';
 $app = require 'bootstrap/app.php';
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
@@ -21,15 +23,7 @@ $purpose = $catalog->purpose($admin, [
     'sort' => 0,
 ]);
 
-$image = imagecreatetruecolor(1600, 900);
-imagefill($image, 0, 0, 0xFFFFFF);
-$font = config('laravel-pdf.fonts.regular');
-imagefttext($image, 38, 0, 80, 150, 0, $font, '虚构支票样张', []);
-imagefttext($image, 72, 14, 160, 590, 0, $font, 'SAMPLE · VOID · 演示', []);
-imagefttext($image, 28, 0, 120, 800, 0, $font, '000000000  000000000000  000000', []);
-ob_start();
-imagepng($image);
-$bytes = ob_get_clean();
+$bytes = CheckPhotoFixtures::front((string) config('laravel-pdf.fonts.regular'));
 $rows = [];
 for ($n = 1; $n <= (int) $argv[1]; $n++) {
     $number = sprintf('%06d', $n);

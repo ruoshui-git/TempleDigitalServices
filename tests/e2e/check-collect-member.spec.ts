@@ -1,64 +1,29 @@
 import AxeBuilder from "@axe-core/playwright";
 import { devices, expect, test, webkit, type Locator, type Page, type Response } from "@playwright/test";
-import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fixtureEnvironment, runFixture } from "./check-collect-fixtures";
 import { checkCollect, memberHttp } from "./origins";
 
-const app = fileURLToPath(new URL("../../apps/check-collect/", import.meta.url));
 const evidence = fileURLToPath(new URL("../../artifacts/phase-b-fixes/check-collect/member/", import.meta.url));
 const fixtures = fileURLToPath(new URL("../../artifacts/phase-b/cc-member/fixtures/", import.meta.url));
 const write = { Origin: memberHttp, "X-TDS-Client": "1", Accept: "application/json" };
 const cookieName = "tds_cc_member";
-const localPhp = join(homedir(), ".config", "herd-lite", "bin", "php");
-const php = process.env.TDS_MEMBER_E2E_PHP ?? (existsSync(localPhp) ? localPhp : "php");
-let database: string;
+let fixtureEnv: NodeJS.ProcessEnv;
 let landing: string;
 
-function runFixture(args: string[], env = process.env, reportStdout = false): string {
-  const result = spawnSync(php, args, { cwd: app, env, encoding: "utf8" });
-  if (result.status !== 0) {
-    const command = args.slice(0, 2).join(" ");
-    const details = [result.error?.message, result.stderr, reportStdout && result.stdout]
-      .filter(Boolean)
-      .join("\n");
-    throw new Error(
-      `${command} failed (exit ${result.status ?? result.signal ?? "unavailable"})\n${details}`,
-    );
-  }
-  return result.stdout;
-}
-
 function browserFixture<T>(...arguments_: string[]): T {
-  const env = {
-    ...process.env,
-    ...(process.env.TDS_MEMBER_E2E_ENV_PATH && { TDS_ENV_PATH: process.env.TDS_MEMBER_E2E_ENV_PATH }),
-    APP_ENV: "testing",
-    APP_DEBUG: "false",
-    DB_CONNECTION: "sqlite",
-    DB_DATABASE: database,
-  };
-  const output = runFixture(["tests/Fixtures/member-browser.php", ...arguments_], env);
+  const output = runFixture(["tests/Fixtures/member-browser.php", ...arguments_], fixtureEnv);
   return JSON.parse(output) as T;
-}
-
-function newestSmokeDatabase() {
-  const runs = fileURLToPath(new URL("../../runtime-data/dev/", import.meta.url));
-  const newest = readdirSync(runs)
-    .filter((name) => name.startsWith("smoke."))
-    .sort((a, b) => statSync(join(runs, b)).mtimeMs - statSync(join(runs, a)).mtimeMs)[0];
-  if (!newest) throw new Error("A disposable Check Collect smoke database is required.");
-  return join(runs, newest, "check-collect.sqlite");
 }
 
 test.beforeAll(async ({ request }) => {
   await expect
     .poll(async () => (await request.get(`${checkCollect}/up`).catch(() => null))?.status())
     .toBe(200);
-  database = process.env.TDS_MEMBER_E2E_DATABASE ?? newestSmokeDatabase();
-  runFixture(["artisan", "tds:member-check-fixtures", "--no-ansi"], process.env, true);
+  fixtureEnv = fixtureEnvironment("testing");
+  runFixture(["artisan", "tds:member-check-fixtures", "--no-ansi"], fixtureEnv, true);
   const { slug } = browserFixture<{ slug: string }>("catalog");
   landing = `${memberHttp}/s/${slug}`;
 });
