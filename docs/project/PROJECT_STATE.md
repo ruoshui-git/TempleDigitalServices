@@ -29,7 +29,7 @@ See `TASK_LEDGER.md`.
 ## Outstanding approvals / owner decisions
 
 - Consolidated implementation plan (after Phase 1–2). **No application implementation before approval.**
-- Any `.wslconfig` change or WSL restart. The ERPNext stack and other sessions live in WSL.
+- WSL restart: **authorized by the owner on 2026-12-01** (the ERPNext stack is idle). Planned after spike 1.5: apply the dev profile and run the controlled stop test.
 - Hyper-V kiosk VM creation and Veyon installation (Phase 4).
 
 ## Next actions
