@@ -6,7 +6,7 @@ _Authoritative snapshot for recovery. Update after every milestone and before ri
 
 ## Current milestone
 
-**M1 (foundation + risk retirement) in progress.** The plan was approved with changes on 2026-12-01 (D-011). The repo is public with sanitized history (D-012). M1a (Linux side) is delegated to a WSL orchestrator. M1b (Windows runtime scripts + Windows smokes) follows after M1a is reviewed.
+**M1 in progress.** M1a (Linux foundation) is merged to `main` after root verification, two independent reviews, and fixes (M1R-01, 04–09). Still open: M1b (Windows scripts, task 3.4), CONTRACTS v1 (task 3.5), and the idempotency lease redesign (M1R-02/03 + CR-03), which is the first M2 step.
 
 ## Completed
 
