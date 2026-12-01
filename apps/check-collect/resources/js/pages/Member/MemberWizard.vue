@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import CheckDetails from './CheckDetails.vue';
 import type { DetailKey } from './CheckDetails.vue';
+import MemberDraftExpiry from './MemberDraftExpiry.vue';
 import MemberNotice from './MemberNotice.vue';
 import PhotoField from './PhotoField.vue';
 import ReviewDetails from './ReviewDetails.vue';
@@ -39,6 +40,8 @@ import type {
 
 const props = defineProps<{
     initialDraft: MemberDraft;
+    expiresAt: number | null;
+    collectorLink: boolean;
     correction: boolean;
     affectedFields: CorrectionField[];
 }>();
@@ -410,6 +413,11 @@ onBeforeUnmount(discardReview);
             </div>
         </div>
         <h1 ref="heading" tabindex="-1" class="leading-tight">{{ title }}</h1>
+        <MemberDraftExpiry
+            v-if="expiresAt !== null"
+            :expires-at="expiresAt"
+            :collector-link="collectorLink"
+        />
         <ul
             v-if="affectedFields.length && step <= 3"
             class="space-y-2 rounded-lg border bg-tds-brand-50 p-3 text-tds-brand-900"

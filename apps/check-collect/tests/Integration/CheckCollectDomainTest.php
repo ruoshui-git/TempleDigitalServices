@@ -187,7 +187,7 @@ it('validates catalog roles and snapshots side requirements when the draft is cr
 
     expect($location['slug'])
         ->toMatch('/^[a-z2-7]{10}$/')
-        ->and($member->draft($token, $draft['public_id'], Locale::English)['required'])
+        ->and($member->draft($token, $draft['public_id'], Locale::English)['draft']['required'])
         ->toBe(['front' => true, 'back' => false]);
     ccDenied(ContractError::Scope, static fn() => $member->start($location['slug'], Locale::English));
     ccDenied(ContractError::AttachmentRequired, static fn() => $member->review(
@@ -570,7 +570,7 @@ it('withholds member data when another connection replaces the grant lineage or 
     $next = $member->issue($collector, $id, $first['revision'], GrantKind::Correction, 'Fictional newer link');
 
     $access = new FileAccess();
-    expect($member->draft($old, $id, Locale::English)['values']['member_name'])->toBe('Fictional member');
+    expect($member->draft($old, $id, Locale::English)['draft']['values']['member_name'])->toBe('Fictional member');
     $original = $access->memberPhoto($old, $id, PhotoSide::Front, Locale::English);
     expect($original->path)
         ->toBeNull()
@@ -607,7 +607,7 @@ it('withholds member data when another connection replaces the grant lineage or 
             : $access->memberPhoto($old, $id, PhotoSide::Front, Locale::English));
         expect($new)
             ->toBeString()
-            ->and($member->draft($new, $id, Locale::English)['values']['member_name'])
+            ->and($member->draft($new, $id, Locale::English)['draft']['values']['member_name'])
             ->toBe('Fictional newer visitor')
             ->and($access->memberPhoto($new, $id, PhotoSide::Front, Locale::English)->sha256)
             ->not->toBe($original->sha256);

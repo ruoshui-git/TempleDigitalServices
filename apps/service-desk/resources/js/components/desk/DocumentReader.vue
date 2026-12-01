@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type {
     PDFDocumentLoadingTask,
@@ -16,30 +16,26 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ reachedLastPage: [number] }>();
 const { t } = useI18n();
+const pageStatus = useId();
 const number = ref(1);
 const rendered = ref(false);
 const failed = ref(false);
 const viewer = ref<HTMLDivElement>();
 const canvas = ref<HTMLCanvasElement>();
+const errorMessage = ref<HTMLParagraphElement>();
 const accessibleText = ref('');
 const abort = new AbortController();
 let task: PDFDocumentLoadingTask | undefined;
 let pdf: PDFDocumentProxy | undefined;
 let rendering: RenderTask | undefined;
 
-function reportProgress() {
-    const container = viewer.value;
-    if (!rendered.value || !container || number.value !== props.document.pages)
+function navigate(pageNumber: number) {
+    if (!rendered.value || pageNumber < 1 || pageNumber > props.document.pages)
         return;
-    if (
-        container.scrollHeight - container.scrollTop - container.clientHeight <=
-        4
-    ) {
-        emit('reachedLastPage', number.value);
-    }
+    void render(pageNumber, document.activeElement);
 }
 
-async function render(pageNumber: number) {
+async function render(pageNumber: number, focusFrom?: Element | null) {
     if (!pdf || abort.signal.aborted) return;
     rendered.value = false;
     accessibleText.value = '';
@@ -67,9 +63,18 @@ async function render(pageNumber: number) {
         rendered.value = true;
         await nextTick();
         if (viewer.value) viewer.value.scrollTop = 0;
-        reportProgress();
+        if (focusFrom && document.activeElement === focusFrom) {
+            viewer.value?.focus();
+        }
+        if (pageNumber === props.document.pages) {
+            emit('reachedLastPage', pageNumber);
+        }
     } catch {
-        if (!abort.signal.aborted) failed.value = true;
+        if (abort.signal.aborted) return;
+        const restoreFocus = focusFrom && document.activeElement === focusFrom;
+        failed.value = true;
+        await nextTick();
+        if (restoreFocus) errorMessage.value?.focus();
     }
 }
 
@@ -120,45 +125,26 @@ onBeforeUnmount(() => {
 
 <template>
     <div class="space-y-3">
-        <p v-if="failed" role="alert" class="text-destructive">
+        <p
+            v-if="failed"
+            ref="errorMessage"
+            role="alert"
+            tabindex="-1"
+            class="text-destructive"
+        >
             {{ t(guided ? 'guided.fileError' : 'desk.documentLoadError') }}
         </p>
         <template v-else>
-            <div
-                class="flex flex-wrap items-center gap-2"
-                :class="
-                    document.pages > 1 ? 'justify-between' : 'justify-center'
-                "
-            >
-                <Button
-                    v-if="document.pages > 1"
-                    type="button"
-                    variant="outline"
-                    :disabled="!rendered || number === 1"
-                    @click="render(number - 1)"
-                >
-                    {{ t('guided.previousPage') }}
-                </Button>
-                <p role="status">
-                    {{ t('guided.page', { number, total: document.pages }) }}
-                </p>
-                <Button
-                    v-if="document.pages > 1"
-                    type="button"
-                    variant="outline"
-                    :disabled="!rendered || number === document.pages"
-                    @click="render(number + 1)"
-                >
-                    {{ t('guided.nextPage') }}
-                </Button>
-            </div>
+            <p :id="pageStatus" class="text-center">
+                {{ t('guided.page', { number, total: document.pages }) }}
+            </p>
             <div
                 ref="viewer"
                 role="region"
                 tabindex="0"
                 :aria-label="t(guided ? 'guided.pdfRegion' : 'desk.pdfRegion')"
+                :aria-describedby="pageStatus"
                 class="max-h-[46dvh] overflow-y-auto rounded-lg border bg-muted p-2 focus-visible:ring-2 focus-visible:ring-ring"
-                @scroll.passive="reportProgress"
             >
                 <p v-if="!rendered" role="status" class="p-6 text-center">
                     {{ t(guided ? 'guided.loadingPdf' : 'desk.loadingPdf') }}
@@ -171,6 +157,31 @@ onBeforeUnmount(() => {
                     class="mx-auto block h-auto w-full max-w-full"
                 />
                 <p v-if="rendered" class="sr-only">{{ accessibleText }}</p>
+            </div>
+            <div
+                v-if="document.pages > 1"
+                class="flex flex-wrap items-center justify-between gap-2"
+            >
+                <Button
+                    type="button"
+                    variant="outline"
+                    :tabindex="number === 1 ? -1 : undefined"
+                    :aria-disabled="!rendered || number === 1"
+                    class="aria-disabled:opacity-50"
+                    @click="navigate(number - 1)"
+                >
+                    {{ t('guided.previousPage') }}
+                </Button>
+                <Button
+                    type="button"
+                    variant="outline"
+                    :tabindex="number === document.pages ? -1 : undefined"
+                    :aria-disabled="!rendered || number === document.pages"
+                    class="aria-disabled:opacity-50"
+                    @click="navigate(number + 1)"
+                >
+                    {{ t('guided.nextPage') }}
+                </Button>
             </div>
         </template>
     </div>

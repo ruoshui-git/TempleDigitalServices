@@ -111,6 +111,26 @@ export async function memberJson<T>(
     return (await response.json()) as T;
 }
 
+export type OpenedDraft = { draft: MemberDraft; expiresAt: number | null };
+
+export async function openMemberDraft(
+    path: string,
+    method: 'GET' | 'POST',
+): Promise<OpenedDraft> {
+    const response = await send(
+        path,
+        method,
+        method === 'POST' ? {} : undefined,
+    );
+    const expiresAt = Date.parse(
+        response.headers.get('X-TDS-Draft-Expires-At') ?? '',
+    );
+    return {
+        draft: (await response.json()) as MemberDraft,
+        expiresAt: Number.isFinite(expiresAt) ? expiresAt : null,
+    };
+}
+
 export async function redeemLink() {
     const token = decodeURIComponent(location.pathname.split('/').at(-1) ?? '');
     const response = await send('/s/c/redeem', 'POST', { token });

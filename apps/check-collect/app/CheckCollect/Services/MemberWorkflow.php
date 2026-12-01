@@ -187,7 +187,7 @@ final class MemberWorkflow
         return [$grant, $check, CheckVersions::version($check, $grant->check_version)];
     }
 
-    /** @return array<string, mixed> */
+    /** @return array{draft: array<string, mixed>, expires_at: string} */
     public function draft(#[SensitiveParameter] string $token, string $id, Locale $locale): array
     {
         [$grantId, $draft] = Tx::read(static function () use ($token, $id, $locale): array {
@@ -202,7 +202,7 @@ final class MemberWorkflow
             ContractError::Scope->fail();
         }
 
-        return $draft;
+        return ['draft' => $draft, 'expires_at' => $grant->expires_at];
     }
 
     /** @return array<string, mixed> */

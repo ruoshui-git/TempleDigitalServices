@@ -8,6 +8,7 @@ use App\CheckCollect\Data\Input;
 use App\CheckCollect\Data\JsonInput;
 use DateTimeImmutable;
 use DateTimeZone;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use stdClass;
 use Symfony\Component\HttpFoundation\Cookie;
@@ -35,6 +36,14 @@ final class MemberHttp
             raw: true,
             sameSite: Cookie::SAMESITE_STRICT,
         );
+    }
+
+    /** @param array<string, mixed> $draft */
+    public static function draftResponse(array $draft, string $expiresAt, int $status = 200): JsonResponse
+    {
+        $deadline = new DateTimeImmutable($expiresAt, new DateTimeZone('UTC'));
+
+        return response()->json($draft, $status)->header('X-TDS-Draft-Expires-At', $deadline->format(DATE_ATOM));
     }
 
     public static function json(Request $request): stdClass

@@ -18,6 +18,12 @@ The results below come from the repository’s milestone records. This review ch
 
 M4a results and the Windows failure and rerun are in ledger entries 6.1, 6.3 and 6.4. Kiosk preparation is in entry 6.2b and the kiosk runbook. [Task ledger](project/TASK_LEDGER.md#m4a-integration), [Kiosk preparation](KIOSK_SETUP.md#preparation-checks)
 
+## M5 UX implementation verification
+
+The M5 implementation was built and checked on a WSL Linux-filesystem copy of the branch source with PHP 8.5.13, Node.js 26.13.0 and FrankenPHP 1.13.6. `tools/dev/check.sh all` passed formatting, lint, static analysis and type checks. Pest passed 134 Service Desk tests with 1,716 assertions and 161 Check Collect tests with 6,036 assertions. The frozen contracts passed all 112 probes and the TypeScript contract check.
+
+Playwright 1.65.0 passed all six targeted cases in `m4a-service-desk.spec.ts`, `service-desk-guided.spec.ts` and `check-collect-member.spec.ts` in Chromium and WebKit. The cases covered keyboard review and acknowledgment in both languages, agreement evidence, exact grant expiry after draft resume, the live warning and recovery, and the collector-issued correction flow. [M5 dispositions](project/REVIEW_FINDINGS.md#m5--uxaccessibility-and-operator-documentation)
+
 ## What the checks cover
 
 - **Service Desk (SD-4, SD-6–8, SD-12–15, SD-20–22).** Multi-context tests exercise the employee console and visitor kiosk, pairing, synchronization, recovery and reset, an external mock, guided correction, agreement review and signing, authorized history downloads, and denied access to old kiosk files. The seeded walkthrough uses a deliberately blocked fictional ChMeetings URL and the local mock for completion. [Seeded walkthrough](../tests/e2e/m4a-service-desk.spec.ts), [Guided workflow](../tests/e2e/service-desk-guided.spec.ts), [Core browser checks](../tests/e2e/service-desk-core.spec.ts)

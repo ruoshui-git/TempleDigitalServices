@@ -128,19 +128,38 @@ test("guides registration, review, signing and historical downloads in separate 
     expect(dimensions.height, name).toBeGreaterThanOrEqual(64);
     expect(dimensions.font, name).toBeGreaterThanOrEqual(24);
   };
-  const acknowledge = async (pages: number) => {
-    const confirm = button(kiosk, "我已阅读协议");
-    const reader = kiosk.getByRole("region", { name: "登记协议文件" });
+  const acknowledge = async (pages: number, english = false) => {
+    const confirm = button(kiosk, english ? "I have read the agreement" : "我已阅读协议");
+    const reader = kiosk.getByRole("region", { name: english ? "Registration agreement document" : "登记协议文件" });
+    const next = button(kiosk, english ? "Next page" : "下一页");
+    const previous = button(kiosk, english ? "Previous page" : "上一页");
+    await expect(kiosk.getByTestId("document-pdf-page")).toBeVisible();
+    await heading(kiosk, english ? "Review your registration agreement" : "请阅读您的登记协议").focus();
+    await kiosk.keyboard.press("Tab");
+    await expect(reader).toBeFocused();
     await measure("agreement acknowledgement", confirm);
     for (let page = 1; page < pages; page++) {
       await expect(confirm).toBeDisabled();
-      await button(kiosk, "下一页").click();
+      await kiosk.keyboard.press("Tab");
+      if (page > 1) {
+        await expect(previous).toBeFocused();
+        await kiosk.keyboard.press("Tab");
+      }
+      await expect(next).toBeFocused();
+      await kiosk.keyboard.press("Enter");
+      await expect(reader).toBeFocused();
+      await expect(reader).toHaveAccessibleDescription(english ? `Page ${page + 1} of ${pages}` : `第 ${page + 1} 页 / 共 ${pages} 页`);
     }
-    await expect(kiosk.getByTestId("document-pdf-page")).toBeVisible();
-    await expect(confirm).toBeDisabled();
-    await reader.press("End");
+    expect(await reader.ariaSnapshot()).toMatch(/paragraph: .+/);
+    expect(await reader.evaluate((node) => node.scrollTop)).toBe(0);
     await expect(confirm).toBeEnabled();
-    await confirm.click();
+    await kiosk.keyboard.press("Tab");
+    if (pages > 1) {
+      await expect(previous).toBeFocused();
+      await kiosk.keyboard.press("Tab");
+    }
+    await expect(confirm).toBeFocused();
+    await kiosk.keyboard.press("Enter");
   };
   const download = async (label: string, prefix: string) => {
     const [item] = await Promise.all([
@@ -380,7 +399,10 @@ test("guides registration, review, signing and historical downloads in separate 
     await button(kiosk, "确认无误").click();
     const second = await staffMutation("/documents", () => button(staff, "生成协议").click());
     await button(staff, "向访客展示协议").click();
-    await acknowledge(second.registration?.document?.pages ?? 0);
+    await button(kiosk, "English").click();
+    await acknowledge(second.registration?.document?.pages ?? 0, true);
+    await expect(heading(kiosk, "Sign your registration agreement")).toBeFocused();
+    await button(kiosk, "简体中文").click();
     await kiosk.locator("#guided-signing-intent").click();
     await draw(kiosk);
     await button(kiosk, "确认签名").click();

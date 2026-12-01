@@ -15,7 +15,7 @@
     "presentAgreement": "Show agreement to visitor",
     "reviewAgreement": "Review your registration agreement",
     "acknowledge": "I have read the agreement",
-    "reviewInstruction": "Scroll to the end of the last page before continuing.",
+    "reviewInstruction": "Read through the last page, then select I have read the agreement.",
     "page": "Page {number} of {total}",
     "previousPage": "Previous page",
     "nextPage": "Next page",
