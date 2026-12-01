@@ -139,16 +139,30 @@ final class AgreementArtifactPurgeTest extends IdempotencyTestCase
         $disk->makeDirectory($directory);
         $target = $disk->path($outside);
         $fileLink = $disk->path($directory . '/signature.png');
+        $directoryLink = $disk->path(dirname(self::directory()));
         try {
-            self::assertTrue(symlink(dirname(dirname($target)), $disk->path(dirname(self::directory()))));
-            self::assertTrue(symlink($target, $fileLink));
-        } catch (ErrorException) {
-            $this->markTestSkipped('Creating symbolic links requires OS support and permission.');
-        }
+            try {
+                self::assertTrue(symlink(dirname(dirname($target)), $directoryLink));
+                self::assertTrue(symlink($target, $fileLink));
+            } catch (ErrorException) {
+                $this->markTestSkipped('Creating symbolic links requires OS support and permission.');
+            }
 
-        self::assertSame(0, AgreementArtifactPurge::run());
-        $disk->assertExists($outside);
-        self::assertTrue(is_link($fileLink));
+            self::assertSame(0, AgreementArtifactPurge::run());
+            $disk->assertExists($outside);
+            self::assertTrue(is_link($fileLink));
+        } finally {
+            if (is_link($fileLink)) {
+                unlink($fileLink);
+            }
+            if (is_link($directoryLink)) {
+                if (PHP_OS_FAMILY === 'Windows') {
+                    rmdir($directoryLink);
+                } else {
+                    unlink($directoryLink);
+                }
+            }
+        }
     }
 
     private static function directory(): string
