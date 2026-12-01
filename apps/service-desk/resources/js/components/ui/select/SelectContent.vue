@@ -26,6 +26,11 @@ const emits = defineEmits<SelectContentEmits>();
 const delegatedProps = reactiveOmit(props, 'class');
 
 const forwarded = useForwardPropsEmits(delegatedProps, emits);
+const nonce =
+    typeof document === 'undefined'
+        ? undefined
+        : document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]')
+              ?.nonce;
 </script>
 
 <template>
@@ -44,6 +49,7 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits);
         >
             <SelectScrollUpButton />
             <SelectViewport
+                :nonce="nonce"
                 :class="
                     cn(
                         'p-1',

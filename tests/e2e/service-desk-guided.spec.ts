@@ -1,0 +1,342 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test, type Page } from "@playwright/test";
+import axe from "axe-core";
+import type { DocumentSummary, KioskActive, SessionState } from "../../docs/project/contracts/contracts";
+import { serviceDesk } from "./origins";
+
+const artifacts = fileURLToPath(new URL("../../artifacts/phase-b/sd-guided-signing/", import.meta.url));
+test.use({ actionTimeout: 12_000 });
+
+const viewport = { width: 1280, height: 800 };
+const visitorName = "示例访客林安";
+
+async function csrf(page: Page) {
+  const token = await page.locator('meta[name="csrf-token"]').getAttribute("content");
+  if (!token) throw new Error("Missing CSRF token");
+  return token;
+}
+
+async function audit(page: Page) {
+  await page.evaluate(axe.source);
+  const violations = await page.evaluate(async () => {
+    const engine = (window as Window & { axe: typeof axe }).axe;
+    const result = await engine.run({
+      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
+    });
+    return result.violations
+      .filter(({ impact }) => impact === "serious" || impact === "critical")
+      .map(({ id, impact, nodes }) => ({ id, impact, targets: nodes.map(({ target }) => target) }));
+  });
+  expect(violations).toEqual([]);
+}
+
+async function draw(kiosk: Page) {
+  const canvas = kiosk.locator("canvas").last();
+  await expect(canvas).toBeVisible();
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error("Missing signature canvas");
+  await kiosk.mouse.move(box.x + box.width * 0.18, box.y + box.height * 0.65);
+  await kiosk.mouse.down();
+  for (const [x, y] of [[0.27, 0.3], [0.33, 0.62], [0.40, 0.41], [0.49, 0.65], [0.63, 0.48]]) {
+    await kiosk.mouse.move(box.x + box.width * x, box.y + box.height * y, { steps: 8 });
+  }
+  await kiosk.mouse.up();
+}
+
+test("guides registration, review, signing and historical downloads in separate browser contexts", async ({
+  browser,
+  page: staff,
+}, testInfo) => {
+  test.setTimeout(180_000);
+  await mkdir(artifacts, { recursive: true });
+  await staff.setViewportSize(viewport);
+  const visitor = await browser.newContext({ ignoreHTTPSErrors: true, viewport, deviceScaleFactor: 2 });
+  const kiosk = await visitor.newPage();
+  const csp: string[] = [];
+  for (const page of [staff, kiosk]) {
+    const audience = page === staff ? "staff" : "kiosk";
+    await page.exposeFunction("recordCsp", (detail: string) => csp.push(`${audience} ${detail}`));
+    await page.addInitScript(() => {
+      window.addEventListener("securitypolicyviolation", (event) => {
+        const bridge = window as Window & { recordCsp: (directive: string) => void };
+        bridge.recordCsp(`${event.effectiveDirective} ${event.sourceFile}:${event.lineNumber}`);
+      });
+    });
+  }
+
+  const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+  const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true });
+  const shoot = (page: Page, path: string) => page.screenshot({ path: join(artifacts, `${path}.png`), scale: "css" });
+  const staffMutation = async (suffix: string, trigger: () => Promise<void>): Promise<SessionState> => {
+    const [response] = await Promise.all([
+      staff.waitForResponse((candidate) => candidate.request().method() === "POST" && candidate.url().endsWith(suffix)),
+      trigger(),
+    ]);
+    expect(response.ok(), `${suffix} returned ${response.status()}`).toBe(true);
+    return response.json();
+  };
+  const kioskState = async (): Promise<KioskActive> => {
+    const response = await kiosk.request.get(`${serviceDesk}/kiosk/state`);
+    expect(response.ok()).toBe(true);
+    return response.json();
+  };
+  const acknowledge = async (pages: number) => {
+    const confirm = button(kiosk, "我已阅读协议");
+    const reader = kiosk.getByRole("region", { name: "登记协议文件" });
+    for (let page = 1; page < pages; page++) {
+      await expect(confirm).toBeDisabled();
+      await button(kiosk, "下一页").click();
+    }
+    await expect(kiosk.getByTestId("guided-pdf-page")).toBeVisible();
+    await expect(confirm).toBeDisabled();
+    await reader.press("End");
+    await expect(confirm).toBeEnabled();
+    await confirm.click();
+  };
+  const download = async (label: string, prefix: string) => {
+    const [item] = await Promise.all([
+      staff.waitForEvent("download"),
+      staff.getByRole("link", { name: label, exact: true }).click(),
+    ]);
+    const filename = item.suggestedFilename();
+    expect(filename).toMatch(/^agreement-[0-7][0-9A-HJKMNP-TV-Z]{25}-(reviewed_pdf\.pdf|signed_pdf\.pdf|certificate\.json|signature\.png)$/);
+    await item.saveAs(join(artifacts, `${prefix}-${filename.slice(filename.lastIndexOf("-") + 1)}`));
+  };
+
+  try {
+    await staff.goto(`${serviceDesk}/login`);
+    const password = process.env.TDS_DEMO_PASSWORD;
+    if (!password) throw new Error("Missing demo password");
+    await staff.locator("#email").fill("admin@sd.example.test");
+    await staff.locator("#password").fill(password);
+    await staff.locator('[data-test="login-button"]').click();
+    await expect(staff).toHaveURL(`${serviceDesk}/dashboard`);
+    const [shell] = await Promise.all([
+      staff.waitForResponse((candidate) => candidate.url() === `${serviceDesk}/console`),
+      staff.getByRole("main").getByRole("link", { name: "员工工作台" }).click(),
+    ]);
+    expect(shell.headers()["content-security-policy"]).toContain("object-src 'none'");
+    await button(staff, "生成配对码").click();
+    const code = staff.getByTestId("desk-pair-code");
+    await expect(code).toHaveText(/^[23456789A-HJ-NP-Z]{8}$/);
+
+    const kioskShell = await kiosk.goto(`${serviceDesk}/kiosk`);
+    expect(kioskShell?.headers()["content-security-policy"]).toContain("script-src 'self' 'nonce-");
+    await kiosk.getByLabel("配对码").fill(await code.innerText());
+    await button(kiosk, "配对访客屏").click();
+    await expect(heading(kiosk, "欢迎光临")).toBeVisible();
+    await button(staff, "开始会话").click();
+    const started = await staffMutation("/registrations", () => button(staff, "开始登记").click());
+    const registration = started.registration;
+    if (!registration) throw new Error("Missing registration");
+    expect(registration.revision).toBe(1);
+    await expect(heading(kiosk, "填写登记信息")).toBeVisible();
+    await expect(kiosk.locator("html")).toHaveAttribute("lang", "zh-CN");
+    await audit(kiosk);
+    await button(kiosk, "English").click();
+    await expect(heading(kiosk, "Registration details")).toBeVisible();
+    await audit(kiosk);
+    await button(kiosk, "简体中文").click();
+
+    await kiosk.locator("#guided-name").fill(visitorName);
+    await kiosk.locator("#guided-phone").fill("202-555-0142");
+    await kiosk.locator("#guided-email").fill("visitor@example.test");
+    await kiosk.locator("#guided-address").fill("演示市示例路一号");
+    await kiosk.locator("#guided-language").click();
+    await kiosk.getByRole("option", { name: "简体中文" }).click();
+    await kiosk.locator("#guided-registration-consent").click();
+    await shoot(kiosk, "01-kiosk-registration-zh-CN");
+    await button(kiosk, "提交登记").click();
+    await expect(heading(kiosk, "请等待员工处理")).toBeVisible();
+    await expect(button(staff, "审核通过并请访客确认")).toBeVisible();
+    await shoot(staff, "02-employee-review-zh-CN");
+    await audit(staff);
+    const [localeResponse] = await Promise.all([
+      staff.waitForResponse((candidate) => candidate.url().endsWith("/locale") && candidate.request().method() === "POST"),
+      staff.getByTestId("locale-toggle").click(),
+    ]);
+    expect(localeResponse.status()).toBe(303);
+    expect(localeResponse.headers().location).toBe(`${serviceDesk}/console`);
+    await expect(button(staff, "Approve for visitor confirmation")).toBeVisible();
+    await audit(staff);
+    await staff.getByTestId("locale-toggle").click();
+
+    await staff.locator("#guided-staff-note").fill("请核对您的联系电话。");
+    await button(staff, "请访客修改").click();
+    await expect(heading(kiosk, "修改登记信息")).toBeVisible();
+    await expect(kiosk.getByText("请核对您的联系电话。")).toBeVisible();
+    await kiosk.locator("#guided-phone").fill("202-555-0143");
+    await button(kiosk, "提交登记").click();
+    await button(staff, "审核通过并请访客确认").click();
+    await expect(heading(kiosk, "请确认您的登记信息")).toBeVisible();
+    await shoot(kiosk, "03-kiosk-confirmation-zh-CN");
+    await button(kiosk, "需要修改").click();
+    await expect(kiosk.locator("#guided-phone")).toHaveValue("202-555-0143");
+    await button(kiosk, "提交登记").click();
+    await button(staff, "审核通过并请访客确认").click();
+    await button(kiosk, "确认无误").click();
+
+    const [prepared] = await Promise.all([
+      staff.waitForResponse((candidate) => candidate.status() === 201 && candidate.url().endsWith("/documents")),
+      button(staff, "生成协议").click(),
+    ]);
+    const preparedState: SessionState = await prepared.json();
+    const first = preparedState.registration?.document;
+    if (!first) throw new Error("Missing reviewed agreement");
+    const request = prepared.request();
+    const prepareReplay = await staff.request.post(request.url(), {
+      headers: { "X-CSRF-TOKEN": await csrf(staff), "Idempotency-Key": request.headers()["idempotency-key"] },
+      data: request.postDataJSON(),
+    });
+    expect(prepareReplay.status()).toBe(201);
+    expect((await prepareReplay.json()).registration.document).toEqual(first);
+    const staffFile = `${serviceDesk}/console/documents/${first.document_public_id}/files`;
+    expect((await staff.request.get(`${staffFile}/signed_pdf`)).status()).toBe(404);
+
+    await button(staff, "向访客展示协议").click();
+    await expect(heading(kiosk, "请阅读您的登记协议")).toBeVisible();
+    await expect(kiosk.getByTestId("guided-pdf-page")).toBeVisible();
+    await shoot(kiosk, "04-kiosk-agreement-review-zh-CN");
+    const documentScreen = await kioskState();
+    const kioskFile = `${serviceDesk}/kiosk/documents/${first.document_public_id}/files`;
+    const query = `?generation=${started.kiosk.generation}`;
+    const original = await kiosk.request.get(`${kioskFile}/reviewed_pdf${query}`);
+    expect(original.status()).toBe(200);
+    expect(createHash("sha256").update(await original.body()).digest("hex")).toBe(first.sha256);
+    const rejectedPageCount = await kiosk.request.post(
+      `${serviceDesk}/kiosk/screens/${documentScreen.screen.screen_id}/response`,
+      {
+        headers: { "X-CSRF-TOKEN": await csrf(kiosk), "Idempotency-Key": "01K00DE0000000000000000810" },
+        data: { origin: "guided", type: "document", action: "acknowledge_review",
+          expected_revision: documentScreen.revision, document_public_id: first.document_public_id,
+          sha256: first.sha256, last_page: first.pages + 1 },
+      },
+    );
+    expect(await rejectedPageCount.json()).toMatchObject({ error: { code: "E-REVIEW-STALE" } });
+
+    await staff.getByLabel("画面类型").click();
+    await staff.getByRole("option", { name: "信息填写", exact: true }).click();
+    await staff.locator("#desk-heading-zh").fill("演示临时信息");
+    await staff.locator("#desk-heading-en").fill("Fictional temporary information");
+    await button(staff, "显示画面").click();
+    await expect(heading(kiosk, "演示临时信息")).toBeVisible();
+    await expect(kiosk.locator("canvas")).toHaveCount(0);
+    expect((await kiosk.request.get(`${kioskFile}/reviewed_pdf${query}`)).status()).toBe(404);
+    await kiosk.locator("#visitor-name").fill("演示访客");
+    await kiosk.locator("#visitor-phone").fill("202-555-0144");
+    await button(kiosk, "提交信息").click();
+    await expect(heading(kiosk, "已收到您的答复")).toBeVisible();
+    await kiosk.reload();
+    await expect(heading(kiosk, "已收到您的答复")).toBeVisible();
+    await expect(kiosk.locator("#visitor-name")).toHaveCount(0);
+    expect((await kioskState()).answered).toBe(true);
+    await button(staff, "继续引导登记").click();
+    await expect(kiosk.getByTestId("guided-pdf-page")).toBeVisible();
+    expect((await kioskState()).screen.screen_id).not.toBe(documentScreen.screen.screen_id);
+
+    await acknowledge(first.pages);
+    await expect(heading(kiosk, "请签署您的登记协议")).toBeVisible();
+    await expect(staff.getByText("访客签名中——请勿使用 Veyon 远程控制")).toBeVisible();
+    await expect(staff.locator("canvas")).toHaveCount(0);
+    const signature = await kioskState();
+    const signEndpoint = `${serviceDesk}/kiosk/screens/${signature.screen.screen_id}/response`;
+    const signBody = { origin: "guided", type: "signature", action: "sign", expected_revision: signature.revision,
+      document_public_id: first.document_public_id, sha256: first.sha256, intent: true, signature_png: "aW5r" };
+    expect((await staff.request.post(signEndpoint, {
+      data: signBody, headers: { "X-CSRF-TOKEN": await csrf(staff), "Idempotency-Key": "01K00DE0000000000000000811" },
+    })).status()).toBe(401);
+    const rejectInk = await kiosk.request.post(signEndpoint, {
+      data: signBody, headers: { "X-CSRF-TOKEN": await csrf(kiosk), "Idempotency-Key": "01K00DE0000000000000000812" },
+    });
+    expect(rejectInk.status()).toBe(422);
+    expect(await rejectInk.json()).toMatchObject({ error: { code: "E-SIGNATURE" } });
+    await expect(kiosk.locator("canvas")).toHaveCount(0);
+    await kiosk.locator("#guided-signing-intent").click();
+    await expect(button(kiosk, "确认签名")).toBeDisabled();
+    await draw(kiosk);
+    await button(kiosk, "清除重写").click();
+    await expect(button(kiosk, "确认签名")).toBeDisabled();
+    await draw(kiosk);
+    await shoot(kiosk, "05-kiosk-signature-zh-CN");
+    await audit(kiosk);
+    await button(kiosk, "English").click();
+    await expect(heading(kiosk, "Sign your registration agreement")).toBeVisible();
+    await audit(kiosk);
+    await button(kiosk, "简体中文").click();
+    await button(kiosk, "确认签名").click();
+    await expect(heading(kiosk, "协议已签署")).toBeVisible({ timeout: 20_000 });
+
+    for (const label of ["已阅 PDF", "已签 PDF", "签名证书 JSON", "签名 PNG"]) {
+      await download(label, "v1");
+    }
+    expect(await readFile(join(artifacts, "v1-reviewed_pdf.pdf"))).toEqual(await original.body());
+    const cert = JSON.parse(await readFile(join(artifacts, "v1-certificate.json"), "utf-8"));
+    expect(cert).toMatchObject({
+      document_public_id: first.document_public_id, document_version: 1, submission_version: 3,
+      sha256: first.sha256, registration_public_id: registration.public_id,
+      session_public_id: started.session.public_id, generation: started.kiosk.generation,
+      intent: { key: "sd.registration.sign", zh: expect.any(String), en: expect.any(String) },
+    });
+    const partial = await staff.request.get(`${staffFile}/signed_pdf`, { headers: { Range: "bytes=0-3" } });
+    expect(partial.status()).toBe(206);
+    expect(await partial.text()).toBe("%PDF");
+    expect((await staff.request.get(`${staffFile}/signed_pdf`, { headers: { Range: "bytes=999999999-" } })).status()).toBe(416);
+    expect((await kiosk.request.get(`${kioskFile}/signed_pdf${query}`, { headers: { Range: "bytes=0-3" } })).status()).toBe(404);
+    expect((await kiosk.request.get(`${staffFile}/signed_pdf`, { headers: { Range: "bytes=0-3" } })).status()).toBe(401);
+
+    await staff.locator("#guided-staff-note").fill("请将首选语言改为英语。");
+    await button(staff, "请访客修改并重新签署").click();
+    await expect(kiosk.locator("#guided-name")).toHaveValue(visitorName);
+    await kiosk.locator("#guided-language").click();
+    await kiosk.getByRole("option", { name: "英语", exact: true }).click();
+    await button(kiosk, "提交登记").click();
+    await button(staff, "审核通过并请访客确认").click();
+    await button(kiosk, "确认无误").click();
+    const second = await staffMutation("/documents", () => button(staff, "生成协议").click());
+    await button(staff, "向访客展示协议").click();
+    await acknowledge(second.registration?.document?.pages ?? 0);
+    await kiosk.locator("#guided-signing-intent").click();
+    await draw(kiosk);
+    await button(kiosk, "确认签名").click();
+    await expect(heading(kiosk, "协议已签署")).toBeVisible({ timeout: 20_000 });
+    for (const label of ["已阅 PDF", "已签 PDF", "签名证书 JSON", "签名 PNG"]) {
+      await download(label, "v2");
+    }
+
+    await button(staff, "完成登记").click();
+    await expect(heading(kiosk, "登记已完成")).toBeVisible();
+    await shoot(kiosk, "06-kiosk-completion-zh-CN");
+    await button(staff, "结束会话").click();
+    await staff.getByRole("alertdialog").getByRole("button", { name: "确认", exact: true }).click();
+    await expect(heading(kiosk, "欢迎光临")).toBeVisible();
+    await expect(kiosk.locator("canvas")).toHaveCount(0);
+    expect((await kiosk.request.get(`${kioskFile}/reviewed_pdf${query}`)).status()).toBe(404);
+    expect(await kiosk.evaluate(() => [localStorage.length, sessionStorage.length, history.state])).toEqual([0, 0, null]);
+
+    const list = await staff.request.get(`${serviceDesk}/console/registrations/${registration.public_id}/documents`);
+    expect(list.status()).toBe(200);
+    const documents: DocumentSummary[] = await list.json();
+    expect(documents.map(({ version, status, submission_version }) => [version, status, submission_version]))
+      .toEqual([[2, "signed", 4], [1, "signed_superseded", 3]]);
+    expect(await (await staff.request.get(`${staffFile}/signed_pdf`)).body()).toEqual(
+      await readFile(join(artifacts, "v1-signed_pdf.pdf")),
+    );
+
+    for (const [prefix, language] of [["v1", "zh-CN"], ["v2", "en"]]) {
+      execFileSync("uv", [
+        "run", "--no-project", "--with", "pymupdf==2.2", "python",
+        fileURLToPath(new URL("./verify-guided-pdf.py", import.meta.url)), artifacts, prefix, language,
+      ], { stdio: "pipe" });
+      await testInfo.attach(`${prefix} reviewed-page comparison`, {
+        path: join(artifacts, `${prefix}-pdf-metrics.json`), contentType: "application/json",
+      });
+    }
+    expect(csp).toEqual([]);
+  } finally {
+    await visitor.close();
+  }
+});

@@ -50,8 +50,15 @@ final class ServiceDeskGuidedProtocolTest extends FileBackedSqliteTestCase
             ->postJson($response, [...$input, 'last_page' => 2], $key)
             ->assertConflict()
             ->assertJsonPath('error.code', 'E-REVIEW-STALE');
-        $this->postJson($response, $input, $key)->assertConflict()->assertJsonPath('error.code', 'E-TRANSITION');
-        self::assertDatabaseCount('idempotency_keys', 0);
+        $this
+            ->postJson($response, [...$input, 'last_page' => 2], $key)
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-REVIEW-STALE');
+        $this
+            ->postJson($response, $input, $key)
+            ->assertUnprocessable()
+            ->assertJsonPath('error.code', 'E-IDEMP-MISMATCH');
+        self::assertDatabaseCount('idempotency_keys', 1);
 
         $this
             ->actingAs(User::factory()->create(['role' => StaffRole::Admin]))
@@ -154,6 +161,95 @@ final class ServiceDeskGuidedProtocolTest extends FileBackedSqliteTestCase
         self::assertArrayHasKey('return_requested_at', $stored);
         self::assertArrayHasKey('external_completed_at', $stored);
         self::assertNull($stored['launch_consumed_at']);
+    }
+
+    public function test_owner_and_admin_can_download_historical_slots_after_signed_cancellation(): void
+    {
+        [$owner, $sessionId] = $this->open();
+        $this->guidedDocument($sessionId);
+        $registration = DB::table('registrations')->where('public_id', self::REGISTRATION)->first();
+        self::assertNotNull($registration);
+        $active = DB::table('service_sessions')->where('public_id', $sessionId)->first();
+        self::assertNotNull($active);
+        $old = DB::table('agreement_documents')->where('public_id', self::SCREEN)->first();
+        self::assertNotNull($old);
+
+        $sample = '%PDF fictional reviewed agreement';
+        $ink = 'fictional PNG slot bytes';
+        Storage::disk('local')->put('sample/old.pdf', $sample);
+        Storage::disk('local')->put('sample/signed.pdf', $sample);
+        Storage::disk('local')->put('sample/certificate.json', '{}');
+        Storage::disk('local')->put('sample/signature.png', $ink);
+        DB::table('agreement_documents')->where('id', $old->id)->update(['status' => 'signed']);
+        DB::table('registrations')
+            ->where('id', $registration->id)
+            ->update([
+                'state' => 'signed',
+                'current_document_version' => 1,
+            ]);
+        DB::table('signatures')->insert([
+            'document_id' => $old->id,
+            'document_sha256' => $old->reviewed_sha256,
+            'image_path' => 'sample/signature.png',
+            'image_sha256' => hash('sha256', $ink),
+            'intent' => '{}',
+            'signed_at' => '2026-12-02 00:00:00',
+            'workstation_id' => $active->workstation_id,
+            'session_id' => $active->id,
+            'session_generation' => $active->generation,
+            'ua_hash' => hash('sha256', ''),
+        ]);
+
+        $path = self::ROOT . '/console/registrations/' . self::REGISTRATION;
+        $this
+            ->actingAs($owner)
+            ->postJson($path . '/transition', [
+                'expected_revision' => 1,
+                'expected_registration_revision' => 1,
+                'reason' => null,
+                'action' => 'cancel',
+                'cancel_reason' => 'Fictional cancellation.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('kiosk.screen.type', 'welcome');
+        $this
+            ->getJson($path . '/documents')
+            ->assertOk()
+            ->assertJsonPath('1.status', 'signed')
+            ->assertJsonPath('1.slots', ['reviewed_pdf', 'signed_pdf', 'certificate', 'signature']);
+
+        $files = self::ROOT . '/console/documents/' . self::SCREEN . '/files/';
+        $signed = $this->get($files . 'signed_pdf', ['Range' => 'bytes=0-3'])->assertStatus(206)->assertHeader(
+            'Content-Disposition',
+            'attachment; filename="agreement-' . self::SCREEN . '-signed_pdf.pdf"',
+        );
+        self::assertSame('%PDF', $signed->streamedContent());
+        $etag = $signed->headers->get('ETag');
+        self::assertNotNull($etag);
+        $this->get($files . 'signed_pdf', ['If-None-Match' => $etag])->assertStatus(304);
+        self::assertSame(
+            $ink,
+            $this
+                ->get($files . 'signature')
+                ->assertOk()
+                ->streamedContent(),
+        );
+        $this->get($files . 'invalid', ['Range' => 'bytes=90000-'])->assertNotFound();
+
+        $this
+            ->actingAs(User::factory()->create())
+            ->getJson($path . '/documents')
+            ->assertNotFound();
+        $this->get($files . 'signed_pdf', ['If-None-Match' => $etag, 'Range' => 'bytes=90000-'])->assertNotFound();
+        $this->actingAs(User::factory()->create(['role' => StaffRole::Admin]));
+        self::assertSame(
+            '{}',
+            $this
+                ->get($files . 'certificate')
+                ->assertOk()
+                ->streamedContent(),
+        );
+        $this->get($files . 'signed_pdf', ['Range' => 'bytes=90000-'])->assertStatus(416);
     }
 
     /** @return array{User, string} */

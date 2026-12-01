@@ -7,14 +7,21 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\Response;
 
+// Range, conditional requests and streamed file handles have distinct guards.
+// @mago-expect lint:cyclomatic-complexity
 final class PrivateFileResponse
 {
     /**
      * @param array{path: string, sha256: string, mime: string} $grant
      * @param Closure(): void $reauthorize
      */
-    public static function serve(Request $request, string $id, array $grant, Closure $reauthorize): Response
-    {
+    public static function serve(
+        Request $request,
+        string $id,
+        array $grant,
+        Closure $reauthorize,
+        ?string $downloadName = null,
+    ): Response {
         $stream = self::open($grant['path']);
         try {
             $stat = fstat($stream);
@@ -26,7 +33,15 @@ final class PrivateFileResponse
                 throw new DeskError('E-SCOPE');
             }
 
-            $range = $request->header('If-Range') === null ? $request->header('Range') : null;
+            $ifRange = $request->header('If-Range');
+            $etag = $downloadName === null ? null : '"' . $actual . '"';
+            if ($etag !== null) {
+                $conditional = response('', 200, ['ETag' => $etag, 'Cache-Control' => 'private, no-store']);
+                if ($conditional->isNotModified($request)) {
+                    return $conditional;
+                }
+            }
+            $range = $ifRange === null || $ifRange === $etag ? $request->header('Range') : null;
             $interval = ByteRange::startAndLength($range, $stat['size']);
             if ($interval === null) {
                 $response = new DeskError('E-RANGE')->render();
@@ -36,6 +51,10 @@ final class PrivateFileResponse
             }
 
             $headers = self::headers($id, $grant['mime'], $interval);
+            if ($downloadName !== null) {
+                $headers['Content-Disposition'] = 'attachment; filename="' . $downloadName . '"';
+                $headers['ETag'] = $etag;
+            }
             $status = $range === null ? 200 : 206;
             if ($status === 206) {
                 $headers['Content-Range'] = sprintf(

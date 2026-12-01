@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { AppShell } from '@tds/design';
+import GuidedKiosk from '@/components/desk/guided/GuidedKiosk.vue';
 import KioskFile from '@/components/desk/KioskFile.vue';
 import ScreenContent from '@/components/desk/ScreenContent.vue';
 import { Button } from '@/components/ui/button';
@@ -13,7 +14,7 @@ import {
     DeskRequestError,
     deskRequest,
 } from '@/lib/desk';
-import type { KioskInput, KioskState } from '@/lib/desk';
+import type { KioskActive, KioskInput, KioskState } from '@/lib/desk';
 
 const { t, locale } = useI18n();
 const state = shallowRef<KioskState | null>(null);
@@ -356,6 +357,12 @@ async function answer(
     }
 }
 
+function acceptGuided(result: KioskActive) {
+    etag = null;
+    accept(result);
+    poll.restart();
+}
+
 function toggleLocale() {
     locale.value = locale.value === 'en' ? 'zh-CN' : 'en';
     document.documentElement.lang = locale.value;
@@ -454,6 +461,15 @@ onBeforeUnmount(() => {
                 class="w-full text-center"
             >
                 <h1 v-if="saved">{{ t('desk.responseSaved') }}</h1>
+                <GuidedKiosk
+                    v-else-if="
+                        screen.origin === 'guided' && 'revision' in state
+                    "
+                    :screen="screen"
+                    :state="state"
+                    @answered="acceptGuided"
+                    @invalidated="handleWriteError"
+                />
                 <ScreenContent v-else :screen="screen">
                     <KioskFile
                         v-if="file"

@@ -10,8 +10,9 @@ use LogicException;
 final class AuditLogger
 {
     private const array ACTOR_TYPES = ['staff', 'kiosk'];
-    private const array SUBJECT_TYPES = ['session', 'workstation'];
+    private const array SUBJECT_TYPES = ['session', 'workstation', 'registration'];
     private const array ACTIONS = [
+        'registration.transition',
         'session.start',
         'session.end',
         'session.takeover',
@@ -24,6 +25,7 @@ final class AuditLogger
         'workstation.credential_rotated',
     ];
     private const array REASON_CODES_BY_ACTION = [
+        'registration.transition' => ['admin_intervention', 'registration_cancelled'],
         'session.end' => ['admin_intervention'],
         'session.takeover' => ['admin_intervention'],
         'screen.presented' => ['admin_intervention'],

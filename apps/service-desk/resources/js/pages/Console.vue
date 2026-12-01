@@ -12,6 +12,7 @@ import { useI18n } from 'vue-i18n';
 import { StatusBadge } from '@tds/design';
 import { TriangleAlert } from '@lucide/vue';
 import { Badge } from '@/components/ui/badge';
+import GuidedPanel from '@/components/desk/guided/GuidedPanel.vue';
 import ScreenContent from '@/components/desk/ScreenContent.vue';
 import {
     AlertDialog,
@@ -458,6 +459,18 @@ function finish() {
                     </div>
                 </div>
                 <p v-else>{{ t('desk.noStations') }}</p>
+
+                <GuidedPanel
+                    v-if="state && canControl"
+                    :key="state.session.public_id"
+                    :state="state"
+                    :busy="busy"
+                    :admin="admin"
+                    :reason="intervention"
+                    :needs-reason="needsReason"
+                    :operate="operate"
+                    @updated="keepSession"
+                />
 
                 <form
                     v-if="active?.public_id && canControl"

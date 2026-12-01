@@ -48,6 +48,7 @@ export async function deskRequest(
         signal: options.signal,
         headers: {
             Accept: 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
             ...(options.method ? csrfHeaders() : {}),
             ...(options.data === undefined
                 ? {}

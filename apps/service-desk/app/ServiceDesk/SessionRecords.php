@@ -58,14 +58,7 @@ final class SessionRecords
     ): void {
         $registration = self::openRegistration($session);
         if ($registration !== null) {
-            AgreementDocument::query()
-                ->where('registration_id', $registration->id)
-                ->where('status', AgreementStatus::Prepared->value)
-                ->update(['status' => AgreementStatus::Superseded->value]);
-            $registration->state = RegistrationState::Cancelled;
-            $registration->ended_at = DeskState::now();
-            $registration->paused = false;
-            $registration->paused_payload = null;
+            self::cancelRegistration($registration);
             $registration->revision++;
             $registration->save();
             self::registrationEvent($actor, $session, $registration);
@@ -84,6 +77,18 @@ final class SessionRecords
         self::audit($actor, $session, $auditAction, $reasonCode);
     }
 
+    public static function cancelRegistration(Registration $registration): void
+    {
+        AgreementDocument::query()
+            ->where('registration_id', $registration->id)
+            ->where('status', AgreementStatus::Prepared->value)
+            ->update(['status' => AgreementStatus::Superseded->value]);
+        $registration->state = RegistrationState::Cancelled;
+        $registration->ended_at = DeskState::now();
+        $registration->paused = false;
+        $registration->paused_payload = null;
+    }
+
     public static function openRegistration(ServiceSession $session): ?Registration
     {
         return Registration::query()
@@ -92,8 +97,11 @@ final class SessionRecords
             ->first();
     }
 
-    public static function registrationEvent(User $actor, ServiceSession $session, Registration $registration): void
-    {
+    public static function registrationEvent(
+        User|Workstation $actor,
+        ServiceSession $session,
+        Registration $registration,
+    ): void {
         SessionEvents::record($session, $actor, 'registration.transition', [
             'registration_public_id' => $registration->public_id,
             'state' => $registration->state->value,
