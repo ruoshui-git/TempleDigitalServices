@@ -16,6 +16,7 @@ return [
         'E-BUSY' => 'The service is busy. Please try again shortly.',
         'E-UNEXPECTED' => 'The service could not finish this request. Please try again.',
         'E-AUTH' => 'Sign in to continue.',
+        'E-CSRF' => 'Refresh the page and try again.',
         'E-SCOPE' => 'This record or file is unavailable.',
         'E-CAPABILITY' => 'Your role does not have permission for this action.',
         'E-STALE-REVISION' => 'This record changed. Review the latest version.',

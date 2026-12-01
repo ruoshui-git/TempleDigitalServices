@@ -16,7 +16,14 @@ const emit = defineEmits<{
     blur: [name: DetailKey];
     change: [name: DetailKey];
 }>();
-const { t } = useI18n();
+const { t, te } = useI18n();
+
+function errorText(key: string) {
+    const message = props.errors[key]?.[0];
+    return message?.startsWith('member.validation.') && te(message)
+        ? t(message)
+        : (message ?? t('member.invalidField'));
+}
 
 const fields = [
     {
@@ -115,7 +122,7 @@ const errors = computed(() =>
                 v-if="props.errors[field.key]"
                 :id="`${field.key}-error`"
                 class="text-tds-error"
-                >{{ t('member.invalidField') }}</small
+                >{{ errorText(field.key) }}</small
             >
         </div>
         <div class="space-y-2">

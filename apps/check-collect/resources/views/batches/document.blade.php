@@ -4,6 +4,9 @@
 @endphp
 <main>
     <header>
+        @if ($pdfDemo)
+            <p class="sample-data"><span>{{ __('pdf.sample_data', [], 'zh_CN') }}</span> · <span lang="en">{{ __('pdf.sample_data', [], 'en') }}</span></p>
+        @endif
         <h1>{{ $batch['report_heading'] }}</h1>
         <p>
             <strong>{{ $batch['title'] }}</strong>
@@ -14,7 +17,7 @@
                 · <strong>{{ $marker }}</strong>
             @endif
         </p>
-        <p>{{ __('batches.report_identity', ['id' => $batch['public_id'], 'revision' => $batch['report_revision']], 'zh_CN') }}</p>
+        <p>{{ __('batches.report_identity', ['code' => $batch['code'], 'revision' => $batch['report_revision']], 'zh_CN') }}</p>
         <p>{{ __('batches.report_range', ['location' => $batch['location']['name'], 'from' => $totals['date_from'], 'to' => $totals['date_to']], 'zh_CN') }}</p>
         @if ($batch['notes'] !== null)
             <p class="notes">{{ __('batches.notes', [], 'zh_CN') }}：{{ $batch['notes'] }}</p>

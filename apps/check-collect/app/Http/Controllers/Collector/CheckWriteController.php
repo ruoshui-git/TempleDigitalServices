@@ -12,6 +12,7 @@ use App\CheckCollect\Services\MemberWorkflow;
 use App\CheckCollect\Services\QuickEntry;
 use App\Enums\GrantKind;
 use App\Enums\PhotoSide;
+use App\Http\Member\MemberOrigin;
 use App\Models\Check;
 use App\Models\User;
 use App\Policies\CheckCollectPolicy;
@@ -165,8 +166,9 @@ final class CheckWriteController
             'replacement' => GrantKind::Replacement,
             default => Input::invalid('kind'),
         };
+        $origin = MemberOrigin::forLink();
         $link = $workflow->issue($staff, $id, $revision, $kind, $data['reason']);
-        $link['url'] = CheckRequest::memberOrigin($request) . $link['url'];
+        $link['url'] = $origin . $link['url'];
         // The JSON body is the frozen GrantLink. Keep its one-time QR on the same private response.
         $qr = new Writer(new GDLibRenderer(180, 4));
 

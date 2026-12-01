@@ -34,6 +34,7 @@ final class CollectorWorkflowTest extends FileBackedSqliteTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['tds.member_origins' => 'https://localhost']);
         Storage::fake('local');
         $this->collector = User::factory()->create(['role' => StaffRole::Collector]);
         $this->admin = User::factory()->create(['role' => StaffRole::Admin]);
@@ -226,6 +227,47 @@ final class CollectorWorkflowTest extends FileBackedSqliteTestCase
         $this->assertDatabaseMissing('audit_events', ['reason' => 'Fictional return']);
     }
 
+    public function test_registration_reference_search_preserves_collisions_and_other_filters(): void
+    {
+        $this->actingAs($this->collector);
+        $ids = ['01K000000000000000abcd5678', '01K000000000000001abcd5678', '01K000000000000002abcd5679'];
+        foreach ($ids as $index => $id) {
+            $check = $this
+                ->postJson(self::ROOT, $this->entry('00' . ($index + 1)))
+                ->assertCreated()
+                ->json('public_id');
+            DB::table('checks')
+                ->where('public_id', $check)
+                ->update(['public_id' => strtoupper($id)]);
+        }
+        foreach (['aBcD-5678', 'abcd5678'] as $reference) {
+            $this->get(self::ROOT . '?' . http_build_query(['filter' => ['q' => $reference]]))->assertInertia(
+                static fn(Assert $page) => $page
+                    ->where('total', 2)
+                    ->where('items.0.public_id', strtoupper($ids[0]))
+                    ->where('items.1.public_id', strtoupper($ids[1])),
+            );
+        }
+        $this->get(self::ROOT . '?filter[q]=ABCD-5678&filter[status]=accepted')->assertInertia(
+            static fn(Assert $page) => $page->where('total', 0),
+        );
+    }
+
+    public function test_collector_entry_mutation_rejects_missing_and_invalid_csrf_tokens_as_json(): void
+    {
+        $this->app->detectEnvironment(static fn(): string => 'local');
+        $this->actingAs($this->collector)->withSession(['_token' => 'fictional-csrf-session']);
+        foreach ([[], ['X-CSRF-TOKEN' => 'invalid-csrf-token']] as $headers) {
+            $this
+                ->postJson(self::ROOT, $this->entry(), $headers)
+                ->assertStatus(419)
+                ->assertHeader('Cache-Control', 'no-store, private')
+                ->assertExactJson(['error' => ['code' => 'E-CSRF', 'message' => '请刷新页面后重试。']]);
+        }
+        $this->assertDatabaseCount('checks', 0);
+        $this->postJson(self::ROOT, $this->entry(), ['X-CSRF-TOKEN' => 'fictional-csrf-session'])->assertCreated();
+    }
+
     public function test_staged_edits_promote_with_attestation_and_keep_historical_slots(): void
     {
         $this->actingAs($this->collector);
@@ -351,6 +393,13 @@ final class CollectorWorkflowTest extends FileBackedSqliteTestCase
 
     public function test_duplicate_replacement_and_grants_are_scoped_to_eligible_checks(): void
     {
+        $staffOrigin = 'https://127.0.0.1';
+        $memberOrigin = 'http://member-lan.example.test:9120';
+        config([
+            'tds.demo' => true,
+            'tds.member_origin' => $memberOrigin,
+            'tds.member_origins' => "$staffOrigin,http://127.0.0.1,$memberOrigin",
+        ]);
         $this->actingAs($this->collector);
         $entry = $this->entry();
         $entry['custody'] = 'received';
@@ -389,7 +438,7 @@ final class CollectorWorkflowTest extends FileBackedSqliteTestCase
             'reason' => 'Fictional replacement',
         ])->assertOk();
         $grant = $this
-            ->postJson($path . '/grants', [
+            ->postJson($staffOrigin . $path . '/grants', [
                 'expected_revision' => 3,
                 'kind' => 'replacement',
                 'reason' => 'Fictional link',
@@ -398,7 +447,7 @@ final class CollectorWorkflowTest extends FileBackedSqliteTestCase
             ->assertJsonPath('revision', 4)
             ->assertJsonStructure(['url', 'expires_at', 'revision'])
             ->assertHeader('X-TDS-Grant-QR');
-        $this->assertStringStartsWith('https://localhost/s/c/', $grant->json('url'));
+        $this->assertStringStartsWith($memberOrigin . '/s/c/', $grant->json('url'));
         $this->assertSame(['url', 'expires_at', 'revision'], array_keys($grant->json()));
         $entry['replaces_check_id'] = $duplicate;
         $entry['values']['check_number'] = '982';
@@ -428,10 +477,19 @@ final class CollectorWorkflowTest extends FileBackedSqliteTestCase
             ])
             ->assertOk()
             ->assertJsonPath('history.items.0.affected_fields', ['amount']);
+        $correction = ['expected_revision' => 2, 'kind' => 'correction', 'reason' => 'Fictional'];
+        config(['tds.member_origin' => $memberOrigin . '0']);
         $this
-            ->postJson($other . '/grants', ['expected_revision' => 2, 'kind' => 'correction', 'reason' => 'Fictional'])
+            ->postJson($staffOrigin . $other . '/grants', $correction)
+            ->assertInternalServerError()
+            ->assertJsonPath('error.code', 'E-UNEXPECTED');
+        $this->assertDatabaseCount('member_grants', 1);
+        config(['tds.member_origin' => $memberOrigin]);
+        $grant = $this
+            ->postJson($staffOrigin . $other . '/grants', $correction)
             ->assertCreated()
             ->assertJsonPath('revision', 3);
+        $this->assertStringStartsWith($memberOrigin . '/s/c/', $grant->json('url'));
         $draft = $this->postJson(self::ROOT, $this->entry('071'))->assertCreated()->json('public_id');
         $this
             ->postJson(self::ROOT . '/' . $draft . '/transition', [

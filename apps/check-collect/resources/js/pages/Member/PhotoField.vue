@@ -85,6 +85,7 @@ function choose(event: Event) {
                 @change="choose"
             />
             <Button
+                :id="`member-photo-${side}`"
                 variant="outline"
                 type="button"
                 :disabled="busy"

@@ -29,6 +29,7 @@ import {
     uploadPhoto,
 } from './memberApi';
 import type {
+    CorrectionField,
     MemberDraft,
     MemberFields,
     MemberSubmit,
@@ -36,7 +37,11 @@ import type {
     Side,
 } from './memberApi';
 
-const props = defineProps<{ initialDraft: MemberDraft; correction: boolean }>();
+const props = defineProps<{
+    initialDraft: MemberDraft;
+    correction: boolean;
+    affectedFields: CorrectionField[];
+}>();
 const emit = defineEmits<{ back: [draft: MemberDraft]; submitted: [] }>();
 const { locale, t } = useI18n();
 const heading = useTemplateRef('heading');
@@ -66,6 +71,17 @@ const signatureUrl = ref('');
 let attempt: { body: MemberSubmit; key: string } | undefined;
 const sides = ['front', 'back'] as const;
 const detailKeys = Object.keys(details.value) as DetailKey[];
+const correctionTargets: Record<CorrectionField, { step: number; id: string }> =
+    {
+        member_name: { step: 1, id: 'member_name' },
+        payer_name: { step: 1, id: 'payer_name' },
+        check_number: { step: 1, id: 'check_number' },
+        check_date: { step: 1, id: 'check_date' },
+        amount: { step: 1, id: 'amount' },
+        purpose: { step: 2, id: 'member-purpose-options' },
+        front: { step: 3, id: 'member-photo-front' },
+        back: { step: 3, id: 'member-photo-back' },
+    };
 const titles = ['details', 'purpose', 'photos', 'review', 'sign'];
 const title = computed(() => t(`member.${titles[step.value - 1]}`));
 const intent = computed(
@@ -103,27 +119,32 @@ function applyError(error: unknown) {
 
 function validate(key: DetailKey) {
     const value = details.value[key].trim();
-    let valid = true;
+    let error = '';
     switch (key) {
         case 'member_name':
         case 'check_date':
-            valid = value !== '';
+            if (value === '') error = key;
             break;
         case 'check_number':
-            valid = /^[0-9]{1,15}$/.test(value);
+            if (!/^[0-9]{1,15}$/.test(value))
+                error = value ? key : 'check_number_required';
             break;
         case 'amount': {
             const decimal = /^([0-9]{1,7})(?:\.([0-9]{1,2}))?$/.exec(value);
             const cents = decimal
                 ? Number(decimal[1]) * 100 +
                   Number((decimal[2] ?? '').padEnd(2, '0'))
-                : 0;
-            valid = cents >= 1 && cents <= 100_000_000;
+                : null;
+            if (!value) error = 'amount_required';
+            else if (cents === 0 || value.startsWith('-'))
+                error = 'amount_positive';
+            else if (cents === null || cents > 100_000_000)
+                error = 'amount_format';
             break;
         }
     }
-    if (valid) delete fields.value[key];
-    else fields.value[key] = [t('member.invalidField')];
+    if (error) fields.value[key] = [`member.validation.${error}`];
+    else delete fields.value[key];
 }
 
 async function action(run: () => Promise<void>) {
@@ -147,35 +168,76 @@ function edit(changes: Partial<MemberFields>) {
     });
 }
 
-function saveDetails() {
+function detailsValid() {
     for (const key of detailKeys) validate(key);
-    if (Object.keys(fields.value).length) return;
+    return !detailKeys.some((key) => fields.value[key]);
+}
+
+async function persistDetails() {
+    const changes = Object.fromEntries(
+        detailKeys.map((key) => [key, details.value[key].trim()]),
+    );
+    if (
+        detailKeys.some(
+            (key) => changes[key] !== (draft.value.values[key] ?? ''),
+        )
+    ) {
+        draft.value = await edit(changes);
+    }
+}
+
+function saveDetails() {
+    if (!detailsValid()) return;
     void action(async () => {
-        const changes = Object.fromEntries(
-            detailKeys.map((key) => [key, details.value[key].trim()]),
-        );
-        if (
-            detailKeys.some(
-                (key) => changes[key] !== (draft.value.values[key] ?? ''),
-            )
-        ) {
-            draft.value = await edit(changes);
-        }
+        await persistDetails();
         step.value = 2;
     });
 }
 
-function savePurpose() {
+function purposeValid() {
     if (!purpose.value) {
-        fields.value = { purpose_category_id: [t('member.invalidField')] };
-        return;
+        fields.value = {
+            purpose_category_id: ['member.validation.purpose_category_id'],
+        };
+        return false;
     }
+    return true;
+}
+
+async function persistPurpose() {
+    if (
+        purpose.value &&
+        purpose.value !== draft.value.values.purpose_category_id
+    ) {
+        draft.value = await edit({ purpose_category_id: purpose.value });
+    }
+}
+
+function savePurpose() {
+    if (!purposeValid()) return;
     void action(async () => {
-        if (purpose.value !== draft.value.values.purpose_category_id) {
-            draft.value = await edit({ purpose_category_id: purpose.value });
-        }
+        await persistPurpose();
         step.value = 3;
     });
+}
+
+async function focusCorrection(field: CorrectionField) {
+    if (busy.value) return;
+    const target = correctionTargets[field];
+    if (step.value !== target.step) {
+        if (step.value === 1 && !detailsValid()) return;
+        if (step.value === 2 && target.step > step.value && !purposeValid())
+            return;
+        await action(async () => {
+            if (step.value === 1) await persistDetails();
+            if (step.value === 2) await persistPurpose();
+            step.value = target.step;
+        });
+    }
+    if (step.value === target.step) {
+        await nextTick();
+        document.getElementById(target.id)?.focus();
+    }
 }
 
 async function upload(side: Side, file: File) {
@@ -219,10 +281,18 @@ function discardSignature() {
     signatureUrl.value = '';
 }
 
-function confirmSignature(png: Blob) {
+async function confirmSignature(png: Blob) {
     discardSignature();
     signature.value = png;
     signatureUrl.value = URL.createObjectURL(png);
+    await nextTick();
+    document.getElementById('member-submit')?.focus();
+}
+
+async function redrawSignature() {
+    discardSignature();
+    await nextTick();
+    document.getElementById('member-signature-panel')?.focus();
 }
 
 function discardReview() {
@@ -320,7 +390,7 @@ onBeforeUnmount(discardReview);
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div :class="step === 5 ? 'space-y-3' : 'space-y-5'">
         <div class="space-y-2">
             <p v-if="correction" class="font-medium text-primary">
                 {{ t('member.correction') }}
@@ -340,6 +410,20 @@ onBeforeUnmount(discardReview);
             </div>
         </div>
         <h1 ref="heading" tabindex="-1" class="leading-tight">{{ title }}</h1>
+        <ul
+            v-if="affectedFields.length && step <= 3"
+            class="space-y-2 rounded-lg border bg-tds-brand-50 p-3 text-tds-brand-900"
+        >
+            <li v-for="field in affectedFields" :key="field">
+                <a
+                    :href="`#${correctionTargets[field].id}`"
+                    class="font-medium underline underline-offset-4"
+                    :aria-disabled="busy"
+                    @click.prevent="focusCorrection(field)"
+                    >{{ t(`member.correctionRequest.${field}`) }}</a
+                >
+            </li>
+        </ul>
         <MemberNotice
             v-if="
                 errorCode !== 'E-VALIDATION' ||
@@ -377,7 +461,13 @@ onBeforeUnmount(discardReview);
             <p v-if="!hasPurpose" class="rounded-lg border bg-card p-4">
                 {{ t('member.purposeUnavailable') }}
             </p>
-            <fieldset v-else class="space-y-2" :disabled="busy">
+            <fieldset
+                v-else
+                id="member-purpose-options"
+                tabindex="-1"
+                class="space-y-2"
+                :disabled="busy"
+            >
                 <legend class="pb-2 text-muted-foreground">
                     {{ t('member.purposeHelp') }}
                 </legend>
@@ -410,7 +500,7 @@ onBeforeUnmount(discardReview);
                     role="alert"
                     class="text-tds-error"
                 >
-                    {{ t('member.invalidField') }}
+                    {{ t('member.validation.purpose_category_id') }}
                 </p>
             </fieldset>
         </form>
@@ -437,39 +527,70 @@ onBeforeUnmount(discardReview);
         </template>
 
         <template v-else-if="step === 5 && review">
-            <p class="text-muted-foreground">{{ t('member.signatureHelp') }}</p>
-            <SignaturePad
-                v-if="!signature"
-                :intent="intent"
-                @confirm="confirmSignature"
-            />
-            <div v-else class="space-y-3">
-                <p>{{ intent }}</p>
-                <img
-                    :src="signatureUrl"
-                    :alt="t('member.signatureConfirmed')"
-                    class="w-full rounded-lg border bg-card"
-                />
-                <p
-                    role="status"
-                    class="flex items-center gap-2 text-tds-success"
+            <section
+                id="member-signature-panel"
+                tabindex="-1"
+                :aria-label="t('member.sign')"
+            >
+                <SignaturePad
+                    v-if="!signature"
+                    class="member-signature-pad"
+                    :intent="intent"
+                    @confirm="confirmSignature"
                 >
-                    <CheckIcon aria-hidden="true" />{{
-                        t('member.signatureConfirmed')
-                    }}
-                </p>
-                <Button
-                    type="button"
-                    variant="outline"
-                    :disabled="busy"
-                    @click="discardSignature"
-                    >{{ t('member.redraw') }}</Button
-                >
-            </div>
+                    <template #actions>
+                        <Button type="button" variant="outline" disabled>
+                            {{ t('member.submit') }}
+                        </Button>
+                    </template>
+                </SignaturePad>
+                <div v-else class="space-y-3">
+                    <p>{{ intent }}</p>
+                    <img
+                        :src="signatureUrl"
+                        :alt="t('member.signatureImage')"
+                        class="w-full rounded-lg border bg-card"
+                    />
+                    <div class="grid grid-cols-2 gap-2 border-t pt-3">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            class="h-auto whitespace-normal"
+                            :disabled="busy"
+                            @click="redrawSignature"
+                            >{{ t('member.redraw') }}</Button
+                        >
+                        <Button
+                            id="member-submit"
+                            type="button"
+                            class="h-auto whitespace-normal"
+                            :disabled="busy"
+                            @click="submit"
+                        >
+                            <Spinner v-if="busy" aria-hidden="true" />
+                            {{
+                                t(busy ? 'member.submitting' : 'member.submit')
+                            }}
+                        </Button>
+                    </div>
+                </div>
+            </section>
+            <p aria-live="polite" class="text-tds-success">
+                <span v-if="signature" class="flex items-center gap-2">
+                    <CheckIcon aria-hidden="true" class="size-5 shrink-0" />
+                    {{ t('member.signatureConfirmed') }}
+                </span>
+            </p>
+            <p class="text-muted-foreground">
+                <small>{{ t('member.signingAssistance') }}</small>
+                <br />
+                <small>{{ t('member.signatureHelp') }}</small>
+            </p>
         </template>
 
         <div
-            class="sticky bottom-0 z-10 flex flex-wrap gap-3 border-t bg-tds-bg pt-4 pb-3 sm:static sm:pb-0"
+            class="flex flex-wrap gap-3 border-t bg-tds-bg pt-3 pb-3 sm:pb-0"
+            :class="{ 'sticky bottom-0 z-10 sm:static': step !== 5 }"
         >
             <Button
                 type="button"
@@ -507,17 +628,25 @@ onBeforeUnmount(discardReview);
                 @click="step = 5"
                 >{{ t('member.reviewConfirm') }}</Button
             >
-            <Button
-                v-else
-                type="button"
-                :disabled="busy || !signature"
-                :variant="signature ? 'default' : 'outline'"
-                class="flex-1"
-                @click="submit"
-            >
-                <Spinner v-if="busy" aria-hidden="true" />
-                {{ t(busy ? 'member.submitting' : 'member.submit') }}
-            </Button>
         </div>
     </div>
 </template>
+
+<style scoped>
+.member-signature-pad :deep([data-signature-actions]) {
+    display: grid;
+    grid-template-columns: auto repeat(2, minmax(0, 1fr));
+    border-top: 1px solid var(--tds-border);
+    padding-top: 12px;
+}
+
+.member-signature-pad :deep([data-signature-actions] button) {
+    height: auto;
+    padding: 4px 8px;
+    white-space: normal;
+}
+
+.member-signature-pad :deep([data-signature-actions] button:disabled) {
+    pointer-events: auto;
+}
+</style>

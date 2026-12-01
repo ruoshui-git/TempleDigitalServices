@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { devices, expect, test, webkit, type Page, type Response } from "@playwright/test";
+import { devices, expect, test, webkit, type Locator, type Page, type Response } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -8,7 +8,8 @@ import { fileURLToPath } from "node:url";
 import { checkCollect, memberHttp } from "./origins";
 
 const app = fileURLToPath(new URL("../../apps/check-collect/", import.meta.url));
-const evidence = fileURLToPath(new URL("../../artifacts/phase-b/cc-member/", import.meta.url));
+const evidence = fileURLToPath(new URL("../../artifacts/phase-b-fixes/check-collect/member/", import.meta.url));
+const fixtures = fileURLToPath(new URL("../../artifacts/phase-b/cc-member/fixtures/", import.meta.url));
 const write = { Origin: memberHttp, "X-TDS-Client": "1", Accept: "application/json" };
 const cookieName = "tds_cc_member";
 const localPhp = join(homedir(), ".config", "herd-lite", "bin", "php");
@@ -108,7 +109,17 @@ const copy = {
     approved: "确认无误",
     signature: "签名确认",
     confirm: "确认签名",
+    clear: "清除重写",
     submit: "提交登记",
+    signingAssistance: "需要签名协助？请联系收集员。",
+    signatureConfirmed: "签名已确认。请提交登记。",
+    technical: "技术信息",
+    correctionAmount: "收集员请您修改金额。",
+    correctionPurpose: "收集员请您修改用途。",
+    correctionFront: "收集员请您更换支票正面照片。",
+    amountPositive: "请输入大于 $0.00 的金额。",
+    nameRequired: "请输入信众姓名。",
+    replacement: "登记替换支票",
     receipt: "登记已提交",
     box: "请将支票原件投入收集箱",
     next: "继续",
@@ -131,7 +142,17 @@ const copy = {
     approved: "Confirm details",
     signature: "Sign and confirm",
     confirm: "Confirm signature",
+    clear: "Clear and redraw",
     submit: "Submit registration",
+    signingAssistance: "Need help signing? Ask a collector.",
+    signatureConfirmed: "Signature confirmed. Please submit your registration.",
+    technical: "Technical details",
+    correctionAmount: "Your collector asked you to correct the amount.",
+    correctionPurpose: "Your collector asked you to correct the purpose.",
+    correctionFront: "Your collector asked you to replace the photo of the front.",
+    amountPositive: "Enter an amount greater than $0.00.",
+    nameRequired: "Enter the member name.",
+    replacement: "Register a replacement check",
     receipt: "Registration submitted",
     box: "place the original check in the collection box",
     next: "Continue",
@@ -153,7 +174,7 @@ function responseFor(page: Page, method: string, suffix: string) {
   );
 }
 
-async function draw(page: Page, confirm: string) {
+async function draw(page: Page) {
   const pad = page.locator("canvas");
   await pad.scrollIntoViewIfNeeded();
   const box = await pad.boundingBox();
@@ -164,7 +185,20 @@ async function draw(page: Page, confirm: string) {
   await page.mouse.move(box.x + 82, box.y + box.height * 0.62, { steps: 5 });
   await page.mouse.move(box.x + 121, box.y + box.height * 0.42, { steps: 6 });
   await page.mouse.up();
-  await page.getByRole("button", { name: confirm, exact: true }).click();
+}
+
+async function reachable(...controls: Locator[]) {
+  for (const control of controls) {
+    await expect(control).toBeInViewport({ ratio: 1 });
+    const target = await control.evaluate((button) => {
+      const rect = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      return { height: rect.height, width: rect.width, receivesPointer: button.contains(hit) };
+    });
+    expect(target.height).toBeGreaterThanOrEqual(48);
+    expect(target.width).toBeGreaterThanOrEqual(48);
+    expect(target.receivesPointer).toBe(true);
+  }
 }
 
 for (const { name, language } of [
@@ -181,7 +215,7 @@ for (const { name, language } of [
     test.setTimeout(110_000);
     const engine = name === "iPhone 14" ? await webkit.launch() : browser;
     const { defaultBrowserType: _, ...device } = devices[name];
-    const context = await engine.newContext(device);
+    const context = await engine.newContext({ ...device, viewport: { width: 390, height: 664 } });
     const page = await context.newPage();
     const labels = copy[language];
     const cspFailures: string[] = [];
@@ -274,13 +308,13 @@ for (const { name, language } of [
       await page.route("**/images/front", (route) => route.abort("failed"), { times: 1 });
       const picker = page.waitForEvent("filechooser");
       await front.getByRole("button", { name: language === "en" ? "Take photo" : "拍照" }).click();
-      await (await picker).setFiles(join(evidence, "fixtures", "front.jpg"));
+      await (await picker).setFiles(join(fixtures, "front.jpg"));
       await expect(front.getByRole("alert")).toContainText("E-NETWORK");
       await front.getByRole("button", { name: labels.retry }).click();
       await expect(front.getByText(labels.uploaded)).toBeVisible();
       await back
         .locator("input[type=file]:not([capture])")
-        .setInputFiles(join(evidence, "fixtures", "back.jpg"));
+        .setInputFiles(join(fixtures, "back.jpg"));
       await expect(back.getByText(labels.uploaded)).toBeVisible();
       await axe(page, `${name} photos`);
       if (language === "zh") await evidencePhoto(page, "iphone14-zh-photos", true);
@@ -294,12 +328,21 @@ for (const { name, language } of [
       await expect(page.getByText("香灯供养", { exact: true })).toBeVisible();
       await expect(page.getByText("Lamp offering", { exact: true })).toBeVisible();
       await expect(page.getByText(review.payload.intent[language], { exact: true })).toBeVisible();
+      const reference = draft.public_id.slice(-8).replace(/(.{4})(.{4})/, "$1-$2");
+      await expect(page.getByText(reference, { exact: true })).toBeVisible();
+      const technical = page.locator("details").filter({ hasText: labels.technical });
+      await expect(technical).not.toHaveAttribute("open", "");
+      await expect(page.getByText(draft.public_id, { exact: true })).toBeHidden();
       for (const side of ["front", "back"]) {
         expect(review.payload.images[side]).toMatch(/^[a-f0-9]{64}$/);
-        await expect(page.getByText(review.payload.images[side], { exact: true })).toBeVisible();
+        await expect(page.getByText(review.payload.images[side], { exact: true })).toBeHidden();
       }
       await axe(page, `${name} review`);
       if (language === "zh") await evidencePhoto(page, "iphone14-zh-review", true);
+      await technical.locator("summary").click();
+      await expect(technical.getByText(draft.public_id)).toBeVisible();
+      await expect(technical.getByText(review.payload.images.front)).toBeVisible();
+      if (language === "zh") await evidencePhoto(page, "iphone14-zh-technical-details", true);
       await page.getByRole("button", { name: labels.approved }).click();
       await step(page, labels.signature);
       await expect(page.getByRole("button", { name: labels.submit })).toBeDisabled();
@@ -308,9 +351,29 @@ for (const { name, language } of [
       await page.getByRole("button", { name: labels.approved }).click();
       await step(page, labels.signature);
       await expect(page.getByText(review.payload.intent[language], { exact: true })).toBeVisible();
+      await expect(page.getByText(labels.signingAssistance)).toBeVisible();
+      const clear = page.getByRole("button", { name: labels.clear, exact: true });
+      const confirm = page.getByRole("button", { name: labels.confirm, exact: true });
+      const submit = page.getByRole("button", { name: labels.submit, exact: true });
+      await reachable(clear, confirm, submit);
       await axe(page, `${name} signature`);
       if (language === "zh") await evidencePhoto(page, "iphone14-zh-signature");
-      await draw(page, labels.confirm);
+      await draw(page);
+      await reachable(clear, confirm, submit);
+      await page.getByRole("heading", { level: 1 }).focus();
+      await page.keyboard.press("Tab");
+      await expect(clear).toBeFocused();
+      await reachable(clear, confirm, submit);
+      await page.keyboard.press("Tab");
+      await expect(confirm).toBeFocused();
+      await reachable(clear, confirm, submit);
+      if (language === "zh") await evidencePhoto(page, "iphone14-zh-signature-drawn");
+      await page.keyboard.press("Enter");
+      await expect(submit).toBeFocused();
+      await expect(page.locator('[aria-live="polite"]').getByText(labels.signatureConfirmed)).toBeVisible();
+      await reachable(submit);
+      await axe(page, `${name} confirmed signature`);
+      if (language === "zh") await evidencePhoto(page, "iphone14-zh-signature-confirmed");
 
       const submitted = responseFor(page, "POST", "/submit");
       await page.getByRole("button", { name: labels.submit }).click();
@@ -323,6 +386,7 @@ for (const { name, language } of [
       await expect(page).toHaveURL(`${memberHttp}/s/receipt`);
       await step(page, labels.receipt);
       await expect(page.getByText(labels.box, { exact: false })).toBeVisible();
+      await expect(page.getByText(reference, { exact: true })).toBeVisible();
       await axe(page, `${name} receipt`);
       if (language === "zh") await evidencePhoto(page, "iphone14-zh-receipt");
 
@@ -358,17 +422,30 @@ for (const { name, language } of [
       await expect(page.getByText(labels.correction, { exact: true })).toBeVisible();
       await axe(page, `${name} correction`);
       if (language === "zh") await evidencePhoto(page, "iphone14-zh-correction");
+      await page.getByRole("link", { name: labels.correctionAmount }).click();
+      await expect(page.locator("#amount")).toBeFocused();
+      await page.locator("#member_name").fill("");
+      await page.locator("#member_name").blur();
+      await expect(page.getByText(labels.nameRequired)).toBeVisible();
+      await page.locator("#member_name").fill("Sample Member");
+      await page.locator("#amount").fill("0.00");
+      await page.locator("#amount").blur();
+      await expect(page.getByText(labels.amountPositive)).toBeVisible();
+      if (language === "zh") await evidencePhoto(page, "iphone14-zh-correction-validation", true);
       await page.locator("#amount").fill("124.00");
-      await page.getByRole("button", { name: labels.next }).click();
+      await page.getByRole("link", { name: labels.correctionPurpose }).click();
       await step(page, labels.purpose);
-      await page.getByRole("button", { name: labels.next }).click();
+      await expect(page.locator("#member-purpose-options")).toBeFocused();
+      await page.getByRole("link", { name: labels.correctionFront }).click();
       await step(page, labels.photos);
+      await expect(page.locator("#member-photo-front")).toBeFocused();
       await expect(front.getByText(labels.uploaded)).toBeVisible();
       await page.getByRole("button", { name: labels.next }).click();
       await step(page, labels.review);
       await expect(page.getByText("$124.00", { exact: true })).toBeVisible();
       await page.getByRole("button", { name: labels.approved }).click();
-      await draw(page, labels.confirm);
+      await draw(page);
+      await page.getByRole("button", { name: labels.confirm, exact: true }).click();
       await page.getByRole("button", { name: labels.submit }).click();
       await step(page, labels.receipt);
       await page.goto(memberHttp + url);
@@ -379,6 +456,28 @@ for (const { name, language } of [
         await page.goto(`${memberHttp}/s/receipt`);
         await step(page, copy.zh.receipt);
         await evidencePhoto(page, "pixel7-zh-receipt");
+      } else {
+        const replacement = browserFixture<{ url: string }>("replacement", draft.public_id);
+        await page.goto(memberHttp + replacement.url);
+        await page.getByRole("button", { name: labels.next }).click();
+        await step(page, labels.replacement);
+        await evidencePhoto(page, "iphone14-zh-replacement-start");
+        const startedReplacement = responseFor(page, "POST", "/drafts");
+        await page.getByRole("button", { name: labels.next }).click();
+        await step(page, labels.details);
+        const successor = await (await startedReplacement).json();
+        expect(successor.public_id).not.toBe(draft.public_id);
+        const saved = await context.request.patch(`${memberHttp}/s/drafts/${successor.public_id}`, {
+          headers: write,
+          data: { expected_revision: successor.revision, member_name: "Sample replacement" },
+        });
+        expect(saved.status()).toBe(200);
+        await page.reload();
+        await expect(page).toHaveURL(`${memberHttp}/s/fix`);
+        await step(page, labels.details);
+        await expect(page.locator("#member_name")).toHaveValue("Sample replacement");
+        await axe(page, `${name} replacement resume`);
+        await evidencePhoto(page, "iphone14-zh-replacement-resume");
       }
       expect(cspFailures).toEqual([]);
     } finally {

@@ -12,7 +12,7 @@
 </head>
 <body>
 @if ($pdfDemo)
-    <p class="watermark">{{ __('pdf.demo_watermark', [], 'zh_CN') }}</p>
+    <p class="watermark" aria-hidden="true">{{ __('pdf.demo_watermark', [], 'zh_CN') }}</p>
 @endif
 @include('batches.document')
 </body>

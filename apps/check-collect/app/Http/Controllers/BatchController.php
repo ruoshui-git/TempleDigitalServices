@@ -53,6 +53,7 @@ final readonly class BatchController
             }
             $amend = $batch->status === BatchStatus::Submitted && $actor->role === StaffRole::Admin;
             Inertia::share('batchControls', BatchPageOptions::controls($batch, $amend));
+            Inertia::share('batchHandoverNames', BatchPageOptions::handoverNames($batch));
             if ($batch->status === BatchStatus::Submitted) {
                 Inertia::share('batchPublication', BatchView::report($batch, ReportRecords::latest($batch), $actor));
             }

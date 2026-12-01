@@ -1,5 +1,5 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { devices, expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, stat } from "node:fs/promises";
@@ -16,7 +16,7 @@ import type {
 } from "../../docs/project/contracts/contracts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const evidence = join(root, "artifacts", "phase-b", "cc-batches-secretary");
+const evidence = join(root, "artifacts", "phase-b-fixes", "check-collect", "batches-secretary");
 const count = 44;
 const title = "演示 · 冬季支票移交";
 const heading = "冬季敬仪专用收费表";
@@ -72,10 +72,17 @@ async function login(page: Page, role: string) {
   await expect(page).toHaveURL(checkCollect + "/dashboard");
 }
 
-async function axe(page: Page) {
-  const result = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
-    .analyze();
+async function axe(page: Page, decorativeSelector?: string) {
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 8_000 });
+  await page.evaluate(async () => {
+    const dialog = document.querySelectorAll('[data-slot="dialog-content"], [data-slot="dialog-overlay"]');
+    await Promise.allSettled(
+      Array.from(dialog).flatMap((element) => element.getAnimations().map((animation) => animation.finished)),
+    );
+  });
+  const scan = new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]);
+  if (decorativeSelector) scan.exclude(decorativeSelector);
+  const result = await scan.analyze();
   expect(
     result.violations
       .filter((violation) => ["serious", "critical"].includes(violation.impact ?? ""))
@@ -143,13 +150,14 @@ async function pdfEvidence(bytes: Uint8Array, manifest: ReportView["manifest"], 
       );
       expect(text).toContain("支票号码");
       expect(text).toContain("演示数据·SAMPLE");
+      if (index === 1) expect(text.match(/演示数据/g)).toHaveLength(2);
       expect(text).toContain(`第${index}页/共${document.numPages}页`);
       expect(text).toContain("清单校验码" + checksum);
       chunks.push(text);
     }
     const text = chunks.join("");
     expect(text).toContain(manifest.batch.report_heading);
-    expect(text).toContain(manifest.batch.public_id);
+    expect(text).toContain("批次编号" + manifest.batch.code);
     for (const row of manifest.rows)
       expect(text).toContain(row.member_name + row.member_name + row.check_number);
     expect(text).toContain("合计:" + count + "张支票·$542.96");
@@ -230,6 +238,7 @@ test("collector prepares paper handover and secretary reviews exact revisions an
     () => page.getByRole("button", { name: "新建批次", exact: true }).click(),
     201,
   );
+  expect(created.code).toMatch(/^B-\d{8}-\d{2,}$/);
   expect(created.location_public_id).toBe(sample.location);
   const base = `${batchList}/${created.public_id}`;
   const summary = `${secretaryList}/${created.public_id}`;
@@ -289,6 +298,17 @@ test("collector prepares paper handover and secretary reviews exact revisions an
   await page.goto(checkCollect + batchList);
   await expect(page.getByRole("heading", { name: "Batches", exact: true })).toBeVisible();
   await axe(page);
+  await page.getByTestId("locale-toggle").click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+  await page.goto(checkCollect + batchList);
+  await expect(page.getByRole("columnheader", { name: "批次编号" })).toBeVisible();
+  await expect(page.getByText(created.code, { exact: true })).toBeVisible();
+  await page.screenshot({ path: join(evidence, "collector-batches.png") });
+  await page.getByRole("link", { name: title, exact: true }).click();
+  await expect(page.getByText("移交人", { exact: true })).toBeVisible();
+  await expect(page.getByText("演示收集员", { exact: true })).toBeVisible();
+  await page.screenshot({ path: join(evidence, "collector-submitted.png") });
+  await english(page);
 
   await secretary.reload();
   await expect(secretary).toHaveURL(checkCollect + "/dashboard");
@@ -297,6 +317,9 @@ test("collector prepares paper handover and secretary reviews exact revisions an
   await axe(secretary);
   await secretary.getByRole("link", { name: title }).click();
   await expect(secretary.getByRole("heading", { name: title })).toBeVisible();
+  await expect(secretary.getByText(`批次编号 · ${created.code}`)).toBeVisible();
+  await expect(secretary.getByText("移交人", { exact: true })).toBeVisible();
+  await expect(secretary.getByText(submitted.report.handover?.submitted_by ?? "missing")).toBeHidden();
   await secretary.screenshot({ path: join(evidence, "secretary-report.png") });
   await axe(secretary);
   const [download] = await Promise.all([
@@ -311,14 +334,12 @@ test("collector prepares paper handover and secretary reviews exact revisions an
     prepared.prepared_report.pdf_sha256,
   );
   await pdfEvidence(storedBytes, submitted.manifest, submitted.report.manifest_sha256);
-  expect(
-    (
-      await secretary.request.post(checkCollect + exportPath + "/archive", {
-        data: {},
-        headers: { Accept: "application/json", Origin: checkCollect },
-      })
-    ).status(),
-  ).toBe(419);
+  const noCsrf = await secretary.request.post(checkCollect + exportPath + "/archive", {
+    data: {},
+    headers: { Accept: "application/json", Origin: checkCollect },
+  });
+  expect(noCsrf.status()).toBe(419);
+  expect(await noCsrf.json()).toMatchObject({ error: { code: "E-CSRF" } });
   for (const [name, extension] of [
     ["下载 XLSX", "xlsx"],
     ["下载归档 ZIP", "zip"],
@@ -336,18 +357,37 @@ test("collector prepares paper handover and secretary reviews exact revisions an
   ]);
   await expect(print).toHaveTitle(`batch-${created.public_id}-r1`);
   await expect(print.getByRole("heading", { name: heading })).toBeVisible();
+  await expect(print.getByText("演示数据", { exact: true })).toBeVisible();
+  await expect(print.getByText(`批次编号 ${created.code}`, { exact: false })).toBeVisible();
+  await expect(print.locator(".watermark")).toHaveAttribute("aria-hidden", "true");
+  const sampleContrast = await print.locator(".sample-data").evaluate((label) => {
+    const { color, backgroundColor } = getComputedStyle(label);
+    const luminance = (rgb: string) =>
+      rgb.match(/\d+/g)!.map(Number).reduce((sum, value, index) => {
+        const channel = value / 255;
+        const linear = channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+        return sum + [0.2126, 0.7152, 0.0722][index] * linear;
+      }, 0);
+    return (luminance(backgroundColor) + 0.05) / (luminance(color) + 0.05);
+  });
+  expect(sampleContrast).toBeGreaterThanOrEqual(4.5);
+  await print.screenshot({ path: join(evidence, "batch-print.png") });
+  // The visible watermark duplicates the high-contrast label above the report.
+  await axe(print, ".watermark");
   await print.close();
 
-  await secretary.getByRole("button", { name: "查看支票 000001" }).click();
+  const recordZh = "查看支票 000001 · 虚构信众000001";
+  const recordEn = "View check 000001 · 虚构信众000001";
+  await secretary.getByRole("button", { name: recordZh, exact: true }).click();
   await expect(secretary.getByRole("img", { name: "支票正面，支票号码 000001" })).toBeVisible();
-  await secretary.screenshot({ path: join(evidence, "secretary-evidence.png") });
+  await secretary.screenshot({ path: join(evidence, "secretary-evidence.png"), animations: "disabled" });
   await axe(secretary);
   await secretary.keyboard.press("Escape");
-  await expect(secretary.getByRole("button", { name: "查看支票 000001" })).toBeFocused();
+  await expect(secretary.getByRole("button", { name: recordZh, exact: true })).toBeFocused();
 
   await english(secretary);
   await axe(secretary);
-  await secretary.getByRole("button", { name: "View check 000001" }).click();
+  await secretary.getByRole("button", { name: recordEn, exact: true }).click();
   await expect(
     secretary.getByRole("img", { name: "Check front, check number 000001" }),
   ).toBeVisible();
@@ -356,6 +396,36 @@ test("collector prepares paper handover and secretary reviews exact revisions an
   await secretary.getByRole("link", { name: "Back to secretary batches" }).click();
   await expect(secretary.getByRole("heading", { name: "General secretary" })).toBeVisible();
   await axe(secretary);
+
+  const mobile = await browser.newContext({ ...devices["iPhone 14"], ignoreHTTPSErrors: true });
+  try {
+    const mobileSecretary = await mobile.newPage();
+    await login(mobileSecretary, "secretary");
+    await mobileSecretary.goto(checkCollect + secretaryList + "/" + created.public_id);
+    await expect(mobileSecretary.getByRole("heading", { name: title })).toBeVisible();
+    await mobileSecretary.screenshot({ path: join(evidence, "secretary-report-mobile.png") });
+    await axe(mobileSecretary);
+    const mobileOpener = mobileSecretary.getByRole("button", { name: recordZh, exact: true });
+    await expect(mobileOpener).toHaveText(recordZh);
+    await mobileOpener.scrollIntoViewIfNeeded();
+    await mobileSecretary.screenshot({ path: join(evidence, "secretary-records-mobile.png") });
+    await mobileOpener.click();
+    const close = mobileSecretary.getByRole("button", { name: "关闭支票详情", exact: true });
+    const box = await close.boundingBox();
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+    expect(box?.width).toBeGreaterThanOrEqual(44);
+    await expect(mobileSecretary.getByRole("img", { name: "支票正面，支票号码 000001" })).toBeVisible();
+    await mobileSecretary.screenshot({ path: join(evidence, "secretary-evidence-mobile.png"), animations: "disabled" });
+    await axe(mobileSecretary);
+    await close.click();
+    await expect(mobileOpener).toBeFocused();
+    await english(mobileSecretary);
+    await mobileSecretary.getByRole("button", { name: recordEn, exact: true }).click();
+    await expect(mobileSecretary.getByRole("button", { name: "Close check details", exact: true })).toBeVisible();
+    await axe(mobileSecretary);
+  } finally {
+    await mobile.close();
+  }
 
   await login(admin, "admin");
   await admin.goto(checkCollect + base);

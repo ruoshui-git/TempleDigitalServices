@@ -8,6 +8,7 @@ use App\Http\Middleware\MemberRequest;
 use App\Http\Middleware\RequireHttps;
 use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\VerifySessionCsrf;
+use App\Support\Locale;
 use App\Support\SanitizedErrors;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -19,6 +20,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Env;
 use Illuminate\Support\Facades\Route;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 $usesCheckContract = static fn(Request $request): bool => $request->routeIs(
     'member.*',
@@ -78,6 +80,25 @@ return Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions) use ($usesCheckContract, $formatExceptionResponse): void {
         $exceptions->report(SanitizedErrors::report(...));
+        $exceptions->render(static function (HttpExceptionInterface $error, Request $request): ?Response {
+            if ($error->getStatusCode() !== 419 || !$request->expectsJson()) {
+                return null;
+            }
+
+            $cookie = $request->cookie(Locale::COOKIE);
+            $locale = is_string($cookie) ? Locale::tryFrom($cookie) : null;
+
+            return response()->json(
+                [
+                    'error' => [
+                        'code' => 'E-CSRF',
+                        'message' => __('check_collect.errors.E-CSRF', [], ($locale ?? Locale::Chinese)->laravel()),
+                    ],
+                ],
+                419,
+                ['Cache-Control' => 'private, no-store'],
+            );
+        });
         $exceptions->render(static function (ContractViolation $error, Request $request): ?Response {
             if (!$request->routeIs('member.*') || $request->routeIs('member.api.*', 'member.photo')) {
                 return null;

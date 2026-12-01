@@ -21,9 +21,25 @@ export type {
     Side,
 } from '../../../../../../docs/project/contracts/contracts';
 
+export type CorrectionField =
+    | 'member_name'
+    | 'payer_name'
+    | 'check_number'
+    | 'check_date'
+    | 'amount'
+    | 'purpose'
+    | Side;
+
+type MemberFix =
+    | (Extract<Fix, { kind: 'correction' }> & {
+          affected_fields: CorrectionField[];
+      })
+    | Extract<Fix, { kind: 'replacement' }>
+    | { kind: 'replacement_resume'; draft_url: string };
+
 export type MemberPage =
     | ({ screen: 'landing' } & MemberLanding)
-    | ({ screen: 'fix' } & Fix)
+    | ({ screen: 'fix' } & MemberFix)
     | ({ screen: 'receipt' } & Receipt)
     | { screen: 'continue' }
     | { screen: 'unavailable'; code: string };

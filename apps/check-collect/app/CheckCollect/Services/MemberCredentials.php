@@ -116,6 +116,14 @@ final class MemberCredentials
         }
     }
 
+    public static function replacementDraft(MemberGrant $grant, Check $check): void
+    {
+        if ($grant->kind !== GrantKind::Draft || $check->replaces_check_id === null) {
+            ContractError::Scope->fail();
+        }
+        self::editing($grant, $check);
+    }
+
     public static function submitAccess(MemberGrant $grant, Check $check): ?IdempotencyAccess
     {
         if ($grant->kind === GrantKind::Receipt || $grant->replay_until !== null) {

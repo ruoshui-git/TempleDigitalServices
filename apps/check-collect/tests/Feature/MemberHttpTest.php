@@ -9,8 +9,10 @@ use App\Enums\StaffRole;
 use App\Http\Member\MemberHttp;
 use App\Models\Check;
 use App\Models\Location;
+use App\Models\MemberGrant;
 use App\Models\PurposeCategory;
 use App\Models\User;
+use Illuminate\Http\Middleware\ValidatePostSize;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -83,7 +85,11 @@ final class MemberHttpTest extends FileBackedSqliteTestCase
         $this
             ->requestJson('POST', $path . '/drafts', str_repeat(' ', 1_048_577))
             ->assertStatus(413)
-            ->assertJsonPath('error.code', 'E-IMG-SIZE');
+            ->assertJsonPath('error.code', 'E-IMG-SIZE')
+            ->assertHeader('Cache-Control', 'no-store, private')
+            ->assertHeader('Referrer-Policy', 'no-referrer');
+        $this->assertDatabaseCount('checks', 0);
+        $this->requestJson('POST', $path . '/drafts', '{}' . str_repeat(' ', 1_048_574))->assertCreated();
         foreach (['[]', '{"a":1}', '{"a":1,"\u0061":2}', "{\"x\":\"\xff\"}"] as $invalid) {
             $this
                 ->requestJson('POST', $path . '/drafts', $invalid)
@@ -116,6 +122,8 @@ final class MemberHttpTest extends FileBackedSqliteTestCase
 
     public function test_photo_authority_and_failed_uploads_preserve_the_exact_slot(): void
     {
+        // Exercise the app's multipart limit independently of the test PHP SAPI setting.
+        $this->withoutMiddleware(ValidatePostSize::class);
         [$path, $token] = $this->start();
         [$otherPath, $otherToken] = $this->start();
         $this->requestJson('GET', $path, token: $otherToken)->assertNotFound()->assertJsonPath('error.code', 'E-SCOPE');
@@ -157,10 +165,14 @@ final class MemberHttpTest extends FileBackedSqliteTestCase
                 'CONTENT_LENGTH' => (9 * 1_048_576) + 1,
             ])
             ->assertStatus(413)
-            ->assertJsonPath('error.code', 'E-IMG-SIZE');
+            ->assertJsonPath('error.code', 'E-IMG-SIZE')
+            ->assertHeader('Cache-Control', 'no-store, private')
+            ->assertHeader('Referrer-Policy', 'no-referrer');
         $this->upload($uri, $otherToken, 2, UploadedFile::fake()->image('front.jpg', 900, 900))->assertNotFound();
         $response = $this
-            ->upload($uri, $token, 2, UploadedFile::fake()->image('front.png', 1000, 900))
+            ->upload($uri, $token, 2, UploadedFile::fake()->image('front.png', 1000, 900), [
+                'CONTENT_LENGTH' => 9 * 1_048_576,
+            ])
             ->assertCreated()
             ->assertJsonPath('revision', 3)
             ->assertJsonPath('photo.mime', 'image/jpeg');
@@ -219,6 +231,7 @@ final class MemberHttpTest extends FileBackedSqliteTestCase
     public function test_review_submit_exact_replay_receipt_and_duplicate_check_number(): void
     {
         [$path, $token] = $this->start();
+        $this->requestJson('GET', '/s/fix', token: $token)->assertNotFound();
         $payload = $this->prepare($path, $token);
         $submit = $path . '/submit';
         $this
@@ -320,6 +333,7 @@ final class MemberHttpTest extends FileBackedSqliteTestCase
                 'screen' => 'fix',
                 'kind' => 'correction',
                 'draft_url' => $path,
+                'affected_fields' => ['amount'],
             ]);
         $draft = $this->requestJson('GET', $path, token: $cookie)->assertOk()->assertJsonPath('check_version', 2);
         $edit = $this->requestJson(
@@ -350,6 +364,7 @@ final class MemberHttpTest extends FileBackedSqliteTestCase
         $replacement = '/s/replacements/' . $id . '/drafts';
         $this->requestJson('POST', $replacement, token: $cookie)->assertNotFound();
         $replacementToken = $this->redeem($link);
+        $predecessorGrant = MemberGrant::query()->where('token_hash', hash('sha256', $replacementToken))->sole();
         $this
             ->requestJson('GET', '/s/fix', token: $replacementToken)
             ->assertOk()
@@ -373,6 +388,35 @@ final class MemberHttpTest extends FileBackedSqliteTestCase
             'replaces_check_id' => Check::query()->where('public_id', $id)->sole()->id,
         ]);
         $this->requestJson('POST', $replacement, token: $replacementToken)->assertNotFound();
+        $this->requestJson('GET', '/s/fix', token: $replacementToken)->assertNotFound();
+        $this->requestJson('GET', '/s/fix', token: basename($link))->assertNotFound();
+
+        $successorToken = $result->getCookie(MemberHttp::COOKIE, false)->getValue();
+        self::assertNotSame($replacementToken, $successorToken);
+        $this->assertDatabaseHas('member_grants', [
+            'token_hash' => hash('sha256', $successorToken),
+            'lineage_id' => $predecessorGrant->lineage_id,
+            'kind' => 'draft',
+        ]);
+        $successorPath = '/s/drafts/' . $result->json('public_id');
+        $this
+            ->requestJson('GET', '/s/fix', token: $successorToken)
+            ->assertOk()
+            ->assertViewHas('page', [
+                'screen' => 'fix',
+                'kind' => 'replacement_resume',
+                'draft_url' => $successorPath,
+            ]);
+        $this->requestJson('GET', $successorPath, token: $successorToken)->assertOk();
+        $this->requestJson('GET', $path, token: $successorToken)->assertNotFound();
+        $this->travel(25)->hours();
+        $this->requestJson('GET', '/s/fix', token: $successorToken)->assertNotFound();
+        $this->travelBack();
+        new CheckTransitions()->transition($collector, (string) $result->json('public_id'), 1, [
+            'action' => 'cancel',
+            'reason' => 'Fictional withdrawal',
+        ]);
+        $this->requestJson('GET', '/s/fix', token: $successorToken)->assertNotFound();
     }
 
     public function test_separate_rate_budgets_and_member_expiry(): void

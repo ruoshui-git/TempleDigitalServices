@@ -67,6 +67,20 @@ final class BatchWorkflowTest extends FileBackedSqliteTestCase
         });
     }
 
+    public function test_batch_codes_use_the_local_creation_date_and_daily_sequence(): void
+    {
+        config(['app.display_timezone' => 'America/Halifax']);
+        $this->actingAs($this->collector);
+        $this->travelTo(now()->setDate(2026, 12, 2)->setTime(3, 59)->utc());
+        $first = $this->createBatch('Fictional first batch');
+        $second = $this->createBatch('Fictional second batch');
+        $this->assertDatabaseHas('batches', ['public_id' => $first, 'code' => 'B-20261201-01']);
+        $this->assertDatabaseHas('batches', ['public_id' => $second, 'code' => 'B-20261201-02']);
+        $this->travel(1)->minutes();
+        $next = $this->createBatch('Fictional next day batch');
+        $this->assertDatabaseHas('batches', ['public_id' => $next, 'code' => 'B-20261202-01']);
+    }
+
     public function test_batch_transitions_require_open_membership_current_revisions_and_affirmative_paper_handover(): void
     {
         $this->getJson('/collector/batches')->assertUnauthorized()->assertJsonPath('error.code', 'E-AUTH');
@@ -267,11 +281,18 @@ final class BatchWorkflowTest extends FileBackedSqliteTestCase
         $this->actingAs($this->secretary);
 
         $detail = '/secretary/batches/' . $batch;
-        $this->get($detail, ['X-Requested-With' => 'XMLHttpRequest'])->assertOk();
+        $this
+            ->get($detail, ['X-Requested-With' => 'XMLHttpRequest'])
+            ->assertOk()
+            ->assertInertia(fn(Assert $page) => $page->where('handoverName', $this->collector->name));
 
+        config(['laravel-pdf.demo' => true]);
         $this
             ->get($root . '/print')
             ->assertOk()
+            ->assertSee('批次编号 ' . $manifest['batch']['code'])
+            ->assertSee('演示数据')
+            ->assertSee('演示数据 · SAMPLE')
             ->assertSee('合计：2 张支票 · $33.45')
             ->assertSee($checksum);
         $pdf = $this->get($root . '/pdf')->assertOk()->assertHeader('Content-Type', 'application/pdf');
@@ -600,13 +621,20 @@ final class BatchWorkflowTest extends FileBackedSqliteTestCase
             $this->assertSame('2026-02-01', $records->getCell('E3')->getFormattedValue());
             $this->assertSame(DataType::TYPE_NUMERIC, $records->getCell('G3')->getDataType());
             $this->assertSame(2, $records->getCell('A4')->getValue());
+            $this->assertSame('表格合计', $records->getCell('F4')->getValue());
             $this->assertSame('=SUM(G2:G3)', $records->getCell('G4')->getValue());
             $this->assertEqualsWithDelta(33.45, $records->getCell('G4')->getCalculatedValue(), 0.00001);
             $this->assertSame(33.45, $records->getCell('H4')->getValue());
+            $this->assertSame('系统合计', $records->getCell('I4')->getValue());
             $metadata = $workbook->getSheet(1);
             $this->assertSame($batch, $metadata->getCell('B1')->getValue());
             $this->assertSame(1, $metadata->getCell('B2')->getValue());
             $this->assertSame($checksum, $metadata->getCell('B4')->getValue());
+            $this->assertSame('批次编号', $metadata->getCell('A6')->getValue());
+            $this->assertSame(
+                DB::table('batches')->where('public_id', $batch)->value('code'),
+                $metadata->getCell('B6')->getValue(),
+            );
         } finally {
             unlink($path);
         }

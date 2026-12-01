@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { X } from '@lucide/vue';
 import { useI18n } from 'vue-i18n';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
+    DialogClose,
     DialogContent,
     DialogDescription,
     DialogHeader,
@@ -105,10 +107,11 @@ onBeforeUnmount(clearImage);
     >
         <DialogContent
             v-if="row && signed"
-            class="max-h-[90dvh] overflow-y-auto sm:max-w-3xl"
+            class="max-h-[90dvh] overflow-y-auto sm:max-w-3xl motion-reduce:animate-none"
+            :show-close-button="false"
             @close-auto-focus.prevent
         >
-            <DialogHeader>
+            <DialogHeader class="relative min-h-12 pr-14">
                 <DialogTitle>{{
                     t('secretary.recordTitle', { number: row.check_number })
                 }}</DialogTitle>
@@ -116,6 +119,17 @@ onBeforeUnmount(clearImage);
                     >{{ row.member_name }} ·
                     {{ row.check_date }}</DialogDescription
                 >
+                <DialogClose as-child>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        class="absolute top-0 right-0 size-12"
+                        :aria-label="t('secretary.closeRecord')"
+                    >
+                        <X aria-hidden="true" />
+                    </Button>
+                </DialogClose>
             </DialogHeader>
             <div class="grid gap-4">
                 <p
@@ -222,11 +236,12 @@ onBeforeUnmount(clearImage);
                                 {{ t('batches.purpose') }}
                             </dt>
                             <dd>
-                                {{
-                                    locale === 'en'
-                                        ? signed.purpose_label_en
-                                        : signed.purpose_label_zh
-                                }}
+                                <span lang="zh-CN" class="block">{{
+                                    signed.purpose_label_zh
+                                }}</span>
+                                <span lang="en" class="block">{{
+                                    signed.purpose_label_en
+                                }}</span>
                             </dd>
                         </div>
                         <div>

@@ -46,6 +46,7 @@ type BatchControls = {
 const props = defineProps<BatchDetail>();
 const page = usePage<{
     batchControls: BatchControls;
+    batchHandoverNames: Record<number, string>;
     batchPublication?: ReportView;
 }>();
 const { t } = useI18n();
@@ -306,7 +307,7 @@ function amend(data: AmendmentPublish) {
                     <p
                         class="break-all text-sm tabular-nums text-muted-foreground"
                     >
-                        {{ code }}
+                        {{ t('batches.sort_code') }} · {{ code }}
                     </p>
                 </div>
             </div>
@@ -490,6 +491,18 @@ function amend(data: AmendmentPublish) {
                     {{ revisionLabel(activeReport) }} ·
                     {{ time(activeReport.generated_at) }}
                 </p>
+                <dl v-if="activeReport.handover" class="text-sm">
+                    <dt class="text-muted-foreground">
+                        {{ t('secretary.actor') }}
+                    </dt>
+                    <dd class="wrap-anywhere">
+                        {{
+                            page.props.batchHandoverNames[
+                                activeReport.report_revision
+                            ] ?? '—'
+                        }}
+                    </dd>
+                </dl>
                 <ReportActions
                     :key="activeReport.report_revision"
                     :batch="public_id"

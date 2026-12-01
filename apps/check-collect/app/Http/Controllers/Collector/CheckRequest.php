@@ -30,27 +30,4 @@ final class CheckRequest
         // Inertia GETs do not update Laravel's redirect-back URL. Staff pages use no-referrer.
         $request->session()->setPreviousUrl($request->fullUrl());
     }
-
-    public static function memberOrigin(Request $request): string
-    {
-        $fallback = (string) config('app.url');
-        $origins = array_filter(array_map(trim(...), explode(',', (string) config('tds.member_origins'))));
-        $host = $request->getHost();
-        $demo = (bool) config('tds.demo');
-        foreach ($origins as $origin) {
-            if (
-                parse_url($origin, PHP_URL_HOST) === $host
-                && parse_url($origin, PHP_URL_SCHEME) === ($demo ? 'http' : 'https')
-            ) {
-                return $origin;
-            }
-        }
-        foreach ($origins as $origin) {
-            if (parse_url($origin, PHP_URL_SCHEME) === 'https') {
-                return $origin;
-            }
-        }
-
-        return rtrim($fallback, '/');
-    }
 }

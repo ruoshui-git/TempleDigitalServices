@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\CheckCollect\ContractError;
 use App\CheckCollect\Services\MemberLimits;
+use App\Http\Member\MemberOrigin;
 use App\Support\Locale;
 use Closure;
 use Illuminate\Http\Request;
@@ -48,10 +49,9 @@ final class MemberRequest
     private function checkWrite(Request $request): void
     {
         $origin = $request->headers->all('Origin');
-        $allowed = array_filter(array_map(trim(...), explode(',', (string) config('tds.member_origins'))));
         if (
             count($origin) !== 1
-            || !in_array($origin[0], $allowed, true)
+            || !in_array($origin[0], MemberOrigin::allowed(), true)
             || $request->headers->all('X-TDS-Client') !== ['1']
         ) {
             ContractError::Origin->fail();

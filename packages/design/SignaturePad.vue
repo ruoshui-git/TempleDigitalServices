@@ -130,7 +130,7 @@ onBeforeUnmount(() => {
                 {{ t('design.signature.caption') }}
             </figcaption>
         </figure>
-        <div class="flex flex-wrap gap-2">
+        <div data-signature-actions class="flex flex-wrap gap-2">
             <Button
                 type="button"
                 variant="outline"
@@ -144,6 +144,7 @@ onBeforeUnmount(() => {
                 @click="confirm"
                 >{{ t('design.signature.confirm') }}</Button
             >
+            <slot name="actions" />
         </div>
     </div>
 </template>

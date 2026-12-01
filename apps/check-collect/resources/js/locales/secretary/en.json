@@ -7,7 +7,7 @@
     "selectedRevision": "Viewing revision",
     "effectiveRevision": "Latest handed-over revision",
     "generated": "Report generated at",
-    "actor": "Handover staff ID",
+    "actor": "Handed over by",
     "checksums": "Report and manifest checksums",
     "manifestHash": "Manifest SHA-256",
     "pdfHash": "PDF SHA-256",
@@ -26,5 +26,7 @@
     "version": "Check version",
     "acknowledgment": "Download acknowledgment JSON",
     "image_front": "Check front",
-    "image_signature": "Member signature"
+    "image_signature": "Member signature",
+    "viewRecord": "View check {number} · {member}",
+    "closeRecord": "Close check details"
 }

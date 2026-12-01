@@ -15,7 +15,7 @@ import type {
     ReportView,
 } from '../../../../../../docs/project/contracts/contracts';
 
-const props = defineProps<ReportView>();
+const props = defineProps<ReportView & { handoverName: string | null }>();
 const { t, locale } = useI18n();
 const { amount, time, revisionLabel } = useBatchDisplay();
 const selected = ref(String(props.report.report_revision));
@@ -29,6 +29,13 @@ const choices = computed(() =>
         label: revisionLabel(report),
     })),
 );
+
+function recordLabel(record: ManifestRow) {
+    return t('secretary.viewRecord', {
+        number: record.check_number,
+        member: record.member_name,
+    });
+}
 
 function openRecord(record: ManifestRow, event: Event) {
     opener =
@@ -77,13 +84,10 @@ const columns = computed<ColumnDef<ManifestRow>[]>(() => [
                 Button,
                 {
                     variant: 'link',
-                    class: 'p-0 tabular-nums',
+                    class: 'h-auto min-w-0 justify-start whitespace-normal p-0 text-left tabular-nums',
                     onClick: (event: Event) => openRecord(item.original, event),
-                    'aria-label': t('secretary.recordTitle', {
-                        number: item.original.check_number,
-                    }),
                 },
-                () => item.original.check_number,
+                () => recordLabel(item.original),
             ),
     },
     { accessorKey: 'member_name', header: t('batches.member') },
@@ -157,7 +161,7 @@ const columns = computed<ColumnDef<ManifestRow>[]>(() => [
             <div class="flex flex-wrap items-center gap-3">
                 <StatusBadge status="batch.submitted" />
                 <p class="break-all text-sm tabular-nums text-muted-foreground">
-                    {{ batch.code }}
+                    {{ t('batches.sort_code') }} · {{ batch.code }}
                 </p>
             </div>
         </header>
@@ -235,10 +239,12 @@ const columns = computed<ColumnDef<ManifestRow>[]>(() => [
                     <dd class="tabular-nums">
                         {{ time(report.handover.submitted_at) }}
                     </dd>
-                    <dd class="break-all tabular-nums">
-                        <span class="sr-only">{{ t('secretary.actor') }}</span
-                        >{{ report.handover.submitted_by }}
-                    </dd>
+                </div>
+                <div v-if="report.handover">
+                    <dt class="text-muted-foreground">
+                        {{ t('secretary.actor') }}
+                    </dt>
+                    <dd class="wrap-anywhere">{{ handoverName ?? '—' }}</dd>
                 </div>
             </dl>
             <details class="border-t pt-3 text-sm">
@@ -281,15 +287,10 @@ const columns = computed<ColumnDef<ManifestRow>[]>(() => [
                     <Button
                         type="button"
                         variant="link"
-                        class="justify-self-start p-0"
-                        :aria-label="
-                            t('secretary.recordTitle', {
-                                number: item.check_number,
-                            })
-                        "
+                        class="h-auto min-w-0 justify-self-start whitespace-normal p-0 text-left"
                         @click="openRecord(item, $event)"
                     >
-                        {{ item.check_number }} · {{ item.member_name }}
+                        {{ recordLabel(item) }}
                     </Button>
                     <p class="tabular-nums">
                         {{ item.check_date }} · {{ amount(item.amount_cents) }}
