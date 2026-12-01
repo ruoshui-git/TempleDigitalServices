@@ -18,7 +18,7 @@ class SqliteTransactionTest extends FileBackedSqliteTestCase
         $connection->statement('PRAGMA busy_timeout=1');
 
         $attempts = 0;
-        $connection->beforeStartingTransaction(static function () use (&$attempts, $other): void {
+        $connection->beforeStartingTransaction(static function () use (&$attempts, &$other): void {
             $attempts++;
             if ($attempts === 3) {
                 $other->exec('ROLLBACK');
@@ -26,10 +26,15 @@ class SqliteTransactionTest extends FileBackedSqliteTestCase
         });
 
         $writes = 0;
-        Tx::write(static function () use (&$writes): void {
-            $writes++;
-            DB::table('cache')->insert(['key' => 'smoke', 'value' => 'fictional', 'expiration' => 0]);
-        });
+        try {
+            Tx::write(static function () use (&$writes): void {
+                $writes++;
+                DB::table('cache')->insert(['key' => 'smoke', 'value' => 'fictional', 'expiration' => 0]);
+            });
+        } finally {
+            // Laravel keeps the before-start callback on the connection.
+            $other = null;
+        }
 
         self::assertSame(3, $attempts);
         self::assertSame(1, $writes);
@@ -42,17 +47,21 @@ class SqliteTransactionTest extends FileBackedSqliteTestCase
         $attempts = 0;
         $commits = 0;
 
-        Tx::write(static function () use ($other, &$attempts, &$commits): void {
-            self::assertTrue(DB::connection()->getPdo()->inTransaction());
-            self::assertSame(0, DB::table('cache')->count());
-            DB::afterCommit(static function () use (&$commits): void {
-                $commits++;
+        try {
+            Tx::write(static function () use (&$other, &$attempts, &$commits): void {
+                self::assertTrue(DB::connection()->getPdo()->inTransaction());
+                self::assertSame(0, DB::table('cache')->count());
+                DB::afterCommit(static function () use (&$commits): void {
+                    $commits++;
+                });
+                self::insertCacheRow('callback');
+                if (++$attempts === 1) {
+                    $other->exec("INSERT INTO cache VALUES ('blocked', 'fictional', 0)");
+                }
             });
-            self::insertCacheRow('callback');
-            if (++$attempts === 1) {
-                $other->exec("INSERT INTO cache VALUES ('blocked', 'fictional', 0)");
-            }
-        });
+        } finally {
+            $other = null;
+        }
 
         self::assertSame(2, $attempts);
         self::assertSame(1, $commits);
@@ -81,7 +90,11 @@ class SqliteTransactionTest extends FileBackedSqliteTestCase
         } catch (PDOException $error) {
             self::assertSame(5, $error->errorInfo[1]);
         } finally {
-            $reader->rollBack();
+            try {
+                $reader->rollBack();
+            } finally {
+                $reader = null;
+            }
         }
 
         self::assertSame(1, $attempts);

@@ -20,8 +20,18 @@ abstract class FileBackedSqliteTestCase extends TestCase
 
     protected function tearDown(): void
     {
-        DB::purge('sqlite');
-        unlink($this->database);
-        parent::tearDown();
+        try {
+            DB::purge('sqlite');
+        } finally {
+            try {
+                parent::tearDown();
+            } finally {
+                // Windows cannot unlink SQLite files while any PDO handle is open.
+                gc_collect_cycles();
+                if (isset($this->database)) {
+                    unlink($this->database);
+                }
+            }
+        }
     }
 }

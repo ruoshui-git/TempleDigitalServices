@@ -12,11 +12,13 @@ Import-Module (Join-Path $PSScriptRoot 'lib/TdsDemo.psm1') -Force -DisableNameCh
 $paths = Get-TdsPaths $DataRoot
 
 if ($TrustLocalCA -or $Untrust) {
-    if (!(Test-Path -LiteralPath $paths.CA -PathType Leaf)) {
-        throw 'Local CA is missing. Run Install-Runtime.ps1 first.'
+    $action = if ($Untrust) { 'Remove recorded CA thumbprints from CurrentUser\Root' }
+        else { 'Validate and trust the Caddy local CA in CurrentUser\Root' }
+    $target = if ($Untrust) { Join-Path $paths.Home 'trusted-ca.json' } else { $paths.CA }
+    if ($PSCmdlet.ShouldProcess($target, $action)) {
+        $lifecycle = Enter-TdsLock $paths
+        try { Set-TdsCATrust $paths -Untrust:$Untrust } finally { $lifecycle.Dispose() }
     }
-    $action = if ($Untrust) { 'Remove certificate from CurrentUser\Root' } else { 'Trust certificate in CurrentUser\Root' }
-    if ($PSCmdlet.ShouldProcess($paths.CA, $action)) { Set-TdsCATrust $paths.CA -Untrust:$Untrust }
     return
 }
 if (!$PSCmdlet.ShouldProcess($paths.Home, 'Install and build the demo runtime')) { return }
@@ -27,13 +29,16 @@ if (![TimeZoneInfo]::TryConvertWindowsIdToIanaId([TimeZoneInfo]::Local.Id, [ref]
     throw "No IANA mapping for the Windows time zone $([TimeZoneInfo]::Local.Id)."
 }
 
+Initialize-TdsPrivateRoot $paths
 $lifecycle = Enter-TdsLock $paths
 try {
     Assert-TdsStopped $paths
     foreach ($directory in $paths.Runtime, $paths.Caddy, $paths.Logs, $paths.Data) {
         Assert-TdsNoReparsePoints $directory
         New-Item -ItemType Directory -Force -Path $directory | Out-Null
+        Assert-TdsPrivateAcl $directory
     }
+    Assert-TdsPrivateTree $paths.Caddy
     $archive = Join-Path $paths.Runtime 'frankenphp-windows-x86_64.zip'
     Receive-TdsAsset $paths.Lock.frankenphp['windows-x64'] $archive
     Receive-TdsAsset $paths.Lock.composer $paths.Composer
@@ -41,18 +46,10 @@ try {
         Receive-TdsAsset $paths.Lock.fonts[$weight.ToLowerInvariant()] (
             Join-Path $paths.Project "packages/design/fonts/NotoSansCJKsc-$weight.otf")
     }
-    $extracted = Join-Path $paths.BinaryDir '.archive-sha256'
-    if (!(Test-Path -LiteralPath $paths.Php -PathType Leaf) -or
-        !(Test-Path -LiteralPath $paths.FrankenPhp -PathType Leaf) -or
-        !(Test-Path -LiteralPath $extracted -PathType Leaf) -or
-        (Get-Content -LiteralPath $extracted -Raw).Trim() -ne $paths.Lock.frankenphp['windows-x64'].sha256) {
-        Assert-TdsNoReparsePoints $paths.BinaryDir
-        Expand-Archive -LiteralPath $archive -DestinationPath $paths.BinaryDir -Force
-        Set-Content -LiteralPath $extracted -Value $paths.Lock.frankenphp['windows-x64'].sha256
-    }
+    Install-TdsRuntimeArchive $paths $archive
 
     $extensions = 'curl', 'fileinfo', 'gd', 'intl', 'mbstring', 'openssl', 'pdo_sqlite', 'sockets', 'sqlite3', 'zip'
-    @(
+    $ini = @(
         # Windows loads these DLLs relative to the executable. An absolute CJK
         # extension_dir fails in the PHP DLL loader even though PHP opens Unicode data paths.
         'extension_dir=ext'
@@ -60,7 +57,8 @@ try {
         'date.timezone=UTC'
         'memory_limit=512M'
         $extensions | ForEach-Object { "extension=$_" }
-    ) | Set-Content -LiteralPath $paths.Ini -Encoding utf8NoBOM
+    )
+    Write-TdsAtomicText $paths.Ini ($ini -join "`n")
     $phpEnvironment = Get-TdsPhpEnvironment $paths
     $version = Invoke-TdsNative $paths.Php @('-v') $phpEnvironment
     $version | Write-Host
@@ -76,16 +74,7 @@ try {
 
     foreach ($app in $paths.Apps) {
         $source = Get-TdsAppPath $paths $app
-        $data = Join-Path $paths.Data $app
-        Assert-TdsNoReparsePoints $data
-        $marker = Join-Path $data '.tds-demo-data'
-        Assert-TdsNoReparsePoints $marker
-        if ((Test-Path -LiteralPath $data) -and !(Test-Path -LiteralPath $marker -PathType Leaf) -and
-            (Get-ChildItem -LiteralPath $data -Force | Select-Object -First 1)) {
-            throw "Refusing to initialize an existing directory without a .tds-demo-data marker: $data"
-        }
-        New-Item -ItemType Directory -Force -Path $data | Out-Null
-        Set-Content -LiteralPath $marker -Value 'Temple Digital Services demo data'
+        $data = Assert-TdsDataDirectory $paths $app -Initialize
         Initialize-TdsAppData $data
         $environment = Get-TdsAppEnvironment $paths $data
         $envFile = Join-Path $data '.env'
@@ -104,13 +93,15 @@ try {
             $overrides.TDS_DEMO_PASSWORD = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(16))
             $envLines = Get-Content -LiteralPath (Join-Path $source '.env.example')
         } else {
+            Assert-TdsPrivateAcl $envFile
             $envLines = Get-Content -LiteralPath $envFile
         }
         $envLines = @($envLines | Where-Object { ($_ -split '=', 2)[0] -cnotin $overrides.Keys })
         foreach ($key in $overrides.Keys) {
             $envLines += '{0}="{1}"' -f $key, ([string]$overrides[$key]).Replace('"', '\"')
         }
-        Set-Content -LiteralPath $envFile -Value $envLines -Encoding utf8NoBOM
+        Write-TdsAtomicText $envFile (($envLines -join "`n") + "`n")
+        Assert-TdsPrivateAcl $envFile
 
         $composer = @($paths.Composer, 'install', '--no-interaction', '--prefer-dist', '--optimize-autoloader')
         if (!$IncludeDev) { $composer += '--no-dev' }

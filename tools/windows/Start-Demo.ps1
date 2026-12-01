@@ -1,31 +1,43 @@
 #Requires -Version 7.4
-[CmdletBinding(SupportsShouldProcess)]
+[CmdletBinding(DefaultParameterSetName = 'Start', SupportsShouldProcess)]
 param(
     [string]$DataRoot,
     [ValidateRange(1024, 65524)][int]$PortBase = 8110,
-    [switch]$LoopbackOnly,
-    [switch]$NoOpen,
-    [switch]$ConfigureFirewall
+    [Parameter(ParameterSetName = 'Start')][switch]$LoopbackOnly,
+    [Parameter(ParameterSetName = 'Start')][switch]$NoOpen,
+    [Parameter(ParameterSetName = 'Start')][string]$LanAddress,
+    [Parameter(Mandatory, ParameterSetName = 'Configure')][switch]$ConfigureFirewall,
+    [Parameter(Mandatory, ParameterSetName = 'Remove')][switch]$RemoveFirewall
 )
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib/TdsDemo.psm1') -Force -DisableNameChecking
 $paths = Get-TdsPaths $DataRoot
+if ($RemoveFirewall) {
+    if ($PSCmdlet.ShouldProcess((Get-TdsFirewallGroup $paths $PortBase), 'Remove scoped demo inbound rules')) {
+        Set-TdsFirewallRules $paths @() $PortBase
+    }
+    return
+}
 $ports = Get-TdsPorts $PortBase
 $network = @(Get-TdsNetwork -LoopbackOnly:$LoopbackOnly)
 $addresses = @('127.0.0.1') + @($network | Select-Object -ExpandProperty Address -Unique)
-$plan = @(Get-TdsFirewallPlan $network $ports $paths.FrankenPhp $PortBase)
-$links = Get-TdsLauncherLinks $network $ports
+$plan = @(Get-TdsFirewallPlan $paths $network $ports $PortBase)
+if ($LanAddress -and $LanAddress -notin @($network | Select-Object -ExpandProperty Address)) {
+    throw '-LanAddress must match an eligible Wi-Fi or Hyper-V Default Switch IPv4 address.'
+}
+$links = Get-TdsLauncherLinks $network $ports $LanAddress
 
 if ($WhatIfPreference) {
     Write-Host "Data root: $($paths.Home)"
     Write-Host "CA file: $($paths.CA)"
     Write-Host "Bind addresses: $($addresses -join ', ')"
+    Write-Host "Firewall group: $(Get-TdsFirewallGroup $paths $PortBase)"
     foreach ($app in $paths.Apps) {
         Write-Host "$app HTTP $($ports[$app].Http), HTTPS $($ports[$app].Https)"
     }
     foreach ($entry in $plan) {
-        Write-Host "Firewall: $($entry.Interface) $($entry.RemoteAddress) -> $($entry.LocalAddress) TCP $($entry.LocalPort -join ', ')"
+        Write-Host "Firewall: $($entry.InterfaceAlias) [$($entry.Profile)] $($entry.RemoteAddress) -> $($entry.LocalAddress) TCP $($entry.LocalPort -join ', ')"
     }
     foreach ($label in $links.Keys) { Write-Host "$label  $($links[$label])" }
     return
@@ -35,10 +47,9 @@ if (!(Test-Path -LiteralPath $paths.FrankenPhp -PathType Leaf)) {
     throw 'FrankenPHP is missing. Run Install-Runtime.ps1 first.'
 }
 if ($ConfigureFirewall) {
-    if ($LoopbackOnly) { throw '-ConfigureFirewall requires LAN bind addresses.' }
     if (!$plan.Count) { throw 'No Wi-Fi or Hyper-V Default Switch IPv4 addresses were detected.' }
     if ($PSCmdlet.ShouldProcess('Windows Firewall', 'Apply scoped demo inbound rules')) {
-        Set-TdsFirewallRules $plan $PortBase
+        Set-TdsFirewallRules $paths $plan $PortBase
         Write-Host 'Applied the scoped demo firewall rules. Start the demo from your normal PowerShell window.'
     }
     return
@@ -49,6 +60,7 @@ $lifecycle = Enter-TdsLock $paths
 try {
     Assert-TdsStopped $paths
     foreach ($path in $paths.Php, $paths.Ini, $paths.CA) {
+        Assert-TdsNoReparsePoints $path
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) {
             throw "Missing $path. Run Install-Runtime.ps1 first."
         }
@@ -70,7 +82,7 @@ try {
             (Test-Path -LiteralPath (Join-Path $source 'public/hot'))) {
             throw "Build $app with Install-Runtime.ps1 and stop its Vite hot server first."
         }
-        $data = Assert-TdsDataDirectory $paths (Join-Path $paths.Data $app)
+        $data = Assert-TdsDataDirectory $paths $app
         foreach ($file in '.env', 'demo.sqlite') {
             $required = Join-Path $data $file
             Assert-TdsNoReparsePoints $required
@@ -78,7 +90,9 @@ try {
                 throw "$app has no $file. Run Install-Runtime.ps1 first."
             }
         }
+        Assert-TdsPrivateAcl (Join-Path $data '.env')
     }
+    Assert-TdsPrivateTree $paths.Caddy
 
     Assert-TdsNoReparsePoints $paths.Logs
     New-Item -ItemType Directory -Force -Path $paths.Logs | Out-Null
@@ -98,7 +112,7 @@ try {
         foreach ($app in $paths.Apps) {
             Wait-TdsHealth $paths $app "https://127.0.0.1:$($ports[$app].Https)"
         }
-        $launcher = Write-TdsLauncher $paths $links
+        $launcher = Write-TdsLauncher $paths $links $network $ports
     } catch {
         Stop-TdsServers $paths
         throw

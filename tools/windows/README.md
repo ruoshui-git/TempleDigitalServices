@@ -4,16 +4,17 @@ Run these commands from the repository root in PowerShell 7.4 or later on Window
 
 ~~~powershell
 .\tools\windows\Install-Runtime.ps1
+.\tools\windows\Reset-DemoData.ps1
 .\tools\windows\Start-Demo.ps1 -WhatIf
 .\tools\windows\Start-Demo.ps1
 .\tools\windows\Stop-Demo.ps1
 ~~~
 
-The default root is `%LOCALAPPDATA%\TempleDigitalServices`. Pass `-DataRoot 'D:\path with spaces\演示'` to install, start, stop or reset an isolated instance. Use the same root for each command. The root contains `data\<app>\.env`, `demo.sqlite`, private Laravel storage and logs, the runtime, Caddy CA, process logs and PID files. Reinstalling retains application keys, demo passwords and existing demo records. The database and storage paths are selected by the scripts. The apps define separate `__Host-tds_sd` and `__Host-tds_cc` staff cookies. The installer records the Windows host’s IANA display time zone in each `.env`.
+The default root is `%LOCALAPPDATA%\TempleDigitalServices`. Pass `-DataRoot 'D:\path with spaces\演示'` to install, start, stop or reset an isolated instance. Use the same full local path, with its on-disk spelling and no trailing separator, for each command. The root contains `data\<app>\.env`, `demo.sqlite`, private Laravel storage and logs, the runtime, Caddy CA, process logs and PID files. The installer restricts the root to the operator, SYSTEM and Administrators. Reinstalling verifies the extracted runtime against the pinned ZIP and retains application keys, demo passwords and existing demo records. Run Install again before using the updated scripts on a root created by the original installer. The apps define separate `__Host-tds_sd` and `__Host-tds_cc` staff cookies. The installer records the Windows host’s IANA display time zone in each `.env`.
 
 Service Desk listens on HTTPS `8111` and redirects HTTP `8110` to HTTPS. Check Collect listens on HTTPS `8121`. HTTP `8120` serves `/s/*` and built assets and redirects all other paths to HTTPS. Port `8112` is reserved for the mock form. Start binds to loopback and the IPv4 addresses of active Wi-Fi and Hyper-V Default Switch adapters. Use `-LoopbackOnly` to bind only to `127.0.0.1`, `-PortBase 8370` for the alternate port block `8370/8371/8380/8381`, and `-NoOpen` to generate the launcher without opening a browser.
 
-The launcher is the local file `demo-launcher.html`. Its member QR targets the Wi-Fi address when one is available. The staff links open the apps’ sign-in pages. The kiosk URL and pairing instructions refer to the upcoming Service Desk workflow.
+The launcher is the local file `demo-launcher.html`. It lists every eligible Wi-Fi and Default Switch IPv4 address, with kiosk and member links for each. The member QR defaults to Wi-Fi and the kiosk link defaults to the Default Switch. Use `Start-Demo.ps1 -LanAddress <ip>` to select an eligible address for the member QR and the primary kiosk and member links. The staff links open the apps’ sign-in pages.
 
 ## Host setup
 
@@ -24,16 +25,22 @@ Install the runtime first. To trust the generated CA in the **demo operator’s*
 .\tools\windows\Install-Runtime.ps1 -Untrust  # Remove this CA before deleting its runtime root.
 ~~~
 
+Untrust uses the thumbprints recorded under the runtime root, so it also works after the CA file has been removed. If the CA was trusted before these scripts recorded thumbprints, remove that earlier trust through the Windows certificate manager.
+
 Apply the scoped inbound firewall rules from an **elevated** PowerShell window. With a custom root or port block, supply the same `-DataRoot` and `-PortBase` used to start the demo. Run the rule command again if the adapter addresses change. Normal start and stop run from the operator’s regular shell.
 
 ~~~powershell
 .\tools\windows\Start-Demo.ps1 -ConfigureFirewall -WhatIf
 .\tools\windows\Start-Demo.ps1 -ConfigureFirewall
+.\tools\windows\Start-Demo.ps1 -RemoveFirewall -WhatIf
+.\tools\windows\Start-Demo.ps1 -RemoveFirewall
 ~~~
+
+Wi-Fi rules use Private plus Domain when Windows reports a domain-authenticated adapter. The Default Switch rule uses Public and is restricted to that interface, its current IPv4 address and its subnet. Both commands scope rule changes to the given data root and port block.
 
 ## Fictional data reset and tests
 
-`Reset-DemoData.ps1` stops both apps, validates the selected data directories and their `.tds-demo-data` markers, recreates SQLite and storage, migrates and runs each available `DemoSeeder`. Use `-App service-desk` or `-App check-collect` to reset one app. `-AppDataPath` is available with `-App` for an explicitly selected marked directory beneath `data\`. The seeder uses the generated `TDS_DEMO_PASSWORD` in each app’s local `.env`. Restart to refresh the launcher after reset.
+`Reset-DemoData.ps1` validates both configured app directories and their app- and root-bound `.tds-demo-data` markers before stopping either app. It recreates SQLite and storage, migrates and runs each available `DemoSeeder`. Use `-App service-desk` or `-App check-collect` to reset one app. The seeder uses the generated `TDS_DEMO_PASSWORD` in each app’s local `.env`. Restart to refresh the launcher after reset.
 
 ~~~powershell
 .\tools\windows\Reset-DemoData.ps1
@@ -42,6 +49,6 @@ Apply the scoped inbound firewall rules from an **elevated** PowerShell window. 
 .\tools\windows\Run-AcceptanceTests.ps1
 ~~~
 
-Run acceptance from a checkout with its demo stopped because it rebuilds the checkout’s Composer and npm dependencies, including the Pest dependencies. It creates and removes its own temporary root, runs both Pest suites and Smoke C in the pinned Playwright Chromium build, and writes screenshots and browser output to `artifacts\windows\smoke-c` by default. It installs Chromium in the current user’s Playwright cache. Use `-PortBase` for a free loopback port block and `-ArtifactDirectory` to choose the browser evidence folder. Start checks HTTPS with the local CA file and Smoke C uses Playwright’s per-context certificate setting.
+Acceptance builds the committed HEAD in a temporary detached worktree with disposable demo data. It runs both Pest suites, renders the 120-row Chinese PDF fixture in native Chrome (60 seconds per app), checks the FPDI derivative, and runs Smoke C in the pinned Playwright Chromium build. With `uv`, the PDF verifier checks raster and glyph equivalence. With bundled PHP alone, it checks page counts and extracted text, with raster and glyph checks omitted. The runner writes PDF and browser evidence to `artifacts\windows\smoke-c` by default and installs Chromium in the current user’s Playwright cache. Use `-PortBase` for a free loopback port block and `-ArtifactDirectory` to choose the evidence folder. Start checks HTTPS with the local CA file and Smoke C uses Playwright’s per-context certificate setting.
 
 Use `Install-Runtime.ps1 -IncludeDev` to install the locked Pest and PHP analysis dependencies for a manual test run.
