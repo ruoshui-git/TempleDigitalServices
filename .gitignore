@@ -53,3 +53,8 @@ phase0-smoke/
 **/.mcp.json
 .codex/
 **/.codex/
+
+# M1 local dependencies and verification evidence
+/packages/design/fonts/*.otf
+/artifacts/
+.phpstan.cache/

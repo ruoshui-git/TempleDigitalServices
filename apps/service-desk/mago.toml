@@ -1,0 +1,11 @@
+php-version = "8.5"
+
+[source]
+paths = ["app", "bootstrap", "config", "database", "public/index.php", "routes", "tests"]
+excludes = ["bootstrap/cache/**"]
+
+[linter.rules]
+# Keep the starter's Laravel conventions and allow fictional input in tests.
+literal-named-argument = { enabled = false }
+strict-types = { enabled = false }
+no-literal-password = { exclude = ["tests/**"] }
