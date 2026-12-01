@@ -12,6 +12,8 @@ use SensitiveParameter;
 // @mago-expect lint:cyclomatic-complexity
 final class ImageContent
 {
+    private const int MIN_INK_CONTRAST = 16;
+
     /**
      * @return array{width: int, height: int, bytes: string}
      */
@@ -85,8 +87,10 @@ final class ImageContent
         for ($y = 0; $y < $size[1]; $y++) {
             for ($x = 0; $x < $size[0]; $x++) {
                 $pixel = imagecolorat($image, $x, $y);
-                // The signature canvas is white behind the ink.
-                if ((($pixel >> 24) & 127) < 127 && ($pixel & 0xFFFFFF) !== 0xFFFFFF) {
+                // After compositing on white, at least one channel must show visible ink.
+                $opacity = 127 - (($pixel >> 24) & 127);
+                $darkest = min(($pixel >> 16) & 255, ($pixel >> 8) & 255, $pixel & 255);
+                if (($opacity * (255 - $darkest)) >= (127 * self::MIN_INK_CONTRAST)) {
                     return;
                 }
             }

@@ -12,7 +12,6 @@ use App\Models\BatchReport;
 use App\Models\Check;
 use App\Models\Location;
 use App\Models\PurposeCategory;
-use App\Support\CanonicalJson;
 use Illuminate\Database\Eloquent\Collection;
 use LogicException;
 
@@ -126,13 +125,13 @@ final class Manifest
     public static function divergence(array $row): array
     {
         $signed = $row['evidence']['payload'];
-        $keys = array_flip(CheckValues::PURPOSE);
-        $displayPurpose = array_intersect_key($row, $keys);
-        $evidencePurpose = array_intersect_key($signed, $keys);
 
         return [
             'amount' => $row['amount_cents'] !== $signed['amount_cents'],
-            'purpose' => CanonicalJson::encode($displayPurpose) !== CanonicalJson::encode($evidencePurpose),
+            // Category labels can be renamed independently of a check's purpose.
+            'purpose' =>
+                $row['purpose_category_id'] !== $signed['purpose_category_id']
+                    || $row['custom_purpose'] !== $signed['custom_purpose'],
         ];
     }
 }
