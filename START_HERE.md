@@ -45,7 +45,7 @@ Each account uses the `TDS_DEMO_PASSWORD` from its app’s local `.env`. On Wind
 
 Follow the [User guide](docs/USER_GUIDE.md) for role-by-role operation, including first-time kiosk pairing. The [Demo guide](docs/DEMO_GUIDE.md) has timed scripts for the external form, guided registration, and check handover, plus a phone rehearsal and troubleshooting.
 
-To stop the Windows demo, run:
+Stop the Windows demo with this command.
 
 ```powershell
 .\tools\windows\Stop-Demo.ps1

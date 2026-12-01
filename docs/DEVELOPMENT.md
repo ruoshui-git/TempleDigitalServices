@@ -27,7 +27,7 @@ Member access defaults to loopback HTTPS in demo mode. To rehearse fictional HTT
 
 ### Persistent development data
 
-Run `tools/dev/dev.sh` for the databases and storage configured in the local app `.env` files. To seed fictional data into those local databases, also set `APP_DEMO=true` in each app and run:
+Run `tools/dev/dev.sh` for the databases and storage configured in the local app `.env` files. To seed them with fictional data, set `APP_DEMO=true` in each app before running the seeder commands below.
 
 ```bash
 (cd apps/service-desk && php artisan db:seed --class=DemoSeeder)
@@ -53,7 +53,7 @@ For Linux PDF fixtures run `tools/dev/pdf-smokes/run.sh`. For native Windows acc
 
 Read [AGENTS.md](../AGENTS.md), the [requirements and IDs](project/MASTER_REQUIREMENTS.md), [Architecture §12](project/ARCHITECTURE.md#12-binding-contracts-from-re-review-22-v03-overrides-earlier-sections), [decisions](project/DECISIONS.md), and the [design system](design/DESIGN_SYSTEM.md). Architecture §12 governs earlier sections. The [frozen contracts](project/CONTRACTS.md) specify routes, policies, transitions, SQLite schema, DTOs, and idempotency. Record any ambiguity with the affected requirement and contract section and obtain root approval before changing a frozen interface.
 
-Run the independent contract checks from the repository root when working on contract-sensitive behavior:
+Run these contract checks from the repository root when working on contract-sensitive behavior.
 
 ```bash
 uv run --no-project python docs/project/contracts/verify.py
