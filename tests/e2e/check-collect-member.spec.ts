@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { devices, expect, test, webkit, type Locator, type Page, type Response } from "@playwright/test";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,20 @@ const php = process.env.TDS_MEMBER_E2E_PHP ?? (existsSync(localPhp) ? localPhp :
 let database: string;
 let landing: string;
 
+function runFixture(args: string[], env = process.env, reportStdout = false): string {
+  const result = spawnSync(php, args, { cwd: app, env, encoding: "utf8" });
+  if (result.status !== 0) {
+    const command = args.slice(0, 2).join(" ");
+    const details = [result.error?.message, result.stderr, reportStdout && result.stdout]
+      .filter(Boolean)
+      .join("\n");
+    throw new Error(
+      `${command} failed (exit ${result.status ?? result.signal ?? "unavailable"})\n${details}`,
+    );
+  }
+  return result.stdout;
+}
+
 function browserFixture<T>(...arguments_: string[]): T {
   const env = {
     ...process.env,
@@ -26,12 +40,7 @@ function browserFixture<T>(...arguments_: string[]): T {
     DB_CONNECTION: "sqlite",
     DB_DATABASE: database,
   };
-  const output = execFileSync(php, ["tests/Fixtures/member-browser.php", ...arguments_], {
-    cwd: app,
-    env,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const output = runFixture(["tests/Fixtures/member-browser.php", ...arguments_], env);
   return JSON.parse(output) as T;
 }
 
@@ -49,10 +58,7 @@ test.beforeAll(async ({ request }) => {
     .poll(async () => (await request.get(`${checkCollect}/up`).catch(() => null))?.status())
     .toBe(200);
   database = process.env.TDS_MEMBER_E2E_DATABASE ?? newestSmokeDatabase();
-  execFileSync(php, ["artisan", "tds:member-check-fixtures", "--no-ansi"], {
-    cwd: app,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  runFixture(["artisan", "tds:member-check-fixtures", "--no-ansi"], process.env, true);
   const { slug } = browserFixture<{ slug: string }>("catalog");
   landing = `${memberHttp}/s/${slug}`;
 });

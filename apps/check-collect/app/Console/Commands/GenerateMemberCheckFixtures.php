@@ -7,6 +7,8 @@ use GdImage;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\File;
 use RuntimeException;
+use Spatie\TemporaryDirectory\TemporaryDirectory;
+use Symfony\Component\Process\Process;
 
 final class GenerateMemberCheckFixtures extends Command
 {
@@ -27,15 +29,54 @@ final class GenerateMemberCheckFixtures extends Command
 
         $directory = base_path('../../artifacts/phase-b/cc-member/fixtures');
         File::ensureDirectoryExists($directory, 0o700);
+        self::generatePhotos($directory, $font);
+        $this->info('Generated front.jpg and back.jpg in artifacts/phase-b/cc-member/fixtures.');
+
+        return self::SUCCESS;
+    }
+
+    private static function generatePhotos(string $directory, string $font): void
+    {
+        if (PHP_OS_FAMILY !== 'Windows') {
+            self::render($directory, $font);
+
+            return;
+        }
+
+        // Windows GD/FreeType cannot open all Unicode paths. Start in the staging
+        // directory so GD opens a relative ASCII font name even with a Unicode TEMP.
+        $staging = TemporaryDirectory::make();
+        try {
+            if (!copy($font, $staging->path('font.otf'))) {
+                throw new RuntimeException('Unable to stage the fictional check font.');
+            }
+            $worker = <<<'PHP_WORKER'
+                require base64_decode($argv[1]);
+                App\Console\Commands\GenerateMemberCheckFixtures::render(base64_decode($argv[2]), 'font.otf');
+                PHP_WORKER;
+
+            // Carry Unicode paths as ASCII arguments across the PHP CLI boundary.
+            $process = new Process(
+                [PHP_BINARY, '-r', $worker, base64_encode(base_path('vendor/autoload.php')), base64_encode($directory)],
+                $staging->path(),
+                ['GDFONTPATH' => './'],
+            );
+            $process->mustRun();
+        } finally {
+            // The child has exited, releasing FreeType's cached font handle.
+            $staging->delete();
+        }
+    }
+
+    /** @internal Also called by the isolated GD worker on Windows. */
+    public static function render(string $directory, string $font): void
+    {
         foreach (PhotoSide::cases() as $side) {
             $path = $directory . '/' . $side->value . '.jpg';
             if (!imagejpeg(self::draw($side, $font), $path, 92)) {
                 throw new RuntimeException('Unable to write a fictional check photo.');
             }
         }
-        $this->info('Generated front.jpg and back.jpg in artifacts/phase-b/cc-member/fixtures.');
-
-        return self::SUCCESS;
     }
 
     private static function draw(PhotoSide $side, string $font): GdImage
