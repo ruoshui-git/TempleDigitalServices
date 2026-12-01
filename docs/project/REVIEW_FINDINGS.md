@@ -2,7 +2,7 @@
 
 _Every review finding is recorded with severity, disposition and the resolving change/evidence. "Accepted" means the root agent verified the reasoning, not merely that a reviewer said so._
 
-## Review 2.1 — Independent architecture review of ARCHITECTURE v0.1 (`fa8e142`)
+## Review 2.1 — Independent architecture review of ARCHITECTURE v0.1 (`5c7da9b`)
 
 Reviewer: codex_personal / gpt-6.2-sol (xhigh), task `delegate-task:89b38f65`, 2026-12-01. Verdict: **Rework**. Root assessment: 18 findings accepted, 1 accepted with modification (D-007). Resolved in ARCHITECTURE v0.2.
 
@@ -34,7 +34,7 @@ Reviewer: codex_personal / gpt-6.2-sol (xhigh), task `delegate-task:89b38f65`, 2
 
 **Simplifications adopted:** blur scoring deferred (optional per CC-10); secretary receipt acknowledgment deferred (MAY); signature stroke storage dropped; warm Chrome pool dropped; shared widgets limited to tokens, fonts, locale, AppShell, SignaturePad and DataTable, with more extracted only once both apps have callers.
 
-## Review 2.2 — Re-review of ARCHITECTURE v0.2 (`f857c48`)
+## Review 2.2 — Re-review of ARCHITECTURE v0.2 (`3a66620`)
 
 Reviewer: codex_ws3 / gpt-6.2-sol (high), task `delegate-task:9414c66d`, 2026-12-01. Verdict: **Not ready**. It rated AR-17 and AR-19 resolved and the other 17 partial, and added RR-01…RR-12.
 

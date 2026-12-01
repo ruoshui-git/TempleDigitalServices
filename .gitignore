@@ -44,3 +44,6 @@ Thumbs.db
 # Agent scratch
 .claude/settings.local.json
 phase0-smoke/
+
+# Host-specific notes (never published)
+*.local.md

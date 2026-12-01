@@ -9,8 +9,8 @@ git rev-parse --show-toplevel:
 git branch --show-current:
 t3/nested-worker-smoke
 git worktree list:
-/home/ruoshui/code/TempleDigitalServices  5e4965b [main]
-/home/ruoshui/.t3/worktrees/TempleDigitalServices/t3-b8cb54b1-c71fc3ecca298fed  5e4965b [t3/nested-worker-smoke]
+/home/ruoshui/code/TempleDigitalServices  dc2f9db [main]
+/home/ruoshui/.t3/worktrees/TempleDigitalServices/t3-b8cb54b1-c71fc3ecca298fed  dc2f9db [t3/nested-worker-smoke]
 date -u:
 Tue Dec 1 03:34:48 UTC 2026
 nonce:

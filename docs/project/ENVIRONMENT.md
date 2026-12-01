@@ -2,6 +2,8 @@
 
 Recorded: 2026-11-30 (US local) / 2026-12-01 UTC. Root agent: Claude Opus 5.5, native Windows, T3 Code server 0.1.13.
 
+> **Public-repo sanitization (2026-12-01):** host-specific values (IPs, host name, T3 environment/project IDs, T3 relay endpoint, the temple's ChMeetings org/form IDs) are replaced by placeholders such as `<HOST_WIFI_IP>` and `<T3_WSL_ENV_ID>`. The real values live in the git-ignored `docs/project/ENVIRONMENT.local.md` on the owner's Windows clone. Git history was rewritten once before publication (git filter-repo), so the smoke-artifact SHA-256 below refers to its pre-sanitization content.
+
 ## Host
 
 | Item | Value |
@@ -62,9 +64,9 @@ Implication: WSL is shared with live, unrelated work. **Do not restart WSL or ru
 
 1. Root (Claude Opus, native Windows) → `delegate_task` to WSL env, `codex_ws1` / `gpt-6.2-sol`, priority tier, shared WSL checkout. Task `…remote-delegate:34c20a61…`, WSL thread `mcp:launch:b8f6c8ab…`.
 2. WSL Sol verified Linux (`6.18.33.1-microsoft-standard-WSL2`, user `ruoshui`, cwd `/home/ruoshui/code/TempleDigitalServices`, branch `main`), generated nonce `61b5df7c4b94d03d`.
-3. WSL Sol → nested `delegate_task`, `codex_ws2` / `gpt-6-luna`, `isolation: "worktree"`, no environmentId. Child ran in `/home/ruoshui/.t3/worktrees/TempleDigitalServices/t3-b8cb54b1-c71fc3ecca298fed` on branch `t3/nested-worker-smoke`, wrote `docs/phase0/smoke/nested-worker.txt`, committed `4a7534f`, pushed.
+3. WSL Sol → nested `delegate_task`, `codex_ws2` / `gpt-6-luna`, `isolation: "worktree"`, no environmentId. Child ran in `/home/ruoshui/.t3/worktrees/TempleDigitalServices/t3-b8cb54b1-c71fc3ecca298fed` on branch `t3/nested-worker-smoke`, wrote `docs/phase0/smoke/nested-worker.txt`, committed `faa9a01`, pushed.
 4. WSL Sol verified nonce and SHA-256 (`50f084a2…455083a`) from `origin`; its own checkout stayed clean on `main`.
-5. Root independently fetched on Windows, re-read the artifact from `origin/t3/nested-worker-smoke`, recomputed the SHA-256 (match), and confirmed the WSL worktree listing. Evidence merged to `main` (`8cb8ed8`); the worktree and local branch were then removed.
+5. Root independently fetched on Windows, re-read the artifact from `origin/t3/nested-worker-smoke`, recomputed the SHA-256 (match), and confirmed the WSL worktree listing. Evidence merged to `main` (`2b40103`); the worktree and local branch were then removed.
 
 Not attempted: a third delegation level, and stopping WSL (see below).
 
