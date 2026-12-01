@@ -1,447 +1,388 @@
-# M2 and M3 contracts (draft + root resolutions R1–R12; freeze pending independent review)
+# v1 — FROZEN pending root sign-off
 
-**Draft for root review.** Architecture v0.3 §12 governs conflicts with earlier sections. Freeze the route and storage interfaces after review. Rows marked *proposal* map required capabilities to candidate paths or methods. The architecture specifies those capabilities and leaves their wire format open (Q1). Numbered questions at the end identify the decisions that need review before slice work.
+Implementation contract for M2 Check Collect (CC) and M3 Service Desk (SD). Architecture v0.3 §12 governs earlier architecture sections. The root resolutions and accepted CR decisions are incorporated below. Changes after sign-off require root approval.
 
-## Common conventions
+## 1. Conventions
 
-URL IDs are ULIDs except location slugs, screen IDs explicitly named as such, immutable report revisions, and explicitly opaque grants. Staff pages use Inertia over HTTPS. Staff and kiosk writes use Laravel web CSRF and send the session token in X-CSRF-TOKEN. The device cookie is __Host-tds_sd_kiosk. Every domain write that changes a revision uses a conditional update and returns 409 with a fresh authorized snapshot on conflict. Validation failures return field errors or a documented domain error. See Q2 for a common JSON error envelope and status codes where the architecture gives no value.
+- Public record IDs are uppercase ULIDs. Validate the alphabet and overflow at the boundary; the SQL length checks are a storage backstop. Internal integer IDs and paths are private. Wire timestamps and SQL domain timestamps are UTC `YYYY-MM-DD HH:mm:ss`. Dates are Gregorian `YYYY-MM-DD`. IDs, hashes, timestamps, counts and stored integers are locale independent. UI dates use `APP_DISPLAY_TZ`, and user-facing labels and messages use i18n (`zh-CN` by default, `en`).
+- Strict DTO parsing rejects unknown keys, duplicate JSON keys, invalid UTF-8 and incorrect discriminators. Output includes nullable keys as `null`. Optional PATCH keys mean unchanged. A new aggregate starts at revision 1; compare supplied revisions under the write lock, increment changed aggregates exactly once, and write history atomically. For excluded ownership or capability, resolve authorization before reporting staleness.
+- Page queries use `page=1`, `per_page=25` (1–100), `sort=field|-field`, `filter[key]=value`. Reject unknown keys, append ascending public ID as a tie-break except where a sequence is unique, and return the typed page envelope. Boolean filters use `true` or `false`.
+- Private files and artifacts authorize the parent and exact slot before opening the file, including for Range and conditional requests. Responses use `Cache-Control: private, no-store` and attachment for downloads; dedicated kiosk/member view endpoints may display inline. Reject unsatisfiable ranges with 416 after authorization. Logs use route templates and sanitized error IDs. Domain records may hold reasons; AuditLogger receives only allowlisted changes and a fixed reason code. Keep free-form reasons in their authorized domain data, never operational logs.
+- All app databases use WAL, `busy_timeout=5000`, `foreign_keys=ON`, `recursive_triggers=ON` on every connection. `Tx::write` starts `BEGIN IMMEDIATE` with up to three bounded retry attempts after a busy failure. A write callback may rerun, so it contains database work plus after-commit hooks, with rendering and file IO outside the transaction.
 
-| Group | Middleware and scope |
+| Group | Middleware |
 |---|---|
-| Public health | Application status only. |
-| Staff web | HTTPS, web session, authentication and route policy. Login uses the guest subset with throttling. |
-| Kiosk web | HTTPS and web CSRF middleware. A paired device grants access to its workstation and current session. Pairing is pre-device and throttled at 5/minute/IP. |
-| Member read | Check Collect /s/ namespace, no web session, location or exact grant authorization per route. |
-| Member write | Same as member read plus exact configured Origin, X-TDS-Client: 1, JSON or multipart only, and route rate limits. No CORS headers. Cookie tds_cc_member is HttpOnly, SameSite=Strict, Path=/s/, non-Secure in the fictional HTTP demo. |
-| Mock form | Separate origin and sandboxed iframe. Fictional input only. |
+| H | Health only, no diagnostics or data. |
+| G | HTTPS, Laravel web and guest middleware where applicable; Fortify throttles login. |
+| W | HTTPS verified staff web plus route policy. M1 account routes retain their existing auth/verification rules. |
+| K | HTTPS Laravel web plus kiosk device policy where specified. Pairing is pre-device. Staff/kiosk writes use `X-CSRF-TOKEN` from the app meta/prop and no shared XSRF cookie. Staff session cookies are `__Host-tds_sd` and `__Host-tds_cc`; kiosk cookie is `__Host-tds_sd_kiosk`. |
+| MR | Session-less CC member read. HTTPS or fictional demo HTTP on the member listener. No CORS, no-referrer, no-store. |
+| MW | MR plus exact configured Origin, `X-TDS-Client: 1`, allowed content type (JSON or multipart as listed), rate limits. Uses only the `tds_cc_member` HttpOnly, host-only, SameSite=Strict, Path=/s/ cookie (non-Secure in HTTP demo). |
+| X | Static fictional mock origin on demo port 8112; no shared session, no kiosk data. |
 
-The role abbreviations below are E = employee, C = collector, S = secretary, A = admin. File policies authorize through the parent, including Range requests. Files use private storage, Cache-Control private, no-store, and attachment disposition for documents. Secretary access uses the selected manifest revision.
+## 2. Errors and response modes
 
-### M1 routes in both apps
+`J` is JSON (`Accept: application/json`), `P` is an Inertia GET (member and kiosk shells are Blade), `R` is 303 with Location, and `F` is a private file/HTML export. Default successes are 200, with 201 for creations and 204 for no-body success. JSON domain errors have `{"error":{"code":"E-…","message":"<localized>","fields":{…}?,"snapshot":{…}?}}`. Form validation uses Laravel `{message, errors}` at 422 for JSON requests. Inertia submissions use Laravel's validation error bag on redirect back and localized flash on success/domain rejection; a JSON client submitting the same form receives the standard 422 on validation. Page failures render the appropriate status. Domain API actions explicitly use J, even when triggered from an Inertia page. File error status is selected before any headers/body of the file. JSON writes use the standard validation envelope for missing or invalid Idempotency-Key.
 
-| Method and path | Group / policy | Request → response |
+All rows inherit authentication, capability, scope, rate, CSRF and operational errors as applicable. Route-specific entries omit the `E-` prefix in the tables.
+
+| Code | HTTP | Meaning | Retry |
+|---|---:|---|---|
+| E-AUTH | 401 | Missing, expired or revoked staff/device credential. | After authentication or pairing |
+| E-SCOPE | 404 | Missing/out-of-scope resource, wrong-kind/invalid member grant, or ungranted file. | No |
+| E-CAPABILITY | 403 | Staff may know the resource but lacks the requested capability. | No |
+| E-ORIGIN | 403 | Member origin or client header denied. | No |
+| E-CSRF | 419 | Web CSRF check failed. | After refreshing the token |
+| E-VALIDATION | 422 | Standard Laravel validation shape; code is used in diagnostics only for this shape. | After correcting fields |
+| E-RATE | 429 | Rate limit. | After Retry-After |
+| E-STALE-REVISION | 409 | A supplied revision or workstation generation differs. | Reconcile snapshot |
+| E-STALE-SCREEN | 409 | Screen is different, idle, already answered or the action is no longer available on that screen. | Reconcile own kiosk state |
+| E-DRAFT-SEQ | 409 | Draft sequence did not increase. | Continue above current draft_seq |
+| E-TRANSITION | 409 | Workflow guard denies the action (including occupied workstation or terminal record). | Reconcile state before a new action |
+| E-REVIEW-STALE | 409 | Check acknowledgment digest changed or reviewed document identity/hash differs. | Review again |
+| E-IMG-SIZE | 413 | Upload exceeds 8 MiB/image or the route body limit. | Rescale |
+| E-IMG-FORMAT | 415 | Unsupported/undecodable photo (including HEIC). | Use JPEG or take a new photo |
+| E-IMG-RESOLUTION | 422 | Short side below 900 pixels or decoded pixel count exceeds 24 MP. | Replace file |
+| E-IMG-LIMIT | 429 | Six successful uploads on this version/side. | No on this version |
+| E-ATTACHMENT-REQUIRED | 422 | Required photo slot missing. | Upload slot |
+| E-SIGNATURE | 422 | Invalid, empty or oversized decoded signature PNG within the request limit. | Redraw |
+| E-MEDIA | 415 | Request content type not accepted. | Correct request |
+| E-RANGE | 416 | Unsatisfiable range on authorized file. | Correct request |
+| E-DUPLICATE | 409 | Acceptance needs duplicate resolution. | Resolve duplicate |
+| E-SUCCESSOR | 409 | Live successor exists or predecessor is not closed for acceptance. | Reconcile state |
+| E-BATCH-FROZEN | 409 | Prepared or submitted ownership forbids mutation. | Reopen if prepared and authorized |
+| E-REPORT-REVISION | 409 | Selected paper revision invalid, amendment base/before stale, or handover would regress. | Select/review latest authorized revision |
+| E-IDEMP-PENDING | 409 | Matching live lease, or this attempt lost its fence. | Retry-After: 1, at most 10 retries |
+| E-IDEMP-MISMATCH | 422 | Key in the exact scope was used for different validated input. | Use original input or new key for a new operation |
+| E-PAIR-CODE | 422 | Pairing code invalid, expired or consumed. | Obtain a new code |
+| E-EXTERNAL-BLOCKED | 409 | External app inactive or origin/config not eligible. | After configuration is corrected |
+| E-BUSY | 503 | DB write contention exhausted retries. | Retry-After: 1 |
+| E-SQL, E-PDO, E-FILESYSTEM, E-ZIP, E-UNEXPECTED | 500 | M1 diagnostic codes for sanitized operational failures; wire generic E-UNEXPECTED with no internal details. | On transient failure with original key |
+
+## 3. Routes
+
+DTO names link semantically to [contracts.ts](contracts/contracts.ts). C/S/A/E denote collector/secretary/admin/employee. On a two-method row the request and response are ordered by method. A dash denotes no body, scope or additional error. Every J route returns its named DTO directly.
+
+### Both apps
+
+| Method and path | Group / actor | Request → response |
 |---|---|---|
-| GET /up | Public health | → Status only. |
-| GET / | Guest or staff web | → Entry page. |
-| GET /login | Guest web | → Staff login. |
-| POST /login | Guest web, Fortify throttle | Email, password → staff dashboard redirect and rotated application session. |
-| POST /logout | Staff web | → Entry redirect and cleared authenticated state. |
-| GET /dashboard | Staff web, verified user | → Starter dashboard. |
-| POST /locale | Web, guest or staff | Locale zh-CN or en → cookie and return to current page. |
-| GET /email/verify | Staff web | → Verification prompt. |
-| GET /email/verify/{id}/{hash} | Staff web, signed/throttled | Staff public ULID and signed verification parameters → verified account redirect. |
-| POST /email/verification-notification | Staff web, throttled | → Fortify verification response. |
-| GET, POST /user/confirm-password | Staff web | GET confirmation page, POST password → intended route on success. |
-| GET /user/confirmed-password-status | Staff web | → Confirmation freshness boolean. |
-| GET /settings | Staff web | → /settings/profile redirect. |
-| GET, PATCH /settings/profile | Staff web, own account | GET profile form, PATCH name/email → validation or redirect. |
-| DELETE /settings/profile | Staff web, verified own account | Current password → account deletion and redirect. |
-| GET /settings/security | Staff web, verified own account, password confirmed | → Password settings. |
-| GET /settings/appearance | Staff web, verified own account | → Language settings. |
-| PUT /settings/password | Staff web, verified own account, throttled | Current/new/confirmation passwords → redirect. |
-| GET /admin/diagnostics | Staff web, A | → Sanitized version, runtime, migrations, recent error IDs/classes and config checks. |
+| GET /up | H | — → status only |
+| GET / | G, public | — → P entry |
+| GET, POST /login | G | — / email, password, remember → P login / R dashboard with rotated session |
+| POST /logout | Staff web | — → R entry, session invalidated |
+| GET /dashboard | W | — → P dashboard |
+| POST /locale | Web (guest/staff) | locale → R back and per-app cookie |
+| GET /email/verify | Staff web | — → P verification prompt |
+| GET /email/verify/{id}/{hash} | Staff web, signed/throttled | public staff ULID and signed parameters → R dashboard |
+| POST /email/verification-notification | Staff web, throttled | — → R back |
+| GET, POST /user/confirm-password | Staff web | — / password → P confirmation / R intended route |
+| GET /user/confirmed-password-status | Staff web | — → J confirmed boolean in Fortify envelope |
+| GET /settings | Staff web | — → redirect to profile |
+| GET, PATCH /settings/profile | Staff web, own account | — / name, email → P / R |
+| DELETE /settings/profile | W, own account | password → R entry on successful deletion under FK policies |
+| GET /settings/security | W, password confirmed | — → P password settings |
+| GET /settings/appearance | W | — → P appearance settings |
+| PUT /settings/password | W, own account, 6/min | current_password, password, password_confirmation → R back |
+| GET /admin/diagnostics | W, A | — → P M1 sanitized diagnostics |
 
-## Check Collect (M2)
+M1 baseline routes inherit their existing controller payloads, policies and throttles. Account provisioning is through DemoSeeder for fictional fixtures and `php artisan tds:user:create {email} {role}` for staff provisioning, which prints a one-time password. There is no admin user-management route.
 
-### Member and receipt routes
+### CC member
 
-| Method and path | Group / policy | Request → response |
+Register `/s/receipt` and `/s/fix` before `/s/{slug}`; both literals are reserved from location slugs. All credential routes look up the cookie grant first, then compare URL targets. The receipt alias preserves the frozen draft path.
+
+| Method and path | Group / actor or policy | Request → response | Idempotency action | Additional errors |
+|---|---|---|---|---|
+| GET /s/ | MR, public | — → P M1 demo placeholder | — | — |
+| GET /s/receipt | MR, receipt cookie | — → P Receipt | — | SCOPE |
+| GET /s/fix | MR, redeemed correction/replacement cookie | — → P Fix | — | SCOPE |
+| GET /s/{slug} | MR, active location | — → P MemberLanding | — | SCOPE |
+| POST /s/{slug}/drafts | MW, active location | — → 201 J MemberDraft + cookie | — | RATE |
+| GET /s/drafts/{id} | MR, draft/correction cookie | — → J MemberDraft | — | — |
+| PATCH /s/drafts/{id} | MW, draft/correction cookie | MemberEdit → J MemberDraft | — | STALE-REVISION, TRANSITION |
+| POST /s/drafts/{id}/images/{side} | MW multipart, draft/correction cookie | ImageUpload → 201 J ImageResult | — | STALE-REVISION, IMG-SIZE, IMG-FORMAT, IMG-RESOLUTION, IMG-LIMIT |
+| GET /s/drafts/{id}/images/{side} | MR, draft/correction cookie | — → F image/jpeg | — | RANGE |
+| POST /s/drafts/{id}/review | MW, draft/correction cookie | Expected → J Review | — | STALE-REVISION, ATTACHMENT-REQUIRED |
+| POST /s/drafts/{id}/submit | MW, submit cookie or exact successful replay credential | MemberSubmit → J Receipt + receipt cookie | member.submit | STALE-REVISION, REVIEW-STALE, ATTACHMENT-REQUIRED, SIGNATURE, IDEMP-PENDING, IDEMP-MISMATCH |
+| GET /s/receipts/{id} | MR, matching receipt cookie | — → R /s/receipt | — | SCOPE |
+| GET /s/c/{token} | MR, inert | — → P continue button | — | — |
+| POST /s/c/redeem | MW, unredeemed link | Redeem → R /s/fix + scoped cookie | — | SCOPE |
+| POST /s/replacements/{id}/drafts | MW, redeemed replacement cookie for predecessor | — → 201 J MemberDraft + new check cookie | — | SUCCESSOR, SCOPE |
+
+### CC collector and administration
+
+Staff image multipart carries `image`, decimal `expected_revision` and optional plain-text `reason` (absent maps to null). Quick-entry multipart carries `data` (JSON QuickEntry) plus optional file parts `front` and `back`. Check drawer API is JSON; its parent list/new entry pages are Inertia.
+
+| Method and path | Group / policy | Request → response | Idempotency action | Additional errors |
+|---|---|---|---|---|
+| GET /collector/checks | W, C/A | check filters → P CheckList | — | — |
+| GET /collector/checks/new | W, C/A | — → P {purposes: Purpose[], locations: Location[]} | — | — |
+| GET /collector/checks/{id} | W, C/A | history page query → J CheckDetail | — | — |
+| POST /collector/checks | W, C/A | QuickEntry or QuickEntryForm → 201 J CheckDetail | — | ATTACHMENT-REQUIRED, IMG-SIZE, IMG-FORMAT, IMG-RESOLUTION, DUPLICATE, SUCCESSOR, TRANSITION |
+| PATCH /collector/checks/{id}/purpose | W, C/A | EditCheckPurpose → J CheckDetail | — | STALE-REVISION, BATCH-FROZEN, TRANSITION |
+| PATCH /collector/checks/{id}/notes | W, C/A | EditNotes → J CheckDetail | — | STALE-REVISION, BATCH-FROZEN, TRANSITION |
+| POST /collector/checks/{id}/images/{side} | W, C/A | StaffImageUpload → J CheckDetail | — | STALE-REVISION, BATCH-FROZEN, TRANSITION, IMG-SIZE, IMG-FORMAT, IMG-RESOLUTION, IMG-LIMIT |
+| POST /collector/checks/{id}/custody | W, C/A | CustodyInput → J CheckDetail | — | STALE-REVISION, TRANSITION, BATCH-FROZEN |
+| POST /collector/checks/{id}/verification | W, C/A | Expected & VerificationInput → J CheckDetail | — | STALE-REVISION, TRANSITION, BATCH-FROZEN |
+| POST /collector/checks/{id}/transition | W, C/A | Expected & StaffCheckAction → J CheckDetail | — | STALE-REVISION, TRANSITION, BATCH-FROZEN, DUPLICATE, SUCCESSOR |
+| POST /collector/checks/{id}/versions | W, C/A | VersionWrite → J CheckDetail | — | STALE-REVISION, TRANSITION, BATCH-FROZEN, ATTACHMENT-REQUIRED |
+| POST /collector/checks/{id}/grants | W, C/A | IssueGrant → 201 J GrantLink | — | STALE-REVISION, TRANSITION, BATCH-FROZEN |
+| POST /collector/checks/{id}/duplicate/dismiss | W, C/A | Expected & Reason → J CheckDetail | — | STALE-REVISION, TRANSITION, BATCH-FROZEN |
+| GET /collector/checks/{id}/files/{slot} | W, C/A, check outside submitted batch | query version (required), hash (optional) → F | — | RANGE |
+| POST /admin/batches/{id}/amendments | W, A, submitted | AmendmentPublish → 201 J ReportView | batch.amend | REPORT-REVISION, TRANSITION, IDEMP-PENDING, IDEMP-MISMATCH |
+| GET, POST /admin/purposes | W, A | page query / PurposeInput → P Page<Purpose> / R back | — | — |
+| PATCH /admin/purposes/{id} | W, A | PurposeInput → R back | — | — |
+| GET, POST /admin/locations | W, A | page query / LocationInput → P Page<Location> / R back | — | — |
+| PATCH /admin/locations/{id} | W, A | LocationInput → R back | — | — |
+| GET /admin/audit | W, A | audit filters → P AuditPage | — | — |
+
+### CC batches and report access
+
+| Method and path | Group / policy | Request → response | Idempotency action | Additional errors |
+|---|---|---|---|---|
+| GET /collector/batches | W, C/A | batch filters → P Page<BatchRow> | — | — |
+| POST /collector/batches | W, C/A | BatchInput → 201 J BatchDetail | — | — |
+| GET /collector/batches/{id} | W, C/A | — → P BatchDetail | — | — |
+| PATCH /collector/batches/{id} | W, C/A | Expected & Omit<BatchInput, 'location_public_id'> → J BatchDetail | — | STALE-REVISION, BATCH-FROZEN |
+| POST /collector/batches/{id}/checks | W, C/A | AddCheck → J BatchDetail | — | STALE-REVISION, BATCH-FROZEN, TRANSITION |
+| DELETE /collector/batches/{id}/checks/{checkId} | W, C/A | RemoveCheck (JSON) → J BatchDetail | — | STALE-REVISION, BATCH-FROZEN, TRANSITION |
+| POST /collector/batches/{id}/checks/{checkId}/move | W, C/A | MoveCheck → J {source: BatchDetail, destination: BatchDetail} | — | STALE-REVISION, BATCH-FROZEN, TRANSITION |
+| POST /collector/batches/{id}/prepare | W, C/A | Expected → J BatchDetail | batch.prepare | STALE-REVISION, TRANSITION, IDEMP-PENDING, IDEMP-MISMATCH |
+| POST /collector/batches/{id}/reopen | W, C/A | Expected & Reason → J BatchDetail | — | STALE-REVISION, TRANSITION |
+| POST /collector/batches/{id}/submit | W, C/A | InitialSubmit → J ReportView | batch.submit | STALE-REVISION, REPORT-REVISION, TRANSITION, IDEMP-PENDING, IDEMP-MISMATCH |
+| POST /collector/batches/{id}/reports/{revision}/handover | W, C only | HandoverInput → 201 J ReportView | batch.handover | REPORT-REVISION, TRANSITION, IDEMP-PENDING, IDEMP-MISMATCH |
+| GET /secretary/batches | W, S/A, submitted only | batch filters → P Page<BatchRow> | — | — |
+| GET /secretary/batches/{id} | W, S/A, submitted only | optional revision query → P ReportView | — | — |
+| GET /batches/{id}/reports/{revision}/print | W, report selection policy | — → F print HTML | — | — |
+| GET /batches/{id}/reports/{revision}/pdf | W, report selection policy | — → F PDF | — | RANGE |
+| GET /batches/{id}/reports/{revision}/xlsx | W, report selection policy | — → F XLSX | — | — |
+| POST /batches/{id}/reports/{revision}/archive | W, report selection policy | empty JSON object → F ZIP | — | — |
+| GET /batches/{id}/reports/{revision}/rows/{checkId}/files/{slot}/{sha256} | W, exact authorized manifest tuple | — → F slot file | — | RANGE |
+
+### SD console and workflows
+
+`Owner` means the session's employee. A may read all SD records. A acting in an active session owned by another staff member supplies a nonblank intervention reason, except takeover has its own mandatory reason. Kiosk and staff authentication are separate. Staff capability alone never authorizes K writes.
+
+| Method and path | Group / policy | Request → response | Idempotency action | Additional errors |
+|---|---|---|---|---|
+| GET /console | W, E/A | optional workstation public_id query → P ConsolePage | — | — |
+| GET /console/workstations | W, E/A | — → J Workstation[] | — | — |
+| POST /console/workstations | W, A | WorkstationCreate → 201 J Workstation | — | — |
+| POST /console/workstations/{id}/pairings | W, A | — → 201 J Pairing | — | — |
+| DELETE /console/workstations/{id}/pairing | W, A | — → 204, revoke credential and unused codes | — | — |
+| POST /console/workstations/{id}/sessions | W, E/A idle workstation | StartSession → 201 J SessionState | — | STALE-REVISION, TRANSITION |
+| POST /console/workstations/{id}/takeover | W, A active workstation | Takeover → 201 J SessionState | — | STALE-REVISION, TRANSITION |
+| POST /console/workstations/{id}/reset | W, workstation policy | ResetWorkstation → J WorkstationResult | — | STALE-REVISION |
+| GET /console/sessions | W, E own/A all | session filters → P Page<SessionSummary> | — | — |
+| GET /console/sessions/{id} | W, E own/A all | timeline query → P SessionPage | — | — |
+| GET /console/sessions/{id}/state | W, E own/A all | If-None-Match → J SessionState or 304 | — | — |
+| GET /console/sessions/{id}/draft | W, E own/A all | — → J DraftSnapshot | — | — |
+| POST /console/sessions/{id}/screen | W, owner/A active | Present → J SessionState | — | STALE-REVISION, TRANSITION, EXTERNAL-BLOCKED |
+| POST /console/sessions/{id}/end | W, owner/A active | EndSession → J WorkstationResult | — | STALE-REVISION, TRANSITION |
+| POST /console/sessions/{id}/registrations | W, owner/A; A only with previous_registration_id | StartRegistration → 201 J SessionState | — | STALE-REVISION, TRANSITION |
+| POST /console/registrations/{id}/transition | W, owner/A active | RegistrationAction → J SessionState | — | STALE-REVISION, TRANSITION |
+| POST /console/registrations/{id}/resume | W, owner/A active | ResumeRegistration → J SessionState | — | STALE-REVISION, TRANSITION |
+| POST /console/registrations/{id}/documents | W, owner/A active | PrepareDocument → 201 J SessionState | registration.prepare_document | STALE-REVISION, TRANSITION, IDEMP-PENDING, IDEMP-MISMATCH |
+| GET /console/registrations/{id}/documents | W, E own/A all | — → J DocumentSummary[] | — | — |
+| GET /console/documents/{id}/files/{slot} | W, E own/A all via registration/session | — → F | — | RANGE |
+| GET, POST /console/external-apps | W, E/A read, A write | — / ExternalAppCreate → P {apps: ExternalApp[] or ExternalAppSetting[]} / R back | — | EXTERNAL-BLOCKED |
+| PATCH /console/external-apps/{key} | W, A | ExternalAppEdit → R back | — | EXTERNAL-BLOCKED |
+| POST /console/sessions/{id}/external-completion | W, owner/A active | CompleteExternal → J SessionState | — | STALE-REVISION, TRANSITION |
+| GET /admin/audit | W, A | audit filters → P AuditPage | — | — |
+
+### SD kiosk and external mock
+
+| Method and path | Group / policy | Request → response | Idempotency action | Additional errors |
+|---|---|---|---|---|
+| GET /kiosk | K, paired or pre-device shell | — → P shell only | — | — |
+| POST /kiosk/pair | K, valid code | PairRequest → J KioskState + cookie | — | PAIR-CODE, RATE |
+| GET /kiosk/state | K, paired | If-None-Match → J KioskState or 304 | — | — |
+| PUT /kiosk/screens/{screen_id}/draft | K, paired, current unanswered info_request | DraftWrite → J DraftResult | — | STALE-SCREEN, DRAFT-SEQ |
+| POST /kiosk/screens/{screen_id}/response | K, paired, current screen of own generation | KioskInput → J KioskActive | kiosk.response | STALE-SCREEN, STALE-REVISION, REVIEW-STALE, SIGNATURE, IDEMP-PENDING, IDEMP-MISMATCH |
+| GET /kiosk/documents/{id}/files/{slot} | K, paired, active generation and exact screen grant | required generation query → F file | — | RANGE |
+| POST /kiosk/screens/{screen_id}/external-launch | K, paired, current external screen | ExternalWrite → J ExternalLaunch | single-use by screen | STALE-SCREEN, STALE-REVISION, EXTERNAL-BLOCKED |
+| POST /kiosk/screens/{screen_id}/external-return-request | K, paired, current external screen | ExternalWrite → J KioskActive | first event only per screen | STALE-SCREEN, STALE-REVISION |
+| GET /mock-form | X, public static demo | — → fictional form with local completion UI | — | — |
+
+## 4. Storage, migrations and trigger boundaries
+
+The normative SQL is [idempotency-v1.sql](contracts/idempotency-v1.sql), [check-collect.sql](contracts/check-collect.sql) and [service-desk.sql](contracts/service-desk.sql). Each app keeps its own DB. Apply the app's existing M1 migrations through `2026_12_01_000002_create_security_tables`, then `2026_12_02_000001_upgrade_idempotency_leases` from the shared SQL, then that app's `2026_12_02_000002_create_{check_collect|service_desk}_domain` in script order, including its triggers. M1 accounts, session/cache and append-only audit tables stay compatible. M1 idempotency timestamps are Unix seconds and remain so for lease arithmetic. Other times are UTC text. SQL defaults and nullability are exhaustive in the linked DDL. FK updates use SQLite's default NO ACTION; FK deletes are RESTRICT. Restore the prior DB from backup for rollback across the lease/scope change.
+
+CC check creation inserts the check with null pointers, then version 1, then installs both applicable pointers under one write lock. `checks` is the query projection of the selected current version. Only one current and at most one pending version are allowed. Photo slot occupancy is unique within a version, including a pending one. Evidence has one row per check/version. Version and evidence pointers are composite, and old and new ownership triggers cover the check and each child for INSERT/UPDATE/DELETE. Prepared freeze and all material/evidence state guards also run through the transition service; submitted ownership is barred independently in SQL. REPLACE has DELETE semantics with recursive triggers enabled. Submitted batches, their reports and their check trees cannot be edited or deleted. Report inserts are guarded by kind, latest base and ordinal. Amendment deltas and handovers are append-only. Deferred FKs require amendment deltas to have their new report by commit and an initial handover to have its matching submitted batch by commit. The conditional submitting UPDATE verifies that same handover and original report. A second handover for the same or a lower revision is barred.
+
+Expired-draft purge runs lazily on draft creation. Under the write lock select `draft` checks only when all usable draft grants expired or were revoked (24 h maximum per issued draft grant), and clear `current_evidence_id` and `current_version`. Delete idempotency rows by public resource ID, grants, images, evidence, versions, then checks. Gather private paths in the transaction and unlink after commit only if no row still references them. Ignore terminal/finalized records, including cancelled records. Duplicate lookup excludes drafts, so no finalized check refers to an expired draft as a duplicate. Replacement predecessors are never drafts. Orphan reaping checks references across all relevant tables and the current lease before deleting aged attempt files, including files stranded before commit. Use the same write lock for the final orphan eligibility check and exclude live render directories; use an age floor of 24 hours. Reset stops the app, checks the resolved demo path and marker, recreates the SQLite file (including WAL sidecars) and private storage, migrates and reseeds.
+
+SD creates an active session at the next workstation generation and updates the workstation pointer in the same transaction. The pointer FK binds workstation, session and generation; a partial index allows one active session and one nonterminal registration per owner. Clearing a session pointer accompanies ending the previous session. The application guards state, version and ownership including signature document/registration/session correspondence, in addition to the signature's FKs and uniqueness.
+
+## 5. State and transition rules
+
+### CC transitions and guards
+
+Check custody and verification are independent of digital status. Start with `not_received` and `unverified` unless staff explicitly combines custody/verification in quick entry. The transition service checks authorization, revision, ownership freeze, lifecycle eligibility, then field/evidence/physical conditions in that order. Snapshot for a check mutation is CheckDetail for staff or MemberDraft for the eligible member. Use E-SCOPE if their credential no longer opens that form. Check moves and batch edits use BatchRevisionConflict where more than one aggregate is involved; omit unauthorized records by using the nullable members. Verification note is mandatory for discrepancy, null for verified. Any verification action while batched detaches it; if the check was accepted and becomes ineligible, move it to on_hold atomically. Hold and any other permitted edit that invalidates open membership detach and bump the batch revision.
+
+| Action | Digital transition | Actor and additional guard |
 |---|---|---|
-| GET /s/ | Member read, public | → Fictional-data placeholder for the M1 smoke. |
-| GET /s/{slug} | Member read, active location | → Create-only landing, no existing records. |
-| POST /s/{slug}/drafts | Member write, active location | → Draft ULID and 24-hour draft grant cookie. Throttle 10/IP/hour and 200/location/day. |
-| GET /s/drafts/{id} *(proposal)* | Member read, same-check draft or applicable correction grant | → Token-free draft or pending-version form with purpose choices, configured required sides and owned upload metadata. |
-| PATCH /s/drafts/{id} *(proposal)* | Member write, same-check draft or correction grant | Check fields and expected_revision → authorized draft/pending version snapshot. Fields include member/payer/contact, check date/number, amount decimal string, predefined purpose and notes. |
-| POST /s/drafts/{id}/images/{side} | Member write, same-check draft/correction grant, max six per side | Multipart JPEG/PNG/WebP, ≤8 MB, ≤24 MP and shorter side ≥900 px → normalized JPEG slot, dimensions and SHA-256. Select pending version during correction. |
-| GET /s/drafts/{id}/images/{side} *(proposal)* | Member read, same-check grant and version | → Own normalized photo with no-store and full authorization on Range. |
-| POST /s/drafts/{id}/review | Member write, same-check draft/correction grant | → Server review display strings, both purpose labels, amount, image hashes and review_digest. |
-| POST /s/drafts/{id}/submit | Member write, same-check grant or valid receipt-lineage replay | Idempotency-Key, review_digest, signature_png, intent=true → receipt and 24-hour grant. 409 if review digest changed. Correction promotes pending version, images and new evidence together. |
-| GET /s/receipts/{id} *(proposal)* | Member read, receipt grant for this check | → Reference and drop-box instruction. No acceptance or cleared-payment language. |
-| GET /s/c/{token} | Member read, inert | → Continue page, Referrer-Policy no-referrer. No redemption on GET. |
-| POST /s/c/redeem | Member write, valid unredeemed grant | Token in body → atomic redemption, scoped cookie, old grants revoked, 303 to token-free URL. |
-| POST /s/replacements/{id}/drafts *(proposal)* | Member write, matching replacement grant | → New draft/grant linked by replaces_check_id. Unique successor per predecessor. |
+| member.submit | draft → submitted | M with draft grant, complete review, required photos and member acknowledgment. |
+| quick entry | new → submitted or accepted | C/A with staff attestation, optional physical receipt, verification and acceptance. Staff creation and all side effects commit together. |
+| hold | submitted/accepted → on_hold | C/A, reason. Accepted detaches atomically from an open batch. |
+| require_correction | submitted/on_hold → correction_required | C/A, reason and at least one MaterialField. Grant issuance is a separate route. |
+| promote or member.submit | correction_required → submitted | C/A or redeemed correction grant, pending version with complete new evidence. Member-signed record needs renewed member_ack; staff-origin attestation can be renewed by staff. Reset verification only on signed material/photo changes and clear its note when resetting. |
+| require_replacement | submitted/on_hold/correction_required → replacement_required | C/A, reason; preserve historical versions. |
+| start successor | predecessor stays unchanged | Staff quick entry for a replacement_required predecessor, or after eligible closure if an earlier successor was cancelled. An already-issued replacement grant can start its successor while replacement_required or after eligible closure. In all cases one noncancelled successor per predecessor. |
+| accept | submitted/on_hold → accepted | C/A. Received, verified, complete current evidence, duplicate cleared or dismissed, and predecessor if any is returned with custody returned_to_member or cancelled with custody not_received. Capture server accepted_at/by. |
+| return | submitted/on_hold/correction_required/replacement_required → returned | C/A, reason, currently received. The same UPDATE sets custody=returned_to_member. |
+| cancel | draft/submitted/on_hold/correction_required/replacement_required → cancelled | C/A, reason, never received (custody=not_received). |
+| receive | unchanged | C/A, custody not_received → received once. |
+| verify | unchanged or accepted → on_hold | C/A, custody received; unverified→verified/discrepancy, discrepancy→verified, or verified→discrepancy upon a physical discrepancy. Reset only through material change. |
 
-### Collector, custody and amendments
+A failed guard leaves revisions, evidence, batches, grants and referenced files unchanged. Duplicate flag is advisory, computed at submit/quick entry/promotion from same location, exact stored check number (leading zeros preserved), amount cents and date among non-draft, noncancelled records; choose the earliest created, then smallest public ID, excluding self. Recompute at accept, and retain a dismissal only for the same match and criteria. The only quick entry override is a reasoned duplicate dismissal. No override of evidence, funds, format or custody rules.
 
-These paths are proposals. Staff mutation request fields below supplement expected_revision on updates. Check-number and amount protections apply to every principal. The lifecycle, side effects and guard order follow §5.4 and §12.3.
-
-| Method and path | Group / policy | Request → response |
+| Batch transition | Who | Guard / changes in one commit |
 |---|---|---|
-| GET /collector/checks | Staff web, C/A | Query status/custody/verification/purpose/date/amount/batch/member/payer and pagination → workspace rows and counters. Natural check-number sort, then ULID. |
-| GET /collector/checks/{id} | Staff web, C/A and authorized record | → Record and permitted actions, evidence, photo slots and history for the drawer. |
-| GET /collector/checks/new | Staff web, C/A | → Quick-entry form and purpose choices. |
-| POST /collector/checks | Staff web, C/A | Staff fields, receipt/verification, evidence and optional reasoned override or predecessor → audited quick-entry snapshot. |
-| PATCH /collector/checks/{id}/purpose | Staff web, C/A, mutable check | Predefined category or custom label → validated update or correction staging if material. |
-| PATCH /collector/checks/{id}/notes | Staff web, C/A, mutable check | Notes/staff notes → revised snapshot with audit. |
-| POST /collector/checks/{id}/images/{side} | Staff web, C/A, mutable check | Multipart upload → normalized image slot for target version. |
-| POST /collector/checks/{id}/custody | Staff web, C/A, custody guard | Next custody and reason when required → revised snapshot and audit. |
-| POST /collector/checks/{id}/verification | Staff web, C/A, received check | Verification and discrepancy note if relevant → revised snapshot. Detach from any open batch atomically. |
-| POST /collector/checks/{id}/transition | Staff web, C/A, transition guards | Target, reason and affected fields where required → revised snapshot for hold, correction, replacement, accept, return or cancel. |
-| POST /collector/checks/{id}/versions | Staff web, C/A, mutable correction | Proposed version data and evidence for staff changes → pending or promoted version, as authorized by evidence rules. |
-| POST /collector/checks/{id}/grants | Staff web, C/A | Correction/replacement purpose and reason → one grant link/QR. No token in logs. |
-| POST /collector/checks/{id}/duplicate/dismiss | Staff web, C/A | Reason → resolved advisory duplicate flag and audit. |
-| GET /collector/checks/{id}/files/{slot} | Staff web, C/A, parent and checked slot | → Check photo or acknowledgment/signature attachment. Collector direct check files apply before submitted-batch ownership. |
-| POST /admin/batches/{id}/amendments | Staff web, A, submitted batch | Amendments (field and before/after), reason → insert-only changes and published amended report revision, pending handover. |
-| GET, POST /admin/purposes | Staff web, A | GET categories; POST bilingual label/sort/active → category. |
-| PATCH /admin/purposes/{id} | Staff web, A | Category edits → current category; prepared manifests retain frozen labels. |
-| GET, POST /admin/locations | Staff web, A | GET locations; POST name/active/required sides → location and generated slug. |
-| PATCH /admin/locations/{id} | Staff web, A | Names/flags → updated location; existing check side requirements stay snapshotted. |
-| GET, POST /admin/users | Staff web, A | GET role and account list; POST fictional or provisioned staff fields and role → account. Credential provisioning protocol open (Q1). |
-| PATCH /admin/users/{id} | Staff web, A | Role/account update → audit and updated account. Account lifecycle details open (Q1). |
+| new → open | C/A | Active location. Code is the generated batch public ID; title and heading are separate. |
+| edit/add/remove/move in open | C/A | Match all expected revisions; target checks eligible and same location; move locks both batches and bumps both and the check. Add/remove also bump the check. |
+| open → prepared | C/A | Nonempty, all members accepted/received/verified with valid evidence. Render the candidate manifest/PDF, then verify revision and allocate next report number. Freeze all membership and check edits while prepared. |
+| prepared → open | C/A | Reason; invalidate the current original (timestamp and reason), clear prepared_at and bump revision. |
+| prepared → submitted | C/A | Stored valid original matches paper revision and confirmation is true. Verify exact stored manifest bytes against its recorded SHA-256; use only this manifest, without reading mutable labels. Insert initial handover, then conditional prepared→submitted UPDATE with same actor/time and report revision. |
+| submitted → submitted, publish | A | Typed deltas and reason, current base checked under lock. No writes to the submitted batch or its checks. |
+| submitted → submitted, amended handover | C | Confirm exact path/selected revision and published amendment. A higher handed-over revision already in effect rejects the request. |
 
-### Batch, report revision and exports
+### SD workstation and kiosk protocol
 
-These paths are proposals. C/A sees open, prepared and submitted batches. S sees submitted batches and manifest-derived records and evidence. Only C/A performs regular batch mutations. Changing membership checks both source/target revisions, and a move increments both batch revisions plus any required check revision.
+- Pairing alphabet `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`, eight random characters, ten-minute TTL and five attempts/minute/IP. Store SHA-256 of the normalized uppercase code. Issue invalidates previous unused codes on that workstation. Pair under the write lock, atomically consuming the code and rotating to a random 256-bit device token (base64url without padding, hashed at rest), one-year Secure/HttpOnly/SameSite=Strict cookie, host-only Path=/. Use constant-time comparison and recheck the credential after resolving state but before sending any state or file; a revoked or rotated token returns 401. A staff-only request to a K mutation has no device credential and receives 401. The kiosk displays `需要重新配对`.
+- Start takes expected generation and an idle workstation. End/reset/takeover require the expected active revision when active; use null on idle reset. Reset and end cancel the unfinished registration, supersede any unsigned prepared agreement, and clear kiosk authority by ending the session, clearing the active pointer and bumping generation. Reset also bumps idle generation. Keep read-only staff history; visitor credentials grant no access to ended sessions. Active reset appends a workstation.reset event to that session, plus audit; idle reset writes audit only. Takeover ends the prior session with reason and starts a session owned by the acting admin in the next generation (one bump for the atomic operation). On a workstation owned by another E, ordinary E start is 409 occupied with no foreign session detail; E reset/takeover is 403. WorkstationConflict reveals the current session snapshot only when independently authorized.
+- A new session presents a fresh manual welcome. Idle shape is exactly Idle, with stable welcome ID equal to the workstation ULID, `presented_at` equal to the persisted generation-change timestamp and payload `{}`. ETag is `W/"{workstation_public_id}.{generation}.{revision}"`; use revision 0 for idle. Staff state uses the session generation and revision. Check authorization even on 304. Update last_seen_at no more than once per 5 s; online age ≤5 s, stale >5 through 30 s, otherwise offline (null is offline).
+- Kiosk and staff state poll singly about every 750 ms, back off from 1 to 5 s on failure, and use no-store. Kiosk clears visitor data, object URLs and PDF.js on generation change, blank overlay after 10 s without successful poll, and revalidates on visibility return and pageshow before painting. Recover by calling state without If-None-Match if there is no current in-memory representation. Replace browser history to /kiosk on ending. Kiosk data lives only in memory, with no visitor data in shell props, browser storage or history.
+- Every K write compares the supplied screen ID to the caller's own current screen; never resolve another screen by global ID. Wrong or absent current screen returns 409 E-STALE-SCREEN with own KioskState. For responses check session revision, current screen kind, origin and action, then unanswered state and matching guided registration. An exact authorized completed replay for a still-current screen can precede the unanswered check. If the transition already replaced its screen, the fresh 409 state is the recovery path. Files require valid device, exact active generation, a current document grant and the matching slot and hash; mismatches are 404. The reviewed PDF may be viewed on document and signature screens; kiosk never accesses signed, certificate or signature slots.
+- Draft writes require current unanswered info_request and strictly higher integer seq (safe range); return E-DRAFT-SEQ and own kiosk state otherwise. Members of a draft form can be null while typing. A fresh screen has draft=null, seq=0 and response=null; accepted draft writes update draft and seq only, without revision/event. Reload restores server draft_seq and continues at +1; kiosk render initializes from the original screen prefill and any still-local inputs. Staff reads the stored draft via /draft independently of state ETags and includes it in mirror rendering. Responses racing with drafts or screen changes are serialized by the write lock.
 
-| Method and path | Group / policy | Request → response |
+### SD guided transition matrix
+
+All rows compare `expected_revision` to the active session. Staff registration mutations also compare `expected_registration_revision` after creation; kiosk compares the URL screen ID, its type/origin and the registration/document association under the same lock. A successful registration transition increments both revisions and appends its typed event. Screen-changing transitions clear per-screen state. Preserve a durable typed response for the staff panel even when a successful response replaces the screen; retain the source screen/action event separately. Guard ordinary guided actions against paused state, except cancellation. Rows marked A follow intervention rules.
+
+| From → to | Actor / action | Guard and next screen |
 |---|---|---|
-| GET /collector/batches | Staff web, C/A | Filters → batch list and count/total/date ranges. |
-| POST /collector/batches | Staff web, C/A | Title, printed heading, notes, location → new open batch. |
-| GET /collector/batches/{id} | Staff web, C/A | → Batch, members, revisions and permitted actions. |
-| PATCH /collector/batches/{id} | Staff web, C/A, open batch | Title/heading/notes, expected_revision → revised batch. |
-| POST /collector/batches/{id}/checks | Staff web, C/A, open batch and eligible unbatched check | Check ULID and expected revisions → add and bump. |
-| DELETE /collector/batches/{id}/checks/{checkId} | Staff web, C/A, open batch | Expected revisions → remove and bump. |
-| POST /collector/batches/{id}/checks/{checkId}/move | Staff web, C/A, both batches open | Destination batch ULID and source/destination/check revisions → move and bump both batches. |
-| POST /collector/batches/{id}/prepare | Staff web, C/A, nonempty open batch | Expected revision, Idempotency-Key (Q6) → frozen manifest and persisted PDF revision, prepared batch. |
-| POST /collector/batches/{id}/reopen | Staff web, C/A, prepared batch | Reason and expected revision → open batch and invalidated PDF revision. |
-| POST /collector/batches/{id}/submit | Staff web, C/A, prepared batch | Expected revision, selected signed-paper revision, confirmation and Idempotency-Key (Q6) → immutable handover row, submitted batch. Compare the stored hash/frozen report only. |
-| POST /collector/batches/{id}/reports/{revision}/handover | Staff web, handover policy for an amended revision (Q4) | Selected revision and confirmation → append immutable handover row; new default for S. |
-| GET /secretary/batches | Staff web, S/A | Search/filters → submitted batch list. |
-| GET /secretary/batches/{id} | Staff web, S/A, submitted batch | Optional selected revision → manifest-derived details and revision list. Default latest explicitly handed-over revision. |
-| GET /batches/{id}/reports/{revision}/print | Staff web, authorized batch revision | → Print HTML from the selected frozen manifest. |
-| GET /batches/{id}/reports/{revision}/pdf | Staff web, authorized batch revision | → Persisted report PDF, SHA-256 presented separately. |
-| GET /batches/{id}/reports/{revision}/xlsx | Staff web, authorized batch revision | → Typed XLSX from manifest, including totals and metadata. |
-| POST /batches/{id}/reports/{revision}/archive | Staff web, authorized batch revision | → Audited, streamed ZIP from private temporary storage with report, records, manifest, evidence and checksum list. |
-| GET /batches/{id}/reports/{revision}/rows/{checkId}/files/{slot}/{sha256} | Staff web, authorized batch revision and exact manifest row/slot/hash | → Authorized image, signature or evidence with no-store and Range authorization. |
+| none → collecting | E/A, create registration | Active session with no open registration. Optional previous ID only for A, same session and completed. Guided info_request with all-null prefill. |
+| collecting → under_review | K, submit_registration | Complete valid registration, new immutable submission v1; guided waiting. |
+| under_review → correction_requested | E/A, request_correction | Nonblank note, current submission review status correction_requested. Guided info_request with prior submission prefill and note. |
+| correction_requested → under_review | K, submit_registration | Valid corrected submission at max(version)+1; guided waiting. |
+| under_review → awaiting_confirmation | E/A, approve | Mark submission approved; guided confirmation showing exact submitted values. |
+| awaiting_confirmation → confirmed | K, confirm | Mark submission confirmed; guided waiting. |
+| awaiting_confirmation → correction_requested | K, request_correction; E/A, request_correction | Refusal prefilled from same version with null note; staff adds note; guided info_request. |
+| confirmed → agreement_prepared | E/A, prepare document | Match confirmed submission version; publish reviewed PDF, record hash/pages; guided waiting. |
+| agreement_prepared → document_review | E/A, present_document | Current prepared document; guided document exact one-item grant. |
+| document_review → awaiting_signature | K, acknowledge_review | Match reviewed ID and hash and last_page equals PDF page count; guided signature, same PDF grant and fixed intent. |
+| awaiting_signature → signed | K, sign | Exact current reviewed ID/hash and drawn PNG, intent=true, unique signature and derivative; guided completion. |
+| signed → completed | E/A, complete | Preserve signed documents; guided completion with completed message, visitor data cleared when session ends. |
+| signed → correction_requested | E/A, correct_signed | Nonblank reason/note, restore prior submitted data in guided info_request, prior signed document → signed_superseded; clear current document pointer. New submission and signature required. |
+| any unfinished → cancelled | E/A, cancel or session close | Reason, preserve signed files, supersede unsigned prepared document, clear pause and present welcome (on session close kiosk becomes idle). |
+| kiosk-action → same, paused | E/A, present manual screen | Applies to collecting, correction_requested, awaiting_confirmation, document_review and awaiting_signature. Snapshot the original guided type/payload once; repeated interruptions retain it. |
+| paused → same, unpaused | E/A, resume | Requires active session and paused registration. Present stored type/payload with original prefill, fresh screen_id, fresh presented_at and empty draft/response. |
 
-## Service Desk (M3)
+Manual presentation outside those five states leaves the registration untouched. Manual info_request accepts name and phone only, manual confirmation accepts confirm/request_correction, and manual display-only screens receive no response. A successful manual response updates the current response and session revision without transitioning a guided registration. While awaiting a signature the console shows `访客签名中——请勿使用 Veyon 远程控制`. No manual signature or staff signing operation exists.
 
-### Console, guided registration and documents
+## 6. CC mutation matrix
 
-All paths except POST /console/sessions/{id}/screen are proposals. Employee state changes require the authorized active session. Admin intervention uses the recorded reason required by §11. The kiosk alone submits a visitor signature.
+Columns combine check state, version state and batch state. N/O means no batch or open batch. D = draft/current/N/O, W = submitted or on_hold/current/N/O, C = correction_required/current plus optional pending/N/O, X = replacement_required/current/N/O, A = accepted/current/N/O, T = returned or cancelled/current/N/O, F = any status/version in prepared or submitted batch, H = superseded version in an otherwise mutable check. A superseded version is read-only in every case. Status-only operations apply to the check as a whole, including its pending version in C. A = allowed, S = staged only, — = forbidden. Transition guards in §5 are additional requirements.
 
-| Method and path | Group / policy | Request → response |
+| Field/action | D | W | C | X | A | T | F | H |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Name, payer, number, date, amount | A (M) | — | S (M after redeem, C/A via stage) | — | — | — | — | — |
+| Purpose | A (M predefined, C/A) | S (C/A starts correction, reason required) | S (M predefined, C/A) | — | — | — | — | — |
+| Front/back slot | A (M or C/A) | S (C/A starts correction, reason required) | S (M after redeem, C/A) | — | — | — | — | — |
+| Contact, notes, staff_notes | A | A | A | A | A | — | — | — |
+| Submit current or promote pending | A (M) | — | A | — | — | — | — | — |
+| Hold, require_correction, require_replacement | — | A | A (replacement only) | — | A (hold only) | — | — | — |
+| Receive / verify / duplicate dismissal | — | A | A | A | A | — | — | — |
+| Accept | — | A | — | — | — | — | — | — |
+| Return / cancel | A (cancel only) | A | A | A | — | — | — | — |
+| Issue correction/replacement grant | — | — | A (correction) | A (replacement) | — | — | — | — |
+| Redeem/use issued replacement grant | — | — | — | A | — | A (eligible closure) | — | — |
+| Add/remove/move membership | — | — | — | — | A (staff, §5) | — | — | — |
+
+For contact/notes/staff_notes all staff are C/A; members can edit contact/notes only on their authorized draft or correction form, with correction-form edits on the pending record. Staff nonmaterial edits update both the current projection/version and those same keys of any pending version atomically, so promotion cannot restore stale notes. These fields are outside signed payloads. Acknowledged photo slots and signed values are always staged after acknowledgment; retain old photos, values and evidence. Staging copies current values and live photo metadata to the pending version (paths may be shared), then changes only the requested fields/slots. Collector sees pending slots immediately as `待确认`. When entering replacement, return or cancellation, supersede unpromoted pending data and revoke editing grants (preserve already-issued replacement lineage through valid closure). On correction promote, supersede old version, live photos and evidence metadata, make pending version/photos current, install both check pointers and recompute verification/duplicate state. Member acknowledgment requires signature and intent; staff never signs on behalf of a member.
+
+## 7. DTOs, validation and rendering
+
+[contracts.ts](contracts/contracts.ts) defines the exact wire and canonical key sets. Type aliases for IDs, hashes and integers still require runtime validation. Public keys ending in `_id` refer to ULIDs unless their value is explicitly a revision, sequence or code. Never expose a DB ID. Reject integer values outside the safe range; revisions and sequence numbers are positive except draft_seq = 0 and initial generation = 0. Hashes are 64 lowercase hex characters. Trim user-entered single-line fields before validation, map empty optional form text to null, and preserve internal whitespace. Bilingual generated text is a two-field Text object, and intent adds the fixed i18n key.
+
+### CC input, evidence and workspace
+
+- Check names ≤120 characters (member required), contact ≤200, notes/staff_notes ≤500 and reasons ≤500. Check number is a string of 1–15 ASCII digits, with natural sort key per Architecture §3; all-zero numbers sort as numeric zero with stripped representation `0`. Parse unsigned decimal amount text with 1–7 integer digits and optionally one or two decimal digits; enforce 1–100,000,000 USD cents. Purpose labels/custom purpose ≤120; location name, title and heading ≤120. Category sort is a nonnegative integer. Generate a random 10-character lowercase base32 location slug, retrying collisions; inactive locations cannot start drafts and changes do not alter current side requirements. Category choices list active categories sorted by sort then ID; a previously selected inactive category is viewable, and the member must reselect an active category to change it.
+- Member fields are patchable independently while building a draft. Require complete values on review/submit. Include payer as null when unspecified; render a fallback from member_name only in UI/export where noted. Staff quick entry sends complete data and explicit attestation, optional multipart sides, and location snapshot. Reject custom purpose on member requests. A custom purpose's two frozen labels both equal the supplied label. Staff attestation requires all configured photos and is distinct from a member signature.
+- One upload is 8 MiB, multipart request with one image ≤9 MiB, two images plus QuickEntry ≤17 MiB. JSON mutations ≤1 MiB. Sniff JPEG/PNG/WebP, inspect dimensions before GD decode, require at most 24,000,000 pixels and shorter side ≥900 px. Client scales long side to ≤2400 px when possible. Apply orientation, strip metadata and emit JPEG at q85. Serialize the final per-version/side counter check and slot swap, so failed normalization or stale writes leave the previous image intact and do not count. Count retained rows representing actual uploads (copies into a different version do not count, recorded by the upload origin version). Apply 10 IP drafts/hour, 200 location drafts/day including successors, and 60 member mutations/minute/IP excluding those starts, with atomic per-side upload caps as in §2. Signature PNG is canonical plain base64 (no data URI), decoding to 1 byte through 512 KiB, PNG ≤2048 px on either axis, with visible nonblank ink and with no metadata used in rendering.
+- Sign the exact MemberAck document. Display `amount_display` as USD amount with two decimals, `$` prefix, ASCII digits and decimal point, with no grouping (e.g. `$123.45`). Date stays ISO in this review. Member review shows both stored purpose labels (localized order in UI), payer where supplied, all signed values, slot hashes bound to visible photos, and the locale-specific intent. Contact and notes are handled as nonmaterial fields. Intent literals:
+
+| Key | zh-CN | en |
 |---|---|---|
-| GET /console | Staff web, E/A | → Console shell, workstation picker and authorized selection. |
-| GET /console/workstations | Staff web, E/A | → Workstations with online/stale/offline and current session authority. |
-| POST /console/workstations | Staff web, A | Name → workstation ULID. |
-| POST /console/workstations/{id}/pairings | Staff web, A | → One 8-character pairing code, 10-minute expiry. |
-| DELETE /console/workstations/{id}/pairing | Staff web, A | → Device token revoked and audited. |
-| POST /console/workstations/{id}/sessions | Staff web, E/A, idle workstation | → New active session with incremented generation. |
-| POST /console/workstations/{id}/takeover | Staff web, A | Reason and expected revision → end previous/start new session, or conflict. |
-| GET /console/sessions | Staff web, E own; A all | Filters/pagination → session history. |
-| GET /console/sessions/{id} | Staff web, E own; A all | → Authorized session/history page or snapshot (Q2). |
-| GET /console/sessions/{id}/state | Staff web, E own; A all | If-None-Match/revision → revisioned snapshot or 304. |
-| GET /console/sessions/{id}/draft | Staff web, E own; A all | → Screen ID, draft_seq and current draft snapshot. |
-| POST /console/sessions/{id}/screen | Staff web, E own; A under intervention rules | expected_revision, type, payload → new screen ULID, empty draft/response and bumped revision. |
-| POST /console/sessions/{id}/end | Staff web, E own; A others with reason | Expected revision and reason when required → session end, generation increment and welcome. |
-| POST /console/sessions/{id}/reset | Staff web, E own; A under intervention rules | Expected revision → reset kiosk. Distinction from end/welcome open (Q1). |
-| POST /console/sessions/{id}/registrations | Staff web, E own; A successor after a completed registration | Expected revision and optional previous completed registration ULID → collecting registration and guided screen. |
-| POST /console/registrations/{id}/transition | Staff web, authorized session | Expected revision, action and note/reason as required → authorized state under §4.4. Includes request correction, approve, present document, complete and cancel. |
-| POST /console/registrations/{id}/resume | Staff web, authorized active session | Expected revision → original guided state with fresh screen_id, clears paused. |
-| POST /console/registrations/{id}/documents | Staff web, authorized session, confirmed registration | Expected revision, confirmed submission version, Idempotency-Key (Q6) → immutable reviewed PDF hash and version. |
-| GET /console/registrations/{id}/documents | Staff web, E own; A all | → Document versions and evidence metadata including signed superseded artifacts. |
-| GET /console/documents/{id}/files/{slot} | Staff web, E own; A all, parent registration | Slot reviewed PDF, signed derivative or evidence → authorized file. No signature mutation. |
-| GET, POST /console/external-apps | Staff web, E/A read; A create | GET configured applications; POST key, labels, URL, origin, mode/status/note → application. |
-| PATCH /console/external-apps/{key} | Staff web, A | Edits → configured app. Live secrets and hosts remain local config. |
-| POST /console/sessions/{id}/external-completion | Staff web, E own; A under intervention rules | Screen ID, expected revision and manual completion → authorized audited snapshot. |
+| cc.member.acknowledge | 我已核对上述支票登记信息及照片，并确认提交。 | I reviewed the check registration details and photos above and confirm this submission. |
+| cc.staff.attest | 我确认已按所示信息登记此支票。 | I attest that I recorded this check using the information shown. |
+| sd.registration.sign | 我已阅读所示文件，同意其内容并在此签名。 | I have read the displayed document, agree to its contents and sign it here. |
 
-### Kiosk and external form
+- The review reads the exact grant version. It returns a MemberAck and digest. Submit checks the revision, rebuilds the same review with the exact current slots/labels, compares a constant-time digest, and rejects missing photos. Persist the validated canonical payload bytes, digest and separate image hashes. A staff attestation stores its own typed canonical payload and digest, server time and staff identity, with null signature. The `acknowledgment` download contains the exact UTF-8 evidence payload, so its SHA-256 equals review_digest for either evidence kind.
+- Collector file slots are `front`, `back`, `signature`, `acknowledgment`. Authorized direct photo lookup selects the version's active slot; a hash query may select a superseded upload on that same version and side. Evidence selects only that version's corresponding evidence. Photo MIME is image/jpeg, signature image/png, acknowledgment application/json; charset=utf-8. No direct check file for a check in a submitted batch, including staff admins; use the authorized manifest tuple.
+- Checks page filters: `status,custody,verification,purpose_id,date_from,date_to,amount_min,amount_max,batch_id,q,source,possible_duplicate`. Dates/amounts are inclusive, amounts in integer cents, q (≤120) is a literal case-insensitive substring of member or payer name. Sort keys are `check_number,check_date,amount_cents,submitted_at,status,member_name,payer_name`; default check_number natural sort, nulls last. Counters are independent of filters: submitted and not_received; nonterminal received and unverified; nonterminal discrepancy; nonterminal unresolved duplicate; staff-created non-draft. Collector drawer orders versions descending, front then back in rendering. CheckHistory sorts `-seq` (also accepts seq) and joins private reason/affected-fields data to its sanitized audit event, ordered within the check. Append to check_events for finalized check mutations, with audit subject `check`; draft-only changes remain in audit and create no purge-blocking check_events.
+- Batch list filters: `status,location_id,date_from,date_to,q`. q searches code/title/heading; interval intersects check date range inclusively. Sort `title,code,status,amount_cents,submitted_at,created_at` default `-created_at` (ULID creation ordering). Secretary list is always submitted and calculates totals/date range from effective manifest. Admin purpose/location list sort defaults to sort/name respectively with `active` filter. Audit list filters `actor_type,action,subject_type,subject_public_id,from,to`, UTC inclusive. Sort `created_at` default descending, then descending internal event ID; never serialize that ID.
 
-| Method and path | Group / policy | Request → response |
+### CC manifest, amendment and downloads
+
+- Manifest is the complete typed object with `schema_version: 1`; include all nullable keys, original `amendments: []` and null base revision. Rows sorted by natural check number then ULID, seq starts at 1, photo keys front/back always present; both evidence payload and current display fields are frozen. Totals sum integer cents and include count/date range. Pending versions do not appear. Report SHA-256 describes the persisted PDF; the manifest SHA-256 is the printable checksum. Keep manifest bytes and PDF path immutable once the original is submitted. Purpose/category renames never change any already-published report.
+- An amendment carries 1–100 unique check/field deltas from the allowlist in AmendmentPublish. Deltas are sorted by row seq then field in code-point order before applying; repeated check/field pairs and no-op changes are rejected. `before` must match the selected latest published manifest's typed data (canonical equality) and `after` must validate for that field. Resolve a purpose choice to a frozen purpose snapshot with both labels. Allow amount or purpose corrections only for a recording error and document the reason. Original evidence stays byte-identical. Compute divergence against the evidence payload's amount and purpose tuple; show `更正后金额/用途与信众签名确认内容不同（管理员更正）` on divergent rows. Recompute totals; keep check number order and evidence/slot hashes. Store the new revision's deltas in the SQL ledger, and include the base manifest's cumulative deltas plus the new ordered deltas in the new manifest. New paper handover may proceed without renewed member evidence.
+- Candidate rendering may read the expected base outside the lock. At commit, reread latest published revision (valid original or amended, whether handed over or pending), validate expected base and exact before values, allocate `MAX(report_revision)+1` including invalidated originals, and verify the rendered candidate still matches. Write deltas first, then amended report, audit and idempotency outcome. On mismatch, E-REPORT-REVISION with AmendmentConflict and no publication. For prepare/reopen/submit/handover report selection failures use authorized BatchRevisionConflict. Derive current valid original, latest publication and effective revision by query; no mutable batch report counter. Initial and amended confirmation both record the server-rendered zh/en text with selected paper revision, actor and timestamp. Chinese confirmation is `我已将支票原件及签名报表移交总秘书处`; English is `I handed the original checks and signed report to the secretary.`
+
+| Access | C | A | S |
+|---|---|---|---|
+| Open batch and prepared batch pages; valid prepared report exports | Yes | Yes | 404 |
+| Submitted original and all published amended revisions, view/exports and exact manifest files | Yes | Yes | Yes |
+| Pending amendment label | 待移交的更正版 | 待移交的更正版 | 待移交的更正版 |
+| Invalidated original report history metadata | Yes | Yes | See §11 |
+| Invalidated original report exports (explicit historical selection) | Yes | Yes | See §11 |
+| Publish amendment | 403 | Yes | 403 |
+| File amended handover | Yes | 403 | 403 |
+
+Secretary defaults to highest handed-over revision and may explicitly select any published pending amended revision and download it; display the pending marker in its UI and print HTML. A frozen amended PDF always displays `更正版`; handover doesn't regenerate it. A lower revision handover after a higher one was handed over is forbidden. When an authorized collector or admin selects an invalidated revision, label the UI and print HTML `已失效`; serve the original stored PDF bytes for audit. Direct report/file requests for invisible resources use 404. Use effective revision for secretary summary even when a newer pending revision exists.
+
+| File | Attachment/template name | MIME |
 |---|---|---|
-| GET /kiosk | Kiosk web, pairing or paired shell | → Shell without visitor data in Inertia props or storage. |
-| POST /kiosk/pair | Kiosk web, valid unconsumed code | Pairing code → atomic one-time consume/token rotation, device cookie, session-free welcome. |
-| GET /kiosk/state | Kiosk web, paired device | If-None-Match → 304 or active snapshot; idle returns generation/welcome, no-store. ETag includes workstation identity, generation and revision (0 when idle). |
-| PUT /kiosk/screens/{screen_id}/draft | Kiosk web, current active screen with no response | seq, values → latest draft_seq, no revision bump. Non-current screen → 409. |
-| POST /kiosk/screens/{screen_id}/response | Kiosk web, paired/current active screen and matching state | Idempotency-Key plus validated response → response/revision or 409. Sign response includes document ULID/hash, drawn PNG and explicit intent. |
-| GET /kiosk/documents/{id}/files/{slot} *(proposal)* | Kiosk web, paired device, active generation and current screen grant | Generation and file slot → authorized private file including Range, no-store. |
-| POST /kiosk/screens/{screen_id}/external-launch *(proposal)* | Kiosk web, paired/current external screen | → Single-use launch state/URL, or return-pending after restart. |
-| GET /mock-form *(proposal)* | Separate mock origin | → Fictional local form for iframe isolation. |
+| Print | browser page, title `batch-{public_id}-r{revision}` | text/html; charset=utf-8 |
+| PDF | `batch-{public_id}-r{revision}.pdf` | application/pdf |
+| XLSX | `batch-{public_id}-r{revision}.xlsx` | application/vnd.openxmlformats-officedocument.spreadsheetml.sheet |
+| Archive | `batch-{public_id}-r{revision}.zip` | application/zip |
+| Row file | `{check_public_id}-{slot}.{jpg|png|json}` | as defined by slot |
 
-## Migration ownership
+PDF/HTML follow Design System §9 and report in Chinese. ZIP is private, authorized, audited, built in temporary storage, streamed, and removed when closed or on failure. Include `report.pdf`, `records.xlsx`, exact `manifest.json`, `images/{check_public_id}/{front|back}.jpg`, `signatures/{check_public_id}.png`, `acknowledgments/{check_public_id}.json` when applicable, and `files.sha256`. Include existing slots only. Hash file uses lower hex, two spaces, relative path and LF, sorted by path and excluding itself. No filesystem paths or user input in entry names. All protected row-file retrieval matches `(batch, report_revision, check_public_id, slot, sha256)` and check_version from the manifest.
 
-Names below are logical migration units. Final timestamps and cross-slice prerequisites must be fixed at review (Q5). Each app owns an independent database. Every foreign key into a submitted Check Collect record is restrictive.
+XLSX sheets `支票记录` and `元数据`. First sheet row 1 frozen; columns and types:
 
-| App / owning slice | Migration | Columns and invariants |
+| Column | Heading | Cell type |
 |---|---|---|
-| Both / M1 | Users and sessions | Laravel accounts, password reset token storage and sessions. No public reset, registration, passkey or two-factor routes. |
-| Both / M1 | User public IDs | Unique staff ULID for client props and signed verification links. Backfill existing staff. |
-| Both / M1 | Staff roles | Constrained role column (SD employee/admin, CC collector/secretary/admin). |
-| Both / M1 | Cache | Laravel cache/cache_locks, including staff throttles. |
-| Both / M1 | Idempotency | The security-tables migration owns principal_type, principal_id, action, resource_public_id, key, request_fingerprint, nullable response and created_at/expires_at. A null response marks a pending reservation. Unique (scope, key). |
-| Both / M1 | Audit | Actor type/id, action, subject type/public ID, allowlisted changes JSON, reason, request ID, timestamp. Abort update and delete. |
-| CC / M2 domain | Locations | Public ULID, name, unique random 10-character slug, active/front_required/back_required. |
-| CC / M2 domain | Purpose categories | Bilingual labels, active, sort. |
-| CC / M2 domain | Batches | Public ULID, code, title, report_heading, notes, location FK, status, revision, report_revision, prepared_at, submitted_at/by, submitted_report_revision. |
-| CC / M2 domain | Checks | Public ULID, location, source, creator, digital status, custody and verification/verification_note. Member/payer/contact, string check number and its sort key, check date, integer cents, purpose/custom purpose, notes/staff notes. Nullable indexed batch FK, unique nullable replaces_check_id, duplicate linkage and dismissed_by. Side requirements snapshot, current version/evidence, submitted and accepted timestamps/by, revision. |
-| CC / M2 domain | Check versions | Check, version, material/non-material JSON, pending/current/superseded, creator type/id and timestamp. Candidate unique (check_id, version). |
-| CC / M2 domain | Check images | Check and check_version, side, private path, SHA-256, MIME, width/height/bytes, pending/current/superseded, uploader type/id and timestamp. |
-| CC / M2 domain | Evidence | Check and version, member_ack/staff_attestation, review_digest, canonical payload, signature path/SHA-256, intent, signed_at, attested_by, superseded_at/reason. Checks link to current evidence. |
-| CC / M2 member | Member grants | Check, draft/receipt/correction/replacement kind, token hash, expiry, redemption/revocation timestamps and receipt lineage (Q7). |
-| CC / M2 batches | Batch reports | Batch, report_revision, original/amended kind, frozen manifest and hash, private PDF and hash, generated_at, invalidated_at/reason. Unique (batch_id, report_revision). |
-| CC / M2 batches | Batch amendments | Batch, check public ULID, field, before/after, reason, by/at. Insert-only. |
-| CC / M2 batches | Batch handovers | Batch, report_revision, submitted_by/at, confirmation text, selected revision. Insert-only, unique (batch_id, report_revision). |
-| CC / M2 batches | Submitted ownership triggers | Old and new ownership checks below. Install after creating all involved tables. |
-| SD / M3 core | Workstations | Public ULID, name, device token hash, paired_at, last_seen_at, session_generation and active session FK. Pairing data resides in workstation_pairings. |
-| SD / M3 core | Workstation pairings | Workstation FK, code hash, expires_at, consumed_at. Atomic one-use consume under a write transaction. |
-| SD / M3 core | Service sessions | Public ULID, workstation, generation, employee, active/ended, revision, screen/draft/response JSON, draft_seq, started_at, ended_at and end_reason. |
-| SD / M3 core | Session events | Session, seq, actor, type, allowlisted data JSON and timestamp. |
-| SD / M3 guided | Registrations | Public ULID, session, state, revision, paused, nullable previous_registration_id. Single open registration per session. |
-| SD / M3 guided | Registration submissions | Registration, version, immutable data JSON, submitted_at, review_status/note. Candidate unique (registration_id, version). |
-| SD / M3 guided | Agreement documents | Public ULID, registration, version, submission_version, prepared/superseded/signed/signed_superseded, reviewed and signed private paths/hashes, certificate JSON. |
-| SD / M3 guided | Signatures | Unique document reference, document SHA-256, private image path and SHA-256, intent, signed_at, workstation/session and UA hash. No reusable profile signature. |
-| SD / M3 external | External apps | Key, zh/en names, URL/origin, iframe/top_level, active/blocked, note. External launch consumption needs durable screen-scoped state (Q10). |
+| A | 序号 | Integer number |
+| B | 信众 | Explicit string |
+| C | 交款人 | Explicit string or blank (same as member if omitted in the manifest UI; leave XLSX blank) |
+| D | 支票号码 | Explicit string, preserve leading zeros |
+| E | 支票日期 | Excel date serial, yyyy-mm-dd |
+| F | 用途 | Explicit Chinese label string |
+| G | 金额 | Numeric amount_cents / 100, #,##0.00 |
+| H | 备注 | Explicit string or blank |
+| I | 更正说明 | Explicit localized divergence text or blank |
 
-Expired CC draft purge order is idempotency → grants → images and their files → versions → evidence → check. Finalized records retain historical evidence. Final-file artifact publication follows §12.1 (generate in private temp, hash, move into a unique final path, then commit conditional transitions, audit, references and idempotency together).
+Set every user text cell explicitly to string, including values beginning with formula characters. Auto-size columns. After the last row place `合计` in F, SUM over G's data rows in G and app total in H (numeric), and row count in A. Metadata consists of key/value rows in order `batch_public_id, report_revision, generated_at, manifest_sha256, pdf_sha256` (revision numeric; remaining values text). No images in XLSX.
 
-## SQLite trigger SQL
+### SD registration, documents and external apps
 
-The release migration creates these triggers after their tables. An UPDATE of an existing row checks old ownership even when batch_id or check_id changes. An incoming association checks new ownership even if the previous association was empty or open. INSERT of a new amended report and handover remains possible under the respective application policy. Tests must exercise both permitted and rejected direct writes on file-backed SQLite.
+- Registration requires name (≤120), phone (7–25 characters from digits, spaces and `+()-.`, at least seven digits), preferred_language, and consent_registration=true. consent_contact is an explicit boolean. Optional email (valid syntax ≤254), address (≤240), and emergency_contact (both name and phone if supplied). All display and submission keys use RegistrationFields; draft uses the same keys with nullable values. No automatic member lookup. Correction note/reason ≤500; manual heading ≤120 per language, body ≤2000, waiting message ≤240. Workstation name ≤120. Agreements use all AgreementVariables in that fixed form order, then registration ID, submission version and prepared time, with null rendered as an empty line marker. Escape values as text, select template locale by preferred_language, use the shared font and original PDF renderer. `manual_assets` is seeded with fictional approved images/PDFs selectable from ConsolePage; it has no upload route.
+- Staff guided file slots: reviewed_pdf, signed_pdf (application/pdf), certificate (application/json), signature (image/png), using filenames `agreement-{document_public_id}-{slot}.{pdf|json|png}`. Kiosk grants contain `documents: [document_public_id]` and the typed reference; slot is reviewed_pdf for the reviewed or seeded PDF, image for a seeded image, never another slot. Manual selection can reference only an approved seeded asset. Sign response supplies the reviewed document ID/hash and decoded PNG, and binds to current registration, session, generation and reviewed version. Certificate snapshots the exact typed values, including signed_at server UTC, two intent texts, decoded signature hash and hash of the request User-Agent (empty string if absent). Store raw ink bytes privately after PNG validation. Use the reviewed artifact unchanged plus the certificate and append a certificate page containing the image to make the derivative; use the M1-qualified importer and Architecture §12.4 pixel/text equivalence test.
+- Staff session list filters `workstation_id,status,started_from,started_to`, sort `started_at,ended_at,status`, default `-started_at`; E sees own. Session detail page has authorized state, timeline page with `sort=seq|-seq` default `-seq` and `filter[type]` using the SessionEvent discriminators, plus all document summaries, including superseded (most recent first). Assign event seq as previous max+1 under lock, per session. Event data is precisely the typed allowlist. A current or most recently completed registration is included in staff state, and timeline plus documents preserves prior registrations. Strip raw signature from responses before any DTO persistence. Mirror reads ViewScreen's mirror variant with draft/response; it reuses read-only renderers, intercepts links and does not start iframe or top-level navigation.
+- External app keys match `[a-z][a-z0-9-]{0,39}`; labels ≤120, note ≤500. Editable URLs are absolute http(s) without userinfo, max 2048, with no fragments. Require HTTPS except the configured local mock origin. Compute the normalized origin (scheme, lower-case ASCII host and normalized port) from the URL and compare with the registered app origin and the exact `TDS_KIOSK_FRAME_ORIGINS` list. Apply both allowlists at create/edit, presentation and launch including top-level launches. Administrators update configurable app fields via the admin page, which rejects origin mismatches; it renders no live URL. The live `chmeetings-test` URL resolves exclusively from `TDS_CHMEETINGS_URL`, with the fixed app origin `https://app.chmeetings.com` before the environment allowlist check; DB URL/origin are null and the live app is iframe-only. Always display `演示用途：请勿提交` (en `Demo only. Do not submit.`). Show external completion on the mock on port 8112, using a separate origin. Never inspect iframe content or submit/automate a third-party form. Only `mock-form` supports the console completion action in the demo.
+- On external presentation, derive payload names/mode/banner server-side, set `screen.launch_consumed_at=null` in persisted screen JSON, and also initialize `return_requested_at` and `external_completed_at` there to null. These timestamps stay server-side; serialize phase and return_requested for the kiosk. Authorize launch for the caller's current external screen only. In Tx::write set consumed time conditionally from null, bump session revision and add external.launched. Return URL only once. Subsequent launch for same screen with current revision returns explicit `result: return_pending` and no URL; after reload show return-pending even if the earlier launch response was lost. A running iframe is retained in kiosk memory for that same screen until staff switches it. Its sandbox is `allow-forms allow-scripts allow-same-origin`, with origin allowlisted by CSP, no top navigation or popups. Return request appends external.return_requested once and bumps revision; repeats at current revision return current state. Staff presents the next screen (the request itself leaves the screen unchanged). Completion is an independent idempotent event for the current launched mock screen at expected revision, recorded via external_completed_at. Top-level return uses Veyon **Start application / 启动应用程序** → `kiosk-return` (or watchdog); kiosk reload recovers the stored return-pending state. A fresh staff presentation mints a new screen and launch allowance.
 
-```sql
-CREATE TRIGGER audit_events_no_update
-BEFORE UPDATE ON audit_events
-BEGIN
-    SELECT RAISE(ABORT, 'audit events are append-only');
-END;
 
-CREATE TRIGGER audit_events_no_replace
-BEFORE INSERT ON audit_events
-WHEN EXISTS (SELECT 1 FROM audit_events WHERE id = NEW.id)
-BEGIN
-    SELECT RAISE(ABORT, 'audit events are append-only');
-END;
+## 8. Canonical JSON and vectors
 
-CREATE TRIGGER audit_events_no_delete
-BEFORE DELETE ON audit_events
-BEGIN
-    SELECT RAISE(ABORT, 'audit events are append-only');
-END;
+Strictly parse and validate the input tree. Reject invalid UTF-8, unpaired surrogates, duplicate keys, floats and integers outside ±9007199254740991. Preserve strings, explicit nulls, array order and the distinction between empty object and list. Recursively sort keys by Unicode code point (unsigned UTF-8 byte order for valid scalar values), including numeric-looking string keys. Emit integers in decimal without insignificant zeros (negative zero becomes 0), standard lowercase JSON literals and no insignificant whitespace or BOM. Emit Unicode and slash literally. Escape quotes, backslash and C0 controls only, with standard short escapes and lowercase hex otherwise. Do not normalize Unicode. Hash the exact validated UTF-8 bytes with SHA-256, lowercase hex. M1 CanonicalJson must enforce safe integer bounds; validate raw JSON before a parser can collapse duplicate keys.
 
--- Check Collect only.
-CREATE TRIGGER checks_submitted_no_update
-BEFORE UPDATE ON checks
-WHEN EXISTS (
-    SELECT 1 FROM batches b WHERE b.id = OLD.batch_id AND b.status = 'submitted'
-)
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER checks_submitted_no_delete
-BEFORE DELETE ON checks
-WHEN EXISTS (
-    SELECT 1 FROM batches b WHERE b.id = OLD.batch_id AND b.status = 'submitted'
-)
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER checks_submitted_no_attach_insert
-BEFORE INSERT ON checks
-WHEN EXISTS (
-    SELECT 1 FROM batches b WHERE b.id = NEW.batch_id AND b.status = 'submitted'
-)
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER checks_submitted_no_attach_update
-BEFORE UPDATE OF batch_id ON checks
-WHEN EXISTS (
-    SELECT 1 FROM batches b WHERE b.id = NEW.batch_id AND b.status = 'submitted'
-)
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER check_versions_submitted_no_update
-BEFORE UPDATE ON check_versions
-WHEN EXISTS (
-    SELECT 1 FROM checks c JOIN batches b ON b.id = c.batch_id
-    WHERE c.id = OLD.check_id AND b.status = 'submitted'
-)
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER check_versions_submitted_no_delete
-BEFORE DELETE ON check_versions
-WHEN EXISTS (
-    SELECT 1 FROM checks c JOIN batches b ON b.id = c.batch_id
-    WHERE c.id = OLD.check_id AND b.status = 'submitted'
-)
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER check_versions_submitted_no_attach_insert
-BEFORE INSERT ON check_versions
-WHEN EXISTS (
-    SELECT 1 FROM checks c JOIN batches b ON b.id = c.batch_id
-    WHERE c.id = NEW.check_id AND b.status = 'submitted'
-)
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER check_versions_submitted_no_attach_update
-BEFORE UPDATE ON check_versions
-WHEN EXISTS (
-    SELECT 1 FROM checks c JOIN batches b ON b.id = c.batch_id
-    WHERE c.id = NEW.check_id AND b.status = 'submitted'
-)
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER check_images_submitted_no_update
-BEFORE UPDATE ON check_images
-WHEN EXISTS (
-    SELECT 1 FROM checks c JOIN batches b ON b.id = c.batch_id
-    WHERE c.id = OLD.check_id AND b.status = 'submitted'
-)
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER check_images_submitted_no_delete
-BEFORE DELETE ON check_images
-WHEN EXISTS (
-    SELECT 1 FROM checks c JOIN batches b ON b.id = c.batch_id
-    WHERE c.id = OLD.check_id AND b.status = 'submitted'
-)
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER check_images_submitted_no_attach_insert
-BEFORE INSERT ON check_images
-WHEN EXISTS (
-    SELECT 1 FROM checks c JOIN batches b ON b.id = c.batch_id
-    WHERE c.id = NEW.check_id AND b.status = 'submitted'
-)
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER check_images_submitted_no_attach_update
-BEFORE UPDATE ON check_images
-WHEN EXISTS (
-    SELECT 1 FROM checks c JOIN batches b ON b.id = c.batch_id
-    WHERE c.id = NEW.check_id AND b.status = 'submitted'
-)
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER evidence_submitted_no_update
-BEFORE UPDATE ON evidence
-WHEN EXISTS (
-    SELECT 1 FROM checks c JOIN batches b ON b.id = c.batch_id
-    WHERE c.id = OLD.check_id AND b.status = 'submitted'
-)
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER evidence_submitted_no_delete
-BEFORE DELETE ON evidence
-WHEN EXISTS (
-    SELECT 1 FROM checks c JOIN batches b ON b.id = c.batch_id
-    WHERE c.id = OLD.check_id AND b.status = 'submitted'
-)
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER evidence_submitted_no_attach_insert
-BEFORE INSERT ON evidence
-WHEN EXISTS (
-    SELECT 1 FROM checks c JOIN batches b ON b.id = c.batch_id
-    WHERE c.id = NEW.check_id AND b.status = 'submitted'
-)
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER evidence_submitted_no_attach_update
-BEFORE UPDATE ON evidence
-WHEN EXISTS (
-    SELECT 1 FROM checks c JOIN batches b ON b.id = c.batch_id
-    WHERE c.id = NEW.check_id AND b.status = 'submitted'
-)
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER batches_submitted_no_update
-BEFORE UPDATE ON batches
-WHEN OLD.status = 'submitted'
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER batches_submitted_no_delete
-BEFORE DELETE ON batches
-WHEN OLD.status = 'submitted'
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER batch_reports_submitted_no_update
-BEFORE UPDATE ON batch_reports
-WHEN EXISTS (
-    SELECT 1 FROM batches b WHERE b.id = OLD.batch_id AND b.status = 'submitted'
-)
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER batch_reports_submitted_no_delete
-BEFORE DELETE ON batch_reports
-WHEN EXISTS (
-    SELECT 1 FROM batches b WHERE b.id = OLD.batch_id AND b.status = 'submitted'
-)
-BEGIN
-    SELECT RAISE(ABORT, 'submitted_batch_immutable');
-END;
-
-CREATE TRIGGER batch_amendments_no_update
-BEFORE UPDATE ON batch_amendments
-BEGIN
-    SELECT RAISE(ABORT, 'batch_amendments_append_only');
-END;
-
-CREATE TRIGGER batch_amendments_no_delete
-BEFORE DELETE ON batch_amendments
-BEGIN
-    SELECT RAISE(ABORT, 'batch_amendments_append_only');
-END;
-
-CREATE TRIGGER batch_handovers_no_update
-BEFORE UPDATE ON batch_handovers
-BEGIN
-    SELECT RAISE(ABORT, 'batch_handovers_append_only');
-END;
-
-CREATE TRIGGER batch_handovers_no_delete
-BEFORE DELETE ON batch_handovers
-BEGIN
-    SELECT RAISE(ABORT, 'batch_handovers_append_only');
-END;
-
-```
-
-## Canonical JSON and digests
-
-§5.6 requires UTF-8 JSON with sorted keys, integers only, and no insignificant whitespace. The details below are proposed for review under Q6.
-
-1. Start with a typed JSON tree. Reject invalid UTF-8, duplicate object keys, floats, and integers outside the interoperable safe range (−9007199254740991 to 9007199254740991). Preserve strings as strings, including check numbers, and preserve the distinction between empty objects and empty arrays. Validate against the relevant DTO before encoding.
-2. Keep array order. Sort each object's keys by unsigned UTF-8 byte order recursively. Do not case-fold or Unicode-normalize keys or values. Normalize an integer zero to 0 and emit all integers in base 10, with a leading minus only for negatives.
-3. Serialize without spaces or a BOM. Emit true, false and null as JSON literals. Emit UTF-8 characters and slashes directly. Escape double quotes, backslashes and JSON control characters only, using the short escapes where defined and lowercase hexadecimal otherwise.
-4. Hash the exact serialized bytes using SHA-256 and encode the digest as lowercase hex. Preserve manifest row order from check_number_sort and then public ULID. Use exact manifest bytes for the manifest hash and exact review display payload bytes for review_digest.
+For JSON fingerprints use the validated DTO with signature_png replaced by signature_sha256 of the **decoded signature bytes**. For multipart use `{fields,files}`, with typed non-file fields and one `{field,sha256,size}` object per raw file part. Sort by field (code point), then hash, then integer size, preserving duplicates. Reject malformed base64 before hashing. No credential bytes, filenames, multipart headers or boundaries enter the fingerprint. Persist exact canonical bytes, and avoid DB JSON reserialization before hashing.
 
 | Input JSON | Canonical UTF-8 JSON | SHA-256 |
 |---|---|---|
@@ -449,215 +390,83 @@ END;
 | {"z":[3,{"b":true,"a":null}],"a":{},"m":[]} | {"a":{},"m":[],"z":[3,{"a":null,"b":true}]} | 871f26405ca4f27f481e9a064019d69c5d82668d268144dcfb5c04168549d95f |
 | {"中文":"演示\n签名/证据","A":-1,"a":0} | {"A":-1,"a":0,"中文":"演示\n签名/证据"} | 8456e9f2dbdc396571087088b74bcd7ad736967afd785d1dc1b794c1bcf0be23 |
 
-The batch manifest has batch, rows, totals and amendments (for amended reports). Batch display fields are public_id, code, title, report_heading, notes, location, report_revision and kind. Rows have seq, check public_id, member_name, payer_name, string check_number, check_date, amount_cents, purpose_label_zh, purpose_label_en, custom_purpose and notes. Freeze evidence ID/type, review_digest and canonical acknowledgment payload, both photo slots with their hashes and the signature slot/hash. Totals carry count, amount_cents, date_from and date_to. The secretary selects a revision. Read and download from that revision's manifest. At formal submit, compare the stored manifest hash and keep the selected revision in an immutable handover row.
+## 9. Member grants, idempotency and leases
 
-### Idempotency scopes
+### Member credentials
 
-Scope is (principal type, stable principal ID, action, resource public ULID). Its key is unique for 24 hours. Reserve in a short BEGIN IMMEDIATE transaction before rendering. Reauthorize completed replays, return the same stored response for the same fingerprint, and reject the same key in the same scope with a different fingerprint with 422. Transition, audit and completed result commit together. M1 pending matches return 409 with Retry-After: 1. Review the action labels and reservation recovery in Q6–Q8.
+Issue separate link and cookie credentials, using a 256-bit random base64url value without padding for each draft, correction/replacement link and redeemed cookie. Store only SHA-256. Cookie grants expire 24 h from issuance. A correction or replacement link is valid for 24 h and burns atomically at redemption. Require credential=link, redeemed_at null, not revoked, unexpired, applicable kind and bound version. The cookie row inherits that link's lineage and exact check/version. A draft, correction link or replacement link starts a fresh lineage. GET /s/c/{token} has no side effects. POST redemption takes the body token only, revokes other lineages of that check including replay access, and sets the scoped cookie and 303 /s/fix. All other member grant operations take credentials from the cookie only.
 
-| Operation | Principal type and ID | Action and resource |
-|---|---|---|
-| CC member submit / correction submit | Member grant lineage, including the matching receipt replay grant | member.submit, check ULID. Check/version distinction for a new correction grant is open (Q7). |
-| SD kiosk response including guided signature | Workstation device principal | kiosk.response, current screen ULID. Signature additionally unique by document version. |
-| CC batch prepare *(proposal)* | Staff account | batch.prepare, batch ULID. |
-| CC batch submit or amended handover *(proposal)* | Staff account | batch.submit or batch.handover, batch ULID. One handover per report revision regardless of key. |
-| CC amendment publication *(proposal)* | Admin account | batch.amend, batch ULID. |
-| SD reviewed document prepare *(proposal)* | Staff account | registration.prepare_document, registration ULID. |
+Issue a correction link to the single pending version (create a copy under lock if absent), only for correction_required. Issue a replacement link to the current predecessor version while it requires replacement. /s/fix resolves either the correction form /s/drafts/{id} or replacement start POST /s/replacements/{id}/drafts from the redeemed grant alone. Start revalidates exact version, lifecycle and partial uniqueness under lock. An already-issued unexpired replacement link/cookie may redeem/start after eligible predecessor closure. Successful start consumes the replacement lineage, and creates a new version-1 draft and cookie with the predecessor's location and the location's current side requirements. A cancelled successor stops occupying the partial index. Starting another successor still needs an appropriate grant or applicable staff quick entry.
 
-## Shared TypeScript shapes for console, kiosk and mirror
+On successful submit/correction, change the submit credential to replay-only until 24 h after success (replay_until, even if the original edit TTL is earlier), and issue a receipt with the same lineage, immutable check/version and 24-hour expiry. The receipt returns only `{reference,instructions}` using the check ULID and localized equivalent of `已提交，请将支票原件投入收集箱。收集员核对后才算完成登记。`. Store only an outcome tag and receipt reference in the JSON outcome. A submitting or receipt cookie may replay only the original exact scope/key/fingerprint of a completed successful submit while its lineage is valid. Any other use of a replay-only submitting or receipt credential at the submit route returns 404. A later redemption revokes earlier lineage replay and receipts. A replay reissues receipt authority without extending the deadline. To reproduce the receipt cookie without storing it, derive a stable token using server-only per-app key material, HMAC-SHA-256 of domain prefix `tds-cc-receipt-v1:\n` followed by the canonical tuple [lineage_id, check_public_id, check_version], base64url without padding. Persist only token_hash. Key rotation invalidates old receipt credentials.
 
-These types describe the common envelope. Unknown screen-specific DTO fields remain open (Q9). A wire decimal string and an integer number of cents are distinct types. Runtime validation still enforces ULIDs, bounds, versions and discriminator-dependent structure.
+### Reservation and replay
 
-```ts
-type PublicId = string;
-type UtcTimestamp = string;
-type Sha256Hex = string;
-type Revision = number;
-type Sequence = number;
-type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
-type JsonObject = { [key: string]: JsonValue };
+Require `Idempotency-Key` with 16–64 characters in `[A-Za-z0-9_-]`; clients generate a ULID. Unique identity is principal_type, principal_id, action, resource_public_id, scope_version, key.
 
-type ScreenType =
-    | 'welcome'
-    | 'waiting'
-    | 'text'
-    | 'document'
-    | 'info_request'
-    | 'confirmation'
-    | 'signature'
-    | 'external_app'
-    | 'completion';
+| Action | Principal type / ID | Resource | scope_version |
+|---|---|---|---:|
+| member.submit | member / lineage ULID | check_public_id | immutable check_version |
+| batch.prepare, batch.submit, batch.amend | staff / staff ULID | batch public_id | 0 |
+| batch.handover | staff / staff ULID | batch public_id (authorize exact report in URL, include selected_revision in fingerprint) | 0 |
+| registration.prepare_document | staff / staff ULID | registration public_id | 0 |
+| kiosk.response | kiosk / workstation ULID | own current screen_id | current session generation |
 
-type ScreenOrigin = 'manual' | 'guided';
-type DocumentVersionRef = { document_public_id: PublicId; sha256: Sha256Hex };
-type SignaturePayload = DocumentVersionRef & { intent_text?: string };
+Validate input/fingerprint and authorize scope. Reserve in its own short Tx::write. Insert a pending row with a new random 256-bit attempt token (lowercase hex), locked_until=now+120 and expires_at=now+86400. A different fingerprint on an unexpired row returns E-IDEMP-MISMATCH (replay-only member credentials receive E-SCOPE). A matching live pending lease returns E-IDEMP-PENDING with Retry-After: 1. The client retries at most ten times with original key/body. Take over an expired lease on an unexpired pending row only with a conditional UPDATE matching row ID, previous owner token, fingerprint, response IS NULL and locked_until<=now. Rotate token and lock time. Remove expired rows under lock, taking care to allocate a new attempt token even if a row ID can be reused.
 
-// Document-grant casing, other per-screen fields and location of origin are Q9.
-type ScreenPayloads = {
-    [Kind in Exclude<ScreenType, 'signature'>]: JsonObject;
-} & { signature: SignaturePayload };
+IdempotencyReservation carries an ID and token for the owner, or a typed outcome and null token for replay. Render outside the write transaction. Finalize the hashed file before publication in a private attempt-unique directory; M1 PdfPublisher already uses distinct attempt directories. In the mutation transaction, recheck ID/token, unexpired lease/TTL, pending row, exact principal and target before applying any domain writes. Conditionally complete at the end with the same predicates, clearing owner/lock and setting expires_at to completion+24 h. A zero-row completion throws, rolling back transition, audit, artifact references and result. On failure release by ID/token and pending condition in a separate Tx::write. Cleanup affects only the losing attempt's unreferenced files, and is commit-aware. Commit-before-response failures replay or recover from current state. Reuse Tx and PdfPublisher and amend Idempotency and IdempotencyReservation in both apps.
 
-type Screen<Kind extends ScreenType = ScreenType> = {
-    [K in Kind]: {
-        screen_id: PublicId;
-        type: K;
-        payload: ScreenPayloads[K];
-        presented_at: UtcTimestamp;
-        origin?: ScreenOrigin;
-    };
-}[Kind];
+On replay re-authorize current principal, exact target and (for kiosk) the current generation and current screen before returning anything. A legitimate replay does not repeat the pre-transition guard already satisfied by the original success. Record 2xx, deterministic 422 and stale 409 outcomes (E-STALE-REVISION, E-STALE-SCREEN, E-REVIEW-STALE, E-REPORT-REVISION). Pre-reservation validation creates no row. 5xx and other transient/guard failures release. Store status plus typed result reference or error code/safe validation field identifiers, never cookies, headers, uploads or stale snapshots. Success references identify the immutable artifact or action result (report revision, document, screen response or receipt). Rebuild the authorized success DTO where needed from references. Rebuild the current action-specific snapshot for stale codes at replay time or deny under current policy. Encoded outcomes are limited to 65,536 bytes, using a reference if the wire result exceeds that limit.
 
-type WelcomeState = { generation: number; screen: Screen<'welcome'> };
+## 10. Slice ownership and verification
 
-type ActiveState = {
-    generation: number;
-    revision: Revision;
-    screen: Screen;
-    draft_seq: Sequence;
-    draft?: JsonObject | null;
-    response?: JsonObject | null;
-};
+| Owner | Surface |
+|---|---|
+| M1 foundation | Existing users, session/cache, audit, auth, timing, PDF and diagnostics. |
+| M2 domain and M3 core | Identical lease migration and helper amendment in their respective apps. |
+| M2 domain | All CC DDL, triggers, check/batch guards, purge, review/manifest helpers and demo fixture hooks. |
+| M2 member | Member pages/writes, version-bound credentials, review/signature, receipt/fix/replacement. |
+| M2 collector | Collector workspace, drawer, quick entry, photos, custody/verification and admin category/location/audit pages. |
+| M2 batches/exports/secretary | Batch, report, amendment and handover endpoints, manifest views and private downloads. |
+| M3 core | All SD DDL, station/pairing/session/poll/auth routes, state protocol, renderer interface and audit page. |
+| M3 guided/signing | Registration transitions, guided screens, agreements and signature/derivative workflows. |
+| M3 external/history/mirror | External app settings and launch/return, typed timeline and shared mirror. |
 
-type KioskState = WelcomeState | ActiveState;
-type DraftWrite = { seq: Sequence; values: JsonObject };
-type DraftSnapshot = { screen_id: PublicId; draft_seq: Sequence; draft: JsonObject | null };
+UI slices have no migration ownership. Run executable checks from repository root:
 
-type PresentScreen = {
-    [K in Exclude<ScreenType, 'signature'>]: {
-        expected_revision: Revision;
-        type: K;
-        payload: ScreenPayloads[K];
-    };
-}[Exclude<ScreenType, 'signature'>];
-
-type SignedResponse = DocumentVersionRef & { signature_png: string; intent: true };
-type WorkstationPresence = 'online' | 'stale' | 'offline';
-
-type RegistrationState =
-    | 'collecting'
-    | 'under_review'
-    | 'correction_requested'
-    | 'awaiting_confirmation'
-    | 'confirmed'
-    | 'agreement_prepared'
-    | 'document_review'
-    | 'awaiting_signature'
-    | 'signed'
-    | 'completed'
-    | 'cancelled';
-
-type MirrorState = { state: KioskState; draft?: DraftSnapshot };
+```text
+uv run --no-project python docs/project/contracts/verify.py
+npx -y -p typescript@5.9 tsc --noEmit --strict docs/project/contracts/contracts.ts
 ```
 
-Console and kiosk share renderer components with the mirror. The mirror is read-only. Kiosk snapshots stay in memory and carry no staff-only data. The kiosk uses a single in-flight poll, 750 ms cadence, 1–5 s error backoff and a blank overlay after 10 s without a successful poll. A fresh snapshot is required on generation change, BFCache restore and visibility return. The kiosk clears state, revokes blobs and destroys PDF.js documents when the visitor session changes.
+The harness uses independent file-backed SQLite databases, required M1 parent fixtures, the actual three SQL scripts, allowed and denied probes, and canonical vectors. Its additional fixture digests cover decoded signature bytes (`3e070a6234622ddc6b01f5346ac8fbb080a8c3be02c1bfde008756473077cf2b`) and sorted multipart with duplicate parts (`155809a7ed4a86154edf939268e6899a79967f3b24b808796e8c351a3527012b`). App slices still run their Pest/Larastan/Mago/oxlint/vue-tsc and Playwright policy, workflow, security and rendering tests.
 
-## Questions for root review
+## 11. Conflicts for root decision
 
-- **OPEN QUESTION Q1**. Which proposed route paths, methods and split between page and JSON routes should freeze? Confirm admin account provisioning, how kiosk reset differs from session end, draft URL shape and whether any admin capability needs a separate history/audit route.
-- **OPEN QUESTION Q2**. Specify error envelopes for validation, auth/resource denial, stale revisions/screen IDs and retryable reservation conflicts. Specify redirect, Inertia and JSON status contracts, pagination/filter keys and the grant-bound image/download error codes beyond those named in the architecture.
-- **OPEN QUESTION Q3**. §12.3 requires cancellation of a replacement-required predecessor when it was never received. §5.4 omits replacement_required from the cancellation transition. Confirm this transition and whether the flag may start a second successor if an earlier successor was cancelled.
-- **OPEN QUESTION Q4**. Confirm who files the amended handover, whether C can retrieve a submitted check file via a manifest slot, and which roles can see the contents of an amended report pending handover. §12.3 and §11 require explicit handover before S defaults to it.
-- **OPEN QUESTION Q5**. Confirm migration order and ownership for tables spanning multiple CC slices, and DB encodings for ULIDs, UTC, JSON, nullable snapshots and role data. Decide public identifiers for evidence and categories and whether ETags can use the workstation ULID to satisfy §3 while preserving the §12.4 shape. Confirm schema uniqueness for pending/current versions, reports, open registrations and active sessions. Include a direct INSERT OR REPLACE test for submitted rows and confirm whether every connection needs recursive_triggers for the chosen indexes.
-- **OPEN QUESTION Q6**. Freeze canonical encoding choices, inclusion/omission of null fields, numeric bound, decoded-payload handling and exact review DTO fields. Confirm proposed critical routes using Idempotency-Key, exact key syntax/length and fingerprint treatment for binary uploads (hash and slot versus canonical encoded bytes).
-- **OPEN QUESTION Q7**. Define grant lineage and principal identity after rotation and re-acknowledgment, correction and replacement expiry, and token-free receipt/correction URLs. Confirm whether redemption and successor creation share the same grant type and how to scope a second acknowledgment on the same check.
-- **OPEN QUESTION Q8**. Define the pending reservation response and bounded wait behavior, retry ownership after process failure or final-file cleanup, and which failure responses are stored. Confirm cookie/auth header precedence on a replay and response/body size limits.
-- **OPEN QUESTION Q9**. Freeze the per-screen payload and response schemas, intent text and document-grant encoding, staff versus kiosk state fields, conflict snapshot schema and where origin is serialized. Confirm whether manual interruption pauses correction_requested too, since its screen is another info_request.
-- **OPEN QUESTION Q10**. Specify durable storage for external-launch consumption and resume state, the origin and sandbox allowlist, external-app config editability versus local env, and the staff-triggered return event or support procedure. Confirm the kiosk binding for a token rotated mid-poll.
-- **OPEN QUESTION Q11**. Define when staged correction photos become visible to C, what nonmaterial edits are allowed before a version is promoted, and precise fields included in each display string, review digest and manifest. Confirm the order for purging versions versus evidence if a restrictive FK is chosen.
-- **OPEN QUESTION Q12**. Confirm how an amendment delta that affects the displayed amount/purpose interacts with immutable signed evidence and whether a revised physical handover can proceed without a new acknowledgment in each case.
+1. **Draft duplicate matching.** Architecture §12.3 says search checks that are not cancelled, including drafts. CR-08/R11 require purging expired drafts with restrictive FKs and submitted records frozen. Section 5 provisionally excludes draft candidates so purge cannot mutate submitted records. Options: ratify exclusion, or include drafts as transient advisories tracked by public ID outside the restrictive FK and define behavior on expiry.
+2. **Secretary access to invalidated originals.** Architecture §11 says the secretary sees every revision. CC-22 scopes the secretary to submitted records; an invalidated original may include checks removed before handover. Section 7 provisionally hides invalidated originals from the secretary. Options: ratify exclusion, show only invalidation metadata, or authorize the historical artifacts and any removed checks they include.
+3. **Inertia validation transport.** R2 requires standard 422 validation and redirect-back Inertia actions. Native Inertia form errors use redirects and the session error bag. Section 2 uses redirects for native Inertia form posts and 422 for JSON. If a literal 422 is required on page actions, use a JSON submit adapter for those forms.
 
+## 12. Change log and traceability
 
-## Root resolutions (2026-12-01) — binding; these answer Q1–Q12 and override the draft where they differ
-
-- **R1 (Q1) Routes**
-  - The proposed paths and methods are frozen as drafted. Rows marked *proposal* become binding.
-  - **Admin accounts:** provisioned by `DemoSeeder` and an artisan command `tds:user:create {email} {role}` that prints a one-time password. The POC has no user-management UI. Categories and locations (CC) and external apps (SD) do get admin pages.
-  - **Kiosk reset vs session end:**
-    - *End session* sets the session to `ended`, increments `session_generation`, and returns the kiosk to welcome.
-    - *Reset kiosk* also works with no active session: it increments `session_generation` (forcing every kiosk client to blank and refetch) and records a `session_event`/audit entry.
-  - The draft URL shape is frozen as drafted.
-  - Each app gets an admin-only, read-only `GET /admin/audit` (filterable list). No other history routes.
-- **R2 (Q2) Errors and listings**
-  - **JSON error envelope:** `{"error":{"code":"E-…","message":"<localized>","fields":{…}?,"snapshot":{…}?}}`.
-  - **Validation:** Laravel's standard 422 `{message, errors}` on both Inertia and JSON routes.
-  - **Status codes:**
-    - 401 unauthenticated;
-    - **404 for any resource outside the caller's scope** (kiosk, member grant, secretary, file routes), so the API never reveals whether something exists;
-    - 403 only for an authenticated staff role lacking a capability on a resource it may know about;
-    - 409 stale revision or `screen_id`, with `snapshot` set to the caller's current state;
-    - 409 + `Retry-After: 1` with `E-IDEMP-PENDING` for a pending reservation;
-    - 413 too large; 415 unsupported type; 429 rate limited.
-  - **Inertia page actions:** redirect back with flash messages.
-  - **Listings:** `page` and `per_page` (≤ 100), `sort=<field>|-<field>`, `filter[<key>]=<value>`.
-- **R3 (Q3) Replacement**
-  - `replacement_required → cancelled` is **allowed** when `custody ≠ received`. This adds a row to the §5.4 table.
-  - The uniqueness of `replaces_check_id` becomes a **partial unique index `WHERE status <> 'cancelled'`**. A new successor may be created only when the earlier one was cancelled.
-- **R4 (Q4) Amended reports**
-  - An **admin** creates the amendment.
-  - The **collector** files the `batch_handovers` row for the amended revision (they print, sign and hand it over).
-  - Collectors may retrieve files of submitted checks through manifest slots (read-only).
-  - A pending amended revision is visible to admin, collector **and** secretary. The secretary sees it labelled `待移交的更正版`, while the default view stays on the last effective revision until its handover row exists.
-- **R5 (Q5) Schema**
-  - **Migration ownership:** the CC *domain* step owns every CC domain table; the SD *core* step owns every SD table. UI slices add **no** migrations without root approval.
-  - **Encodings:**
-    - ULIDs as 26-char TEXT;
-    - timestamps as UTC TEXT `Y-m-d H:i:s` (Laravel default);
-    - JSON columns as TEXT with `CHECK (json_valid(col))`;
-    - roles and statuses as TEXT with CHECK constraints over the enum values.
-  - Evidence and purpose categories get ULID `public_id`. ETags use the workstation `public_id`, in the shape `W/"{ws_public_id}.{generation}.{revision}"`.
-  - **Uniqueness (partial unique indexes):**
-    - one `current` and at most one `pending` `check_version` per check;
-    - `batch_reports(batch_id, report_revision)`;
-    - one non-terminal registration per session;
-    - one `active` session per workstation.
-  - **Every connection sets `PRAGMA recursive_triggers = ON`,** so REPLACE-induced deletes fire the delete triggers. Add a direct `INSERT OR REPLACE` test proving submitted rows can't be replaced.
-- **R6 (Q6) Canonical JSON and idempotency keys**
-  - UTF-8; object keys sorted by Unicode code point; no insignificant whitespace; non-ASCII emitted literally; `/` not escaped; **integers only**, within ±2^53−1, with floats rejected.
-  - **Null fields are included** explicitly, never omitted, so the shape is stable.
-  - Binary data never appears inside canonical JSON. Files are referenced by `sha256`.
-  - The review DTO fields are frozen as drafted.
-  - `Idempotency-Key`: 16–64 characters of `[A-Za-z0-9_-]`. Clients send a ULID.
-  - **Multipart fingerprint:** canonical JSON of the non-file fields plus a sorted list `{field, sha256, size}` for each file.
-- **R7 (Q7) Member grants**
-  - Every grant has a `lineage_id` (ULID).
-    - A `draft` grant starts a lineage.
-    - A `receipt` grant inherits its submitting grant's lineage.
-    - `correction` and `replacement` grants start a new lineage that references the check.
-  - **Principal identity** for idempotency and authorization is the `lineage_id`, which stays stable across cookie rotation.
-  - All grants expire after 24 h.
-  - **Token-free URLs** after redemption: `/s/receipt` and `/s/fix`. The cookie identifies the grant.
-  - `correction` and `replacement` grants share the redemption endpoint, and `kind` selects the flow.
-  - A second acknowledgment on the same check is scoped by `(check_id, version)`. The idempotency scope includes the check version.
-- **R8 (Q8) Idempotency reservations**
-  - A pending reservation returns 409 + `Retry-After: 1`. The client retries at most 10 times.
-  - A reservation is **stale after 120 s** (`locked_until`). After that the next request with the same scope and key takes over.
-  - **Stored outcomes** are only 2xx responses and deterministic 4xx (409 stale, 422). 5xx and exceptions release the reservation without storing.
-  - A replay re-authenticates the caller. The stored response is returned only within the same scope.
-  - The stored body is ≤ 64 KB; larger responses store a redirect or reference.
-  - Final-file cleanup on failure belongs to the request that rendered the file. Orphans are reaped by purge or reset (§12.1).
-- **R9 (Q9) Screens**
-  - Per-screen payload and response schemas are frozen as the TS shapes in this document.
-  - The screen object carries `origin: 'guided' | 'manual'`.
-  - **Intent text:** a fixed i18n key, plus the rendered zh and en text snapshotted into the signature or response record.
-  - **Document grant:** the screen payload has `documents: [public_id]`.
-  - The kiosk state contains only `{generation, revision, screen, draft_seq}`: no employee notes, history or other sessions. Staff state is the superset.
-  - The conflict snapshot is the caller's own state shape.
-  - The **pause rule also applies to `correction_requested`**, since its screen is a kiosk-action `info_request`.
-- **R10 (Q10) External apps and kiosk binding**
-  - Launch consumption is stored as `screen.launch_consumed_at` in the session JSON. The resume state is derived from it.
-  - **A frame origin must appear in both** `external_apps.origin` and `TDS_KIOSK_FRAME_ORIGINS`.
-  - Admins may edit an external app's name, mode and status, and its URL only if the URL's origin is in the env allowlist.
-  - **Return paths:**
-    - The staff "返回服务台" action presents a new screen; in iframe mode the kiosk regains control at its next poll.
-    - `top_level` mode uses the documented Veyon procedure.
-  - A device token that rotates or is revoked mid-poll → 401 → the kiosk shows the `需要重新配对` screen.
-- **R11 (Q11) Corrections**
-  - Staged (pending) correction photos are visible to collectors immediately, labelled `待确认`. They never enter a manifest until promoted.
-  - **Non-material fields** (contact, notes, staff_notes) may be edited by collectors directly on the current version, audited, with no new version.
-  - Display strings and digest fields are frozen as drafted.
-  - **Purge order (corrects ARCHITECTURE §12.3):** idempotency keys → grants → image files and rows → **evidence → versions** → check. Evidence references versions.
-- **R12 (Q12) Amendments to signed values**
-  - Signed evidence is never altered.
-  - An amendment may correct amount or purpose only to fix a recording error. It needs an admin reason.
-  - The amended report flags each such row: `更正后金额/用途与信众签名确认内容不同（管理员更正）`.
-  - A revised physical handover may proceed **without** a new member acknowledgment. Obtaining a fresh acknowledgment for amount changes is recommended in the user guide but not enforced in the POC.
+| Review | Contract sections |
+|---|---|
+| CR-01 | §§3, 9 receipt/fix routing and grant authorization |
+| CR-02 | §§4, 9 immutable grant version and lineage replay |
+| CR-03 | §§4, 8–9 shared lease storage, fencing and authorized replay |
+| CR-04 | §§4, 10 ownership FKs, triggers and probes |
+| CR-05 | §4 reports and handover ownership |
+| CR-06 | §§4–5, 7 atomic submit, amendments and revision selection |
+| CR-07 | §§5–6 custody, replacement and mutation matrix |
+| CR-08 | §§4, 10 DDL, migration ownership, purge and reset |
+| CR-09 | §§7–8 acknowledgment, manifest, canonical fingerprints |
+| CR-10 | §§3, 5, 7 typed kiosk protocol and guided transitions |
+| CR-11 | §§2–3, 5 reset, stale isolation and file grants |
+| CR-12 | §§3, 7 launch/return, allowlists and live/mock separation |
+| CR-13 | §§3, 7 account CLI, audit pages and typed session detail |
+| R1, R2 | §§2–3 routes, errors and listings |
+| R3, R4 | §§4–5, 7 successor and pending amendment access |
+| R5, R6 | §§1, 4, 8 encodings, uniqueness and canonical bytes |
+| R7, R8 | §9 grants and reservations |
+| R9, R10 | §§5, 7 typed screens, pause and external apps |
+| R11, R12 | §§4, 6–7 purge, staged edits and signed evidence |
