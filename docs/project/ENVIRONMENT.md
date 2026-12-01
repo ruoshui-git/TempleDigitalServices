@@ -111,15 +111,17 @@ Lessons for future restarts:
 
 ## Host configuration applied for the demo (2026-12-01, owner-approved Q2, D-014)
 
+The earlier resource figures and repository visibility record the initial preflight. The repository subsequently became public under D-012. The Windows integration host now uses the approved 7 GiB / 8-processor WSL profile. The original and development profile backups remain in the Windows user directory. To restore the previous development profile, copy `%USERPROFILE%\.wslconfig.bak-dev-profile-10GB` to `%USERPROFILE%\.wslconfig`. The original pre-project file is `.wslconfig.bak-2026-12-01-before-tds` in the same directory. Coordinate with WSL users before running `wsl --shutdown`, then restart the distribution and its T3 backend as described above.
+
 | Change | State | Reversal |
 |---|---|---|
 | Demo runtime installed in `%LOCALAPPDATA%\TempleDigitalServices` (FrankenPHP 1.13.6 / PHP 8.5.13; private ACLs) | Done, seeded | Delete the folder after `Stop-Demo.ps1` (and untrust the CA first) |
-| Windows Firewall: 2 inbound rules, group `TDS-Demo-<root id>-8110` | **Applied.** Wi-Fi: Private, local `<HOST_WIFI_IP>`, remote its /24. Default Switch: Public, local gateway IP, remote its /20. TCP 8110/8111/8120/8121 only; program = the runtime's `frankenphp.exe` | `Start-Demo.ps1 -RemoveFirewall` (elevated) |
-| Local CA in `CurrentUser\Root` (`Caddy Local Authority - 2026 ECC Root`) | **Applied 2026-12-01** (owner confirmed the Windows dialog). Thumbprint `7878FA41…2DDC`, recorded in `trusted-ca.json`. Windows system-store HTTPS (no `--cacert`) returns 200 on loopback, Wi-Fi and Default Switch addresses | `Install-Runtime.ps1 -TrustLocalCA` with the owner present; `-Untrust` removes it |
+| Windows Firewall: 2 inbound rules, group `TDS-Demo-<root id>-8110` | **Applied.** Wi-Fi: Private, local `<HOST_WIFI_IP>`, remote its /24. Default Switch: Public, local gateway IP, remote its /20. TCP 8110/8111/8112/8120/8121 only; program = the runtime's `frankenphp.exe` | `Start-Demo.ps1 -RemoveFirewall` (elevated) |
+| Local CA in `CurrentUser\Root` (`Caddy Local Authority - 2026 ECC Root`) | **Applied 2026-12-01** (owner confirmed the Windows dialog). The local thumbprint is recorded in `trusted-ca.json`. Windows system-store HTTPS (no `--cacert`) returns 200 on loopback, Wi-Fi and Default Switch addresses | `Install-Runtime.ps1 -TrustLocalCA` with the owner present; `-UntrustLocalCA` removes it |
 
 Verification with the demo running:
 - Listeners bound only to 127.0.0.1, the Wi-Fi IP and the Default Switch IP. No `0.0.0.0`, no Caddy admin port 2019.
 - `/up` and `/s/` return 200 over HTTPS on both LAN IPs, validated against the local CA.
 - HTTP `:8120/s/` → 200; staff paths redirect (308/301) to HTTPS.
 - Note: Windows `curl` (Schannel) needs `--ssl-no-revoke` for a local CA, which has no revocation endpoint. Browsers don't hard-fail on this.
-- **Not yet verified:** access from another device (phone, kiosk VM) through the firewall.
+- The scoped runtime firewall rules also include the Service Desk mock HTTPS listener on port 8112. The Hyper-V guest reached both the Service Desk and mock HTTPS listeners. Physical phone and off-network verification remain open.

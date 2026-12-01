@@ -78,10 +78,12 @@ The three workers used `gpt-6.2-sol` with high reasoning effort. `integration/m4
 
 | Task | Windows assignment | Delegate task identifier | State |
 | --- | --- | --- | --- |
-| 6.5 | Root, kiosk and Veyon | Root | Verified VM creation, offline base checkpoint and Ubuntu boot. Guest, Veyon and live form acceptance in progress. |
+| 6.5 | Root, kiosk and Veyon | Root | Verified VM creation, offline base checkpoint and Ubuntu boot. Managed guest HTTPS, locked account, scoped firewall, and Windows live form view/return verified. Signed Chromium snap download blocked. See 7.7 for the separate diagnostic guest. |
 | 7.1 | Independent security and correctness review, ws3 | delegate-task:d9890ecf-6bba-4123-a6d4-ede9d478a739 | Completed at cf82344. Four findings assigned below. |
 | 7.2 | Independent UX and handover review, ws4 | delegate-task:ae5d3d4e-a657-4ea7-b14c-02364d51b2ac | Integrated aab86c8. Two UX findings assigned below. |
 | 7.3 | Check Collect evidence integrity, ws3 | delegate-task:d42f003c-aefb-4afd-900a-85ed31e57dce | Integrated 0730116. Windows Check Collect 167 tests / 6,060 assertions. |
 | 7.4 | Service Desk signing cleanup, ws1 | delegate-task:aeb7103b-7a4b-40fc-a99c-d1698c3aa294 | Integrated b3308f3. Windows 17 focused tests. Root WSL Service Desk 140 tests / 1,785 assertions. |
-| 7.5 | Agreement acknowledgment and draft expiry warning, ws4 | delegate-task:b4863a91-1c57-4bca-8597-7991d9322670 | Implementation and regression tests. |
+| 7.5 | Agreement acknowledgment and draft expiry warning, ws4 | delegate-task:b4863a91-1c57-4bca-8597-7991d9322670 | Integrated 2a80a3f at a9feac9. Both language paths and the expiry warning passed the browser regressions. |
 | 7.6 | Acceptance matrix evidence review, ws3 | delegate-task:5f6f3c9b-c62b-49ef-bd2d-223ccd07624b | Integrated 79dfb6a. Verified 76 requirement rows, 36 links and anchors, and 27 test references. |
+| 7.7 | Diagnostic Veyon acceptance | delegate-task:c2ff3bce-516d-4f84-ba6c-1703d6f4395f | Veyon 4.11.6 view/control, lock/unlock, CLI application launch, key denial and network scope verified on disposable X11. Original diagnostic VM restored and stopped. Managed-guest Chromium and the Master preset menu remain open. |
+| 7.8 | Root, release integration and validation | Root | WSL and native Windows each passed 307 Pest tests and 22 Playwright tests. Hosted CI passed all three jobs at caf10ef. PDF/XLSX/ZIP checked, 112 contract probes, 58 Windows safety checks and 30/30 parallel cold requests. Published fictional-data desktop tag; Chromium guest and physical checks recorded in the handoff. |

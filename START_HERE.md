@@ -24,6 +24,8 @@ For a rehearsal on one computer, run `.\tools\windows\Start-Demo.ps1 -LoopbackOn
 .\tools\windows\Start-Demo.ps1
 ```
 
+For the configured live ChMeetings view on the prepared host, run `$env:TDS_KIOSK_FRAME_ORIGINS = 'https://app.chmeetings.com'` in the same PowerShell window before starting. Keep the tenant form URL in the private Service Desk configuration. The local mock works with the default launcher settings. [External form procedure](docs/DEMO_GUIDE.md#configured-chmeetings-view)
+
 Start prints the interface links and opens the local `demo-launcher.html`. Use its member QR on the demo Wi-Fi. Use its kiosk link on a device that trusts the demo CA. Use the same `-DataRoot` throughout if you installed to a custom root. Port selection, LAN bindings, and CA and firewall removal are documented in the [Windows runtime guide](tools/windows/README.md).
 
 ## Open the interface for your role
@@ -60,6 +62,6 @@ To restore the starting state, reset and restart. Reset stops both apps, erases 
 
 For a loopback rehearsal under WSL, use `tools/dev/dev.sh --demo` after [setting up the development environment](docs/DEVELOPMENT.md#run-a-loopback-rehearsal). It prints the interface links and the path to the member QR SVG. Stop with Ctrl+C and run the same command again for fresh demo data. Use Windows for the LAN phone and kiosk VM setup.
 
-For kiosk and remote assistance setup, use the [Hyper-V kiosk and Veyon guide](docs/KIOSK_SETUP.md).
+For the verified desktop rehearsal, open the visitor kiosk in a separate browser profile on Windows and pair it from the administrator’s console. The dedicated Hyper-V guest booted and reached both trusted HTTPS services. Its Chromium installation stopped when the Snap Store download timed out. Veyon remote control and locking passed on a disposable Linux desktop. For guest recovery and the remaining Chromium and Veyon Master checks, see the [Hyper-V kiosk and Veyon guide](docs/KIOSK_SETUP.md).
 
 Before a handoff, review the [Test results](docs/TEST_RESULTS.md), [Known limitations](docs/KNOWN_LIMITATIONS.md), [Security notes](docs/SECURITY.md), [Acceptance criteria](docs/project/ACCEPTANCE_CRITERIA.md), and [Delivery checklist](docs/project/DELIVERY_CHECKLIST.md). Record owner decisions using [Requirements discovery](docs/REQUIREMENTS_DISCOVERY.md). Use [Production readiness](docs/PRODUCTION_READINESS.md) to track gates for any future deployment with real data.

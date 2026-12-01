@@ -3,22 +3,20 @@
 The project is complete only when every item below is satisfied, or explicitly documented as an external blocker. The final message to the owner must answer items 1–11 of part B.
 
 ## A. Completion criteria
-- [ ] Both applications are functional.
-- [ ] Both applications are independently runnable.
-- [ ] Mandatory POC features are implemented (see `ACCEPTANCE_CRITERIA.md`).
-- [ ] Significant security and correctness findings are resolved or explicitly documented (`REVIEW_FINDINGS.md`).
-- [ ] Automated acceptance tests have credible evidence (`TEST_RESULTS.md`).
-- [ ] Generated Excel and PDF files have actually been verified.
-- [ ] UI/UX consistency has been reviewed (independent UX review).
-- [ ] Linux kiosk and Veyon integration are tested where the infrastructure permits.
-- [ ] The general-secretary handover workflow works end to end.
-- [ ] The ChMeetings external-form demonstration works as far as the actual service permits (D-011: view-only live form, plus mock completion).
-- [ ] Fictional demonstration data can be restored (`Reset-DemoData.ps1`).
-- [ ] Startup and shutdown procedures work.
-- [ ] Git history is preserved.
-- [ ] A stable demo-ready release is tagged (`v0.1.0-demo`).
-- [ ] Usage and development documentation is complete.
-- [ ] Remaining production requirements and limitations are documented (`PRODUCTION_READINESS.md`, `KNOWN_LIMITATIONS.md`).
+
+| Delivery item | Evidence and disposition |
+| --- | --- |
+| Functionality and independent operation | Both seeded application journeys ran end to end. Each Windows app also served its HTTPS health and login pages with the other app stopped. |
+| Mandatory POC requirements | The [acceptance matrix](ACCEPTANCE_CRITERIA.md) tracks all 76 requirements with their verified scope and remaining checks. |
+| Security, correctness and UX review | Independent reviewers assessed both apps. The three Check Collect evidence fixes, Service Desk interrupted-signing cleanup, accessible agreement acknowledgment and draft expiry warning are integrated. Pointer-only signing has a documented POC limitation. [Review register](REVIEW_FINDINGS.md) |
+| Automated acceptance and downloaded files | [Test results](../TEST_RESULTS.md) record platform-specific results, rendered PDF text and pixels, spreadsheet row and total reconciliation, and ZIP manifest and file hashes. |
+| General secretary handover | The browser rehearsal verifies digital matching, batch revisions and authorized secretary downloads. Physical printing, signature and transfer of paper originals still require an operator. |
+| ChMeetings | Windows Chrome loaded the configured view-only form, displayed the local notice and returned to the service desk. The separate local mock covers completion. |
+| Kiosk and Veyon | The managed guest booted, trusted both local HTTPS services and enforced the account and firewall configuration. A disposable Linux desktop verified Veyon operations and denials. The signed Chromium download timed out, leaving dedicated guest browser acceptance open. [Guest acceptance record](../KIOSK_SETUP.md#host-rehearsal-on-2026-12-01) |
+| Reset, startup and shutdown | Windows install, reset, start and stop have operator and disposable acceptance coverage. The M5 operator refresh preserved the existing demo data. [Windows runtime](../../tools/windows/README.md) |
+| Operator and development documentation | [Start Here](../../START_HERE.md) links the role guide, timed demo workflows, test results and deployment limitations. [Development](../DEVELOPMENT.md) covers the WSL gates and [Environment](ENVIRONMENT.md) records host changes and reversal. |
+| Production and operator exceptions | Real phones and camera, physical touch/pen, paper printing and transfer, off-network reachability, end-to-end assistive technology and temple owner sign-off remain open. Use fictional data only. [Production readiness](../PRODUCTION_READINESS.md) |
+| Git history and release | The fast-forward preserves milestone and review history. `v0.1.0-demo` marks the verified fictional-data desktop demo. [Project state](PROJECT_STATE.md), [Tagged source](https://github.com/ruoshui-git/TempleDigitalServices/tree/v0.1.0-demo) |
 
 ## B. Final message to the owner must state
 1. Exactly how to start both applications.

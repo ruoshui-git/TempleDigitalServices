@@ -1,8 +1,8 @@
 # Production readiness
 
-**Production status: unapproved. Both apps remain fictional-data demos (SEC-6/7).** The M4a WSL and Windows runs cover seeded software workflows and export checks. Kiosk preparation, live ChMeetings viewing, physical-device operation and operator acceptance carry separate evidence requirements. The gates below require approval and verification in the intended temple deployment. [POC test results](TEST_RESULTS.md), [Known limitations](KNOWN_LIMITATIONS.md), [Decision log](project/DECISIONS.md)
+**Production status: unapproved. Both apps remain fictional-data demos (SEC-6/7).** The M5 runs cover seeded software workflows and export checks. Windows Chrome covered the configured live ChMeetings view, and a disposable X11 guest covered Veyon operations. Acceptance of the dedicated Chromium guest, physical devices and the intended temple environment remains open. The gates below require approval and verification in the intended temple deployment. [POC test results](TEST_RESULTS.md), [Known limitations](KNOWN_LIMITATIONS.md), [Decision log](project/DECISIONS.md)
 
-Before release, the temple should record a decision owner, the approved deployment scope and evidence for each applicable gate. Record outstanding requirements and the temple’s decisions on forms, signing, access, custody and retention in its own records. [Requirements discovery](REQUIREMENTS_DISCOVERY.md), [Production security research](research/04-production-security.md)
+Before production deployment, the temple should record a decision owner, the approved deployment scope and evidence for each applicable gate. Record outstanding requirements and the temple’s decisions on forms, signing, access, custody and retention in its own records. [Requirements discovery](REQUIREMENTS_DISCOVERY.md), [Production security research](research/04-production-security.md)
 
 ## Ownership and release
 
