@@ -6,7 +6,7 @@ _Authoritative snapshot for recovery. Update after every milestone and before ri
 
 ## Current milestone
 
-**Phase B (UI slices) in progress** (task 5.1), on top of merged phase A (`c99855c`). After phase B: root verification + screenshot review, independent security/correctness and UX reviews, then M4 integration (demo seed data, kiosk VM + Veyon, Windows end-to-end).
+**Phase B merged** (all user-facing slices, reviewed for security and UX, fixed, green on WSL and native Windows). Contracts v1.3 (D-018..D-020), references D-019. **Next: M4 integration**: demo seed data (~100 fictional checks covering DEMO-2), SD demo scenario, Windows end-to-end rehearsal, then the kiosk VM + Veyon (memory permitting) and final reviews and docs.
 
 ## Completed
 
