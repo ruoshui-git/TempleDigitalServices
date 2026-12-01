@@ -1,0 +1,376 @@
+import { AxeBuilder } from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readdir, readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { checkCollect } from "./origins";
+import type {
+  BatchDetail,
+  BatchPrepared,
+  ReportView,
+} from "../../docs/project/contracts/contracts";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const evidence = join(root, "artifacts", "phase-b", "cc-batches-secretary");
+const count = 44;
+const title = "演示 · 冬季支票移交";
+const heading = "冬季敬仪专用收费表";
+const batchList = "/collector/batches";
+const secretaryList = "/secretary/batches";
+
+test.use({ actionTimeout: 10_000, navigationTimeout: 15_000 });
+
+type Fixture = { location: string; checks: Array<{ public_id: string; revision: number }> };
+
+async function fixture(): Promise<Fixture> {
+  const runs = join(root, "runtime-data", "dev");
+  const entries = (await readdir(runs, { withFileTypes: true })).filter(
+    (entry) => entry.isDirectory() && entry.name.startsWith("smoke."),
+  );
+  const candidates = await Promise.all(
+    entries.map(async (entry) => ({
+      directory: join(runs, entry.name),
+      modified: (await stat(join(runs, entry.name))).mtimeMs,
+    })),
+  );
+  candidates.sort((a, b) => b.modified - a.modified);
+  const active = candidates[0]?.directory;
+  if (!active) throw new Error("The isolated Playwright smoke database is missing.");
+  return JSON.parse(
+    execFileSync("php", ["tests/Fixtures/batch-browser.php", String(count)], {
+      cwd: join(root, "apps", "check-collect"),
+      encoding: "utf-8",
+      env: {
+        ...process.env,
+        PATH: join(homedir(), ".config", "herd-lite", "bin") + delimiter + process.env.PATH,
+        APP_ENV: "local",
+        APP_DEMO: "true",
+        DB_DATABASE: join(active, "check-collect.sqlite"),
+        LARAVEL_STORAGE_PATH: join(active, "check-collect"),
+      },
+    }),
+  ) as Fixture;
+}
+
+async function login(page: Page, role: string) {
+  const password = process.env.TDS_DEMO_PASSWORD;
+  if (!password) throw new Error("The isolated Playwright demo password is missing.");
+  const response = await page.goto(checkCollect + "/login");
+  expect(response?.status()).toBe(200);
+  await page.locator("#email").fill(role + "@cc.example.test");
+  await page.locator("#password").fill(password);
+  await page.locator('[data-test="login-button"]').click();
+  await expect(page).toHaveURL(checkCollect + "/dashboard");
+}
+
+async function axe(page: Page) {
+  const result = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(
+    result.violations
+      .filter((violation) => ["serious", "critical"].includes(violation.impact ?? ""))
+      .map(({ id, nodes }) => ({ id, targets: nodes.map((node) => node.target) })),
+  ).toEqual([]);
+}
+
+async function english(page: Page) {
+  await page.getByTestId("locale-toggle").click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+}
+
+async function select(page: Page, id: string, name: string | RegExp) {
+  await page.locator("#" + id).click();
+  await page.getByRole("option", { name }).click();
+}
+
+async function action<T>(
+  page: Page,
+  path: string,
+  trigger: () => Promise<void>,
+  status = 200,
+): Promise<T> {
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (res) => res.url() === checkCollect + path && res.request().method() === "POST",
+    ),
+    trigger(),
+  ]);
+  expect(response.status()).toBe(status);
+  expect(response.request().headers()["x-csrf-token"]).toBeTruthy();
+  return (await response.json()) as T;
+}
+
+async function fetchJson<T>(page: Page, path: string, data: object, status = 200): Promise<T> {
+  const token = await page.locator('meta[name="csrf-token"]').getAttribute("content");
+  const response = await page.request.post(checkCollect + path, {
+    headers: {
+      Accept: "application/json",
+      "X-CSRF-TOKEN": token ?? "",
+      "Idempotency-Key": randomUUID(),
+      Origin: checkCollect,
+    },
+    data,
+  });
+  expect(response.status()).toBe(status);
+  return (await response.json()) as T;
+}
+
+async function pdfEvidence(bytes: Uint8Array, manifest: ReportView["manifest"], checksum: string) {
+  const task = getDocument({ data: new Uint8Array(bytes), useSystemFonts: false });
+  const document = await task.promise;
+  try {
+    expect(document.numPages).toBeGreaterThan(1);
+    const normalize = (text: string) =>
+      text.normalize("NFKC").replaceAll("⻚", "页").replace(/\s+/g, "");
+    const chunks = [];
+    for (let index = 1; index <= document.numPages; index++) {
+      const page = await document.getPage(index);
+      expect(Math.abs(page.view[2] - 595.28)).toBeLessThan(1.5);
+      expect(Math.abs(page.view[3] - 841.89)).toBeLessThan(1.5);
+      const content = await page.getTextContent();
+      const text = normalize(
+        content.items.flatMap((item) => ("str" in item ? [item.str] : [])).join(""),
+      );
+      expect(text).toContain("支票号码");
+      expect(text).toContain("演示数据·SAMPLE");
+      expect(text).toContain(`第${index}页/共${document.numPages}页`);
+      expect(text).toContain("清单校验码" + checksum);
+      chunks.push(text);
+    }
+    const text = chunks.join("");
+    expect(text).toContain(manifest.batch.report_heading);
+    expect(text).toContain(manifest.batch.public_id);
+    for (const row of manifest.rows)
+      expect(text).toContain(row.member_name + row.member_name + row.check_number);
+    expect(text).toContain("合计:" + count + "张支票·$542.96");
+    expect(text).toContain("收集员签名:");
+    expect(Buffer.from(bytes).toString("latin1")).toMatch(/NotoSansCJKsc[-_]Bold/);
+    expect(Buffer.from(bytes).toString("latin1")).toMatch(/NotoSansCJKsc[-_]Regular/);
+  } finally {
+    await task.destroy();
+  }
+}
+
+test("collector prepares paper handover and secretary reviews exact revisions and downloads", async ({
+  browser,
+  page,
+}) => {
+  test.skip(
+    Boolean(process.env.TDS_WINDOWS_SMOKE_PORT_BASE),
+    "This fixture targets the isolated WSL smoke database.",
+  );
+  test.setTimeout(150_000);
+  await expect.poll(async () => (await page.request.get(checkCollect + "/up")).status()).toBe(200);
+  await mkdir(evidence, { recursive: true });
+  const sample = await fixture();
+  const secretaryContext = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    viewport: { width: 1280, height: 800 },
+  });
+  const adminContext = await browser.newContext({ ignoreHTTPSErrors: true });
+  const secretary = await secretaryContext.newPage();
+  const admin = await adminContext.newPage();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const violations: string[] = [];
+  for (const staff of [page, secretary, admin]) {
+    staff.on("console", (message) => {
+      if (message.type() === "error" && /Content Security Policy/i.test(message.text()))
+        violations.push(message.text());
+    });
+  }
+
+  await login(page, "collector");
+  await login(secretary, "secretary");
+  const response = await page.goto(checkCollect + batchList);
+  expect(response?.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");
+  await expect(page.getByRole("heading", { name: "批次管理" })).toBeVisible();
+  await axe(page);
+  await page.getByRole("button", { name: "新建批次", exact: true }).click();
+  await select(page, "batch-location_public_id", "演示收款点");
+  await page.getByLabel("批次名称 *", { exact: true }).fill(title);
+  await page.getByLabel("印刷报表标题").fill(heading);
+  await page.getByLabel("备注").fill("演示批次跨日移交");
+  const created = await action<BatchDetail>(
+    page,
+    batchList,
+    () => page.getByRole("button", { name: "新建批次", exact: true }).click(),
+    201,
+  );
+  expect(created.location_public_id).toBe(sample.location);
+  const base = `${batchList}/${created.public_id}`;
+  const summary = `${secretaryList}/${created.public_id}`;
+  await expect(page).toHaveURL(checkCollect + base);
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  await select(page, "check-candidate", "000001 · 虚构信众000001");
+  let batch = await action<BatchDetail>(page, base + "/checks", () =>
+    page.getByRole("button", { name: "添加支票", exact: true }).click(),
+  );
+  for (const check of sample.checks.slice(1)) {
+    batch = await fetchJson<BatchDetail>(page, base + "/checks", {
+      expected_revision: batch.revision,
+      check_public_id: check.public_id,
+      expected_check_revision: check.revision,
+    });
+  }
+  expect(batch.totals).toEqual({
+    count,
+    amount_cents: 54296,
+    date_from: "2026-11-28",
+    date_to: "2026-12-01",
+  });
+  await page.reload();
+  const prepared = await action<BatchPrepared>(page, base + "/prepare", () =>
+    page.getByRole("button", { name: "生成移交报表" }).click(),
+  );
+  expect(prepared.prepared_report.report_revision).toBe(1);
+  const exportPath = `/batches/${created.public_id}/reports/1`;
+  expect((await secretary.request.get(checkCollect + summary)).status()).toBe(404);
+  expect(
+    (
+      await secretary.request.get(checkCollect + exportPath + "/pdf", {
+        headers: { Range: "bytes=0-3" },
+      })
+    ).status(),
+  ).toBe(404);
+  await expect(page.getByRole("heading", { name: "记录实物移交" })).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: join(evidence, "collector-prepared.png") });
+  await axe(page);
+  await page.locator("#paper-confirmation").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(evidence, "collector-handover.png") });
+  await english(page);
+  await axe(page);
+  await select(page, "paper-revision", "Revision 1");
+  await expect(page.getByRole("button", { name: "Confirm handover" })).toBeDisabled();
+  await page
+    .getByRole("checkbox", {
+      name: "I handed the original checks and signed report to the secretary.",
+    })
+    .check();
+  const submitted = await action<ReportView>(page, base + "/submit", () =>
+    page.getByRole("button", { name: "Confirm handover" }).click(),
+  );
+  expect(submitted.report.handover?.report_revision).toBe(1);
+  expect(submitted.report.manifest_sha256).toBe(prepared.prepared_report.manifest_sha256);
+  await page.goto(checkCollect + batchList);
+  await expect(page.getByRole("heading", { name: "Batches", exact: true })).toBeVisible();
+  await axe(page);
+
+  await secretary.goto(checkCollect + secretaryList);
+  await expect(secretary.getByRole("link", { name: title })).toBeVisible();
+  await secretary.screenshot({ path: join(evidence, "secretary-batches.png") });
+  await axe(secretary);
+  await secretary.getByRole("link", { name: title }).click();
+  await expect(secretary.getByRole("heading", { name: title })).toBeVisible();
+  await secretary.screenshot({ path: join(evidence, "secretary-report.png") });
+  await axe(secretary);
+  const [download] = await Promise.all([
+    secretary.waitForEvent("download"),
+    secretary.getByRole("link", { name: "下载 PDF" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe(`batch-${created.public_id}-r1.pdf`);
+  const storedPdf = await download.path();
+  if (!storedPdf) throw new Error("The published PDF download is missing.");
+  const storedBytes = await readFile(storedPdf);
+  expect(createHash("sha256").update(storedBytes).digest("hex")).toBe(
+    prepared.prepared_report.pdf_sha256,
+  );
+  await pdfEvidence(storedBytes, submitted.manifest, submitted.report.manifest_sha256);
+  expect(
+    (
+      await secretary.request.post(checkCollect + exportPath + "/archive", {
+        data: {},
+        headers: { Accept: "application/json", Origin: checkCollect },
+      })
+    ).status(),
+  ).toBe(419);
+  for (const [name, extension] of [
+    ["下载 XLSX", "xlsx"],
+    ["下载归档 ZIP", "zip"],
+  ] as const) {
+    const [file] = await Promise.all([
+      secretary.waitForEvent("download"),
+      secretary.getByText(name, { exact: true }).click(),
+    ]);
+    expect(file.suggestedFilename()).toBe(`batch-${created.public_id}-r1.${extension}`);
+    expect(await file.failure()).toBeNull();
+  }
+  const [print] = await Promise.all([
+    secretary.waitForEvent("popup"),
+    secretary.getByRole("link", { name: "打印视图" }).click(),
+  ]);
+  await expect(print).toHaveTitle(`batch-${created.public_id}-r1`);
+  await expect(print.getByRole("heading", { name: heading })).toBeVisible();
+  await print.close();
+
+  await secretary.getByRole("button", { name: "查看支票 000001" }).click();
+  await expect(secretary.getByRole("img", { name: "支票正面，支票号码 000001" })).toBeVisible();
+  await secretary.screenshot({ path: join(evidence, "secretary-evidence.png") });
+  await axe(secretary);
+  await secretary.keyboard.press("Escape");
+  await expect(secretary.getByRole("button", { name: "查看支票 000001" })).toBeFocused();
+
+  await english(secretary);
+  await axe(secretary);
+  await secretary.getByRole("button", { name: "View check 000001" }).click();
+  await expect(
+    secretary.getByRole("img", { name: "Check front, check number 000001" }),
+  ).toBeVisible();
+  await axe(secretary);
+  await secretary.keyboard.press("Escape");
+  await secretary.getByRole("link", { name: "Back to secretary batches" }).click();
+  await expect(secretary.getByRole("heading", { name: "General secretary" })).toBeVisible();
+  await axe(secretary);
+
+  await login(admin, "admin");
+  await admin.goto(checkCollect + base);
+  await select(admin, "amend-check", "000001 · 虚构信众000001");
+  await select(admin, "amend-field", "金额");
+  await admin.getByLabel("更正为").fill("20.00");
+  await admin.getByRole("button", { name: "添加更正项" }).click();
+  await admin.getByLabel("原因").fill("演示录入金额更正");
+  const amended = await action<ReportView>(
+    admin,
+    `/admin/batches/${created.public_id}/amendments`,
+    () => admin.getByRole("button", { name: "发布更正版" }).click(),
+    201,
+  );
+  expect(amended.effective_revision).toBe(1);
+  await secretary.goto(checkCollect + summary);
+  await select(secretary, "secretary-revision", "Revision 2 · Amended report pending handover");
+  await expect(secretary).toHaveURL(checkCollect + summary + "?revision=2");
+  await expect(
+    secretary
+      .locator("tbody")
+      .getByText("The corrected amount or purpose differs", { exact: false }),
+  ).toBeVisible();
+  expect(
+    (
+      await secretary.request.get(checkCollect + exportPath.replace(/\/1$/, "/2") + "/pdf")
+    ).status(),
+  ).toBe(200);
+
+  await page.goto(checkCollect + base);
+  await select(page, "paper-revision", "Revision 2 · Amended report pending handover");
+  await page
+    .getByRole("checkbox", {
+      name: "I handed the original checks and signed report to the secretary.",
+    })
+    .check();
+  await action<ReportView>(
+    page,
+    base + "/reports/2/handover",
+    () => page.getByRole("button", { name: "Confirm handover" }).click(),
+    201,
+  );
+  await secretary.goto(checkCollect + summary);
+  await expect(secretary.locator("#secretary-revision")).toHaveText("Revision 2 · Amended");
+  expect(violations).toEqual([]);
+  await secretaryContext.close();
+  await adminContext.close();
+});

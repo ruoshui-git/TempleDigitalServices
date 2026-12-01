@@ -88,13 +88,8 @@ final class FileAccess
             if ($row['check_public_id'] !== $checkId) {
                 continue;
             }
-            $permittedHash = match ($slot) {
-                'front', 'back' => $row['images'][$slot],
-                'acknowledgment' => $row['acknowledgment_sha256'],
-                'signature' => $row['evidence']['signature_sha256'],
-                default => null,
-            };
-            if (!is_string($permittedHash) || !hash_equals($permittedHash, $hash)) {
+            $permittedHash = self::manifestHashes($row)[$slot] ?? null;
+            if ($permittedHash === null || !hash_equals($permittedHash, $hash)) {
                 break;
             }
 
@@ -103,6 +98,36 @@ final class FileAccess
             return self::checkFile($check, $row['check_version'], $slot, $hash);
         }
         ContractError::Scope->fail();
+    }
+
+    /** @return \Generator<int, array{string, 'front'|'back'|'signature'|'acknowledgment', PrivateFile}> */
+    public function reportFiles(?User $actor, string $batchId, int $revision): \Generator
+    {
+        $report = CheckCollectPolicy::report($actor, $batchId, $revision);
+        foreach (Manifest::read($report)['rows'] as $row) {
+            $id = $row['check_public_id'];
+            $check = Check::query()->where('public_id', $id)->first() ?? ContractError::Scope->fail();
+            foreach (self::manifestHashes($row) as $slot => $hash) {
+                if ($hash === null) {
+                    continue;
+                }
+                yield [$id, $slot, self::checkFile($check, $row['check_version'], $slot, $hash)];
+            }
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array{front: ?string, back: ?string, signature: ?string, acknowledgment: ?string}
+     */
+    private static function manifestHashes(array $row): array
+    {
+        return [
+            'front' => $row['images']['front'],
+            'back' => $row['images']['back'],
+            'signature' => $row['evidence']['signature_sha256'],
+            'acknowledgment' => $row['acknowledgment_sha256'],
+        ];
     }
 
     /** @return array<string, mixed> */

@@ -1,0 +1,26 @@
+<?php
+
+return [
+    'media' => '请发送 JSON 请求。',
+    'range' => '请求的文件范围无效。',
+    'amended' => '更正版',
+    'pending' => '待移交的更正版',
+    'invalidated' => '已失效',
+    'report_identity' => '批次 :id · 报表版本 :revision',
+    'report_range' => '收款点：:location · 支票日期：:from 至 :to',
+    'report_total' => '合计：:count 张支票 · :amount',
+    'total' => '合计',
+    'signature_line' => '收集员签名：________________ 日期：________________',
+    'checksum' => '清单校验码',
+    'seq' => '序号',
+    'member' => '信众',
+    'payer' => '交款人',
+    'number' => '支票号码',
+    'date' => '支票日期',
+    'purpose' => '用途',
+    'amount' => '金额',
+    'notes' => '备注',
+    'divergence_heading' => '更正说明',
+    'divergence' => '更正后金额/用途与信众签名确认内容不同（管理员更正）',
+    'changes' => '管理员更正',
+];

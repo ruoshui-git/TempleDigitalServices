@@ -44,6 +44,7 @@ final class AuditLogger
         'batch.submit',
         'batch.amend',
         'batch.handover',
+        'batch.archive',
         'location.save',
         'purpose.save',
     ];
