@@ -34,6 +34,7 @@ use App\Support\Locale;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Tests\Integration\FileBackedSqliteTestCase;
 
 uses(FileBackedSqliteTestCase::class);
@@ -277,7 +278,16 @@ it('rejects a holding state or wrong scope before exposing mutations and stages 
     $checks = new CheckTransitions();
     ccDenied(ContractError::Capability, static fn() => $checks->receive($secretary, $id, 1));
     ccDenied(ContractError::Transition, static fn() => $checks->transition($collector, $id, 3, ['action' => 'accept']));
+    ccDenied(ContractError::Transition, static fn() => $checks->transition($collector, $id, 3, [
+        'action' => 'return',
+        'reason' => 'Fictional return before receipt',
+    ]));
+    ccDenied(ContractError::Transition, static fn() => $checks->verify($collector, $id, 3, [
+        'verification' => 'verified',
+        'note' => null,
+    ]));
     $check = $checks->receive($collector, $id, 3);
+    ccDenied(ContractError::Transition, static fn() => $checks->receive($collector, $id, $check->revision));
     $check = $checks->verify($collector, $id, $check->revision, ['verification' => 'verified', 'note' => null]);
     $check = $checks->transition($collector, $id, $check->revision, [
         'action' => 'hold',
@@ -288,6 +298,11 @@ it('rejects a holding state or wrong scope before exposing mutations and stages 
         'reason' => 'Fictional correction',
         'fields' => ['amount'],
     ]);
+    ccDenied(ContractError::Transition, static fn() => $checks->transition($collector, $id, $check->revision, [
+        'action' => 'require_correction',
+        'reason' => 'Fictional repeated correction',
+        'fields' => ['amount'],
+    ]));
     ccDenied(ContractError::Transition, static fn() => new CheckCorrections()->promote(
         $collector,
         $id,
@@ -425,6 +440,12 @@ it('revalidates advisory duplicates and makes a rejected quick entry atomic', fu
     [, , $draft] = ccDraft($location, $purpose);
     $first = new QuickEntry()->quickEntry($collector, ccQuick($location, $purpose));
     expect($first->status)->toBe(CheckStatus::Accepted)->and($first->possible_duplicate_of_id)->toBeNull();
+    ccDenied(ContractError::Transition, static fn() => $checks->dismissDuplicate(
+        $collector,
+        $first->public_id,
+        1,
+        'Fictional check without a duplicate',
+    ));
     ccDenied(ContractError::Duplicate, static fn() => new QuickEntry()->quickEntry($collector, ccQuick(
         $location,
         $purpose,
@@ -449,6 +470,10 @@ it('redeems issued replacement after closure, consumes its lineage and binds one
         'action' => 'require_replacement',
         'reason' => 'Fictional replacement',
     ]);
+    ccDenied(ContractError::Transition, static fn() => $checks->transition($collector, $check->public_id, 2, [
+        'action' => 'require_replacement',
+        'reason' => 'Fictional repeated replacement',
+    ]));
     $issue = $member->issue($collector, $check->public_id, 2, GrantKind::Replacement, 'Fictional link');
     $candidate = ccQuick($location, $purpose, '000075');
     $candidate['replaces_check_id'] = $check->public_id;
@@ -526,14 +551,21 @@ it('prepares, reopens and submits immutable bytes while enforcing direct and man
     $check = new QuickEntry()->quickEntry($collector, ccQuick($location, $purpose), ['front' => ccImage()]);
     $second = new QuickEntry()->quickEntry($collector, ccQuick($location, $purpose, '000010'), ['front' => ccImage()]);
     $batches = new BatchTransitions();
+    ccDenied(ContractError::Capability, static fn() => ccBatch($secretary, $location));
     $batch = ccBatch($collector, $location);
     $id = $batch->public_id;
     $stop = resolve(BatchPublication::class);
+    ccDenied(ContractError::Transition, static fn() => $batches->reopen($collector, $id, 1, 'Fictional open batch'));
     ccDenied(ContractError::Transition, static fn() => $stop->prepare($collector, $id, 1, ccKey(), ccRender(...)));
     $batches->add($collector, $id, 1, $check->public_id, 1);
     $batches->add($collector, $id, 2, $second->public_id, 1);
     $prepared = $stop->prepare($collector, $id, 3, ccKey(), ccRender(...));
     expect($prepared['status'])->toBe('prepared')->and($prepared['reports'][0]['report_revision'])->toBe(1);
+    ccDenied(ContractError::BatchFrozen, static fn() => $batches->edit($collector, $id, 4, BatchInput::from([
+        'title' => 'Fictional frozen batch',
+        'report_heading' => 'Fictional report',
+        'notes' => null,
+    ], create: false)));
     ccDenied(ContractError::BatchFrozen, static fn() => $checks->transition($collector, $check->public_id, 2, [
         'action' => 'hold',
         'reason' => 'Fictional',
@@ -860,7 +892,17 @@ it('rotates out derived receipt credentials and hides malformed replay submissio
     $review = $member->review($token, $id, Locale::Chinese, 2);
     $key = ccKey();
     $input = ccSignature(2, $review['review_digest']);
+    expect(static fn() => $member->submit($token, $id, Locale::Chinese, null, $input))
+        ->toThrow(ValidationException::class);
     $receipt = $member->submit($token, $id, Locale::Chinese, $key, $input);
+    ccDenied(ContractError::Scope, static fn() => $member->submit($token, $id, Locale::Chinese, null, $input));
+    ccDenied(ContractError::Scope, static fn() => $member->submit(
+        $receipt['credential']->token(),
+        $id,
+        Locale::Chinese,
+        'invalid-key',
+        $input,
+    ));
     ccDenied(ContractError::Scope, static fn() => $member->submit(
         $receipt['credential']->token(),
         $id,

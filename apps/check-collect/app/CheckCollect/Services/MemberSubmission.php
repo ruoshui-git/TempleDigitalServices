@@ -43,35 +43,35 @@ final class MemberSubmission
             $input = $input instanceof MemberSubmit
                 ? $input
                 : MemberSubmit::from(is_string($input) ? JsonInput::parse($input) : $input);
+            $reservation = Idempotency::reserve(
+                [
+                    'principal_type' => 'member',
+                    'principal_id' => $credential->lineage_id,
+                    'action' => 'member.submit',
+                    'resource_public_id' => $id,
+                    'scope_version' => $credential->check_version,
+                ],
+                $key,
+                $input->fingerprint(),
+                static function (bool $replay, array $scope) use ($token): ?IdempotencyAccess {
+                    $grant = MemberCredentials::find($token, GrantCredential::Cookie);
+                    $check = MemberCredentials::target($grant, $scope['resource_public_id']);
+                    if (
+                        $grant->lineage_id !== $scope['principal_id']
+                        || $grant->check_version !== $scope['scope_version']
+                    ) {
+                        ContractError::Scope->fail();
+                    }
+
+                    return MemberCredentials::submitAccess($grant, $check);
+                },
+            );
         } catch (ContractViolation|ValidationException $error) {
             if ($access === IdempotencyAccess::ReplayOnly) {
                 ContractError::Scope->fail();
             }
             throw $error;
         }
-        $reservation = Idempotency::reserve(
-            [
-                'principal_type' => 'member',
-                'principal_id' => $credential->lineage_id,
-                'action' => 'member.submit',
-                'resource_public_id' => $id,
-                'scope_version' => $credential->check_version,
-            ],
-            $key,
-            $input->fingerprint(),
-            static function (bool $replay, array $scope) use ($token): ?IdempotencyAccess {
-                $grant = MemberCredentials::find($token, GrantCredential::Cookie);
-                $check = MemberCredentials::target($grant, $scope['resource_public_id']);
-                if (
-                    $grant->lineage_id !== $scope['principal_id']
-                    || $grant->check_version !== $scope['scope_version']
-                ) {
-                    ContractError::Scope->fail();
-                }
-
-                return MemberCredentials::submitAccess($grant, $check);
-            },
-        );
 
         if ($reservation->outcome !== null) {
             return self::submitResult($token, $id, $locale, $reservation->outcome);

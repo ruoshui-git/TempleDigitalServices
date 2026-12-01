@@ -111,6 +111,7 @@ class SqliteSecurityTest extends FileBackedSqliteTestCase
             'b' => [2 => 2, 0 => 1],
             'a' => [3, 2, 1],
         ]));
+        self::assertSame('{"\u0000key":2,"z":1}', CanonicalJson::encode((object) ['z' => 1, "\0key" => 2]));
     }
 
     public function test_canonical_json_accepts_only_safe_integers(): void
