@@ -55,3 +55,29 @@ WSL hosts unrelated live workloads. Concurrency is limited instead (≤ 3 heavy 
 - **HTTP:** only Check Collect `:8120`, serving member routes `/s/*` and built assets, so members' phones need no CA. Every other path redirects to HTTPS. The member token cookie is HttpOnly, SameSite=Strict, path `/s/`.
 - **Binding:** listeners bind to loopback plus detected LAN/Default Switch IPs only.
 - **Production:** publicly trusted HTTPS everywhere.
+
+## D-011 — Owner approval of MASTER_PLAN with changes (2026-12-01)
+The owner approved the consolidated plan with these changes and answers:
+- **Q1 ChMeetings:** the owner's public form link works anonymously and can be framed, but it is a **live temple form**. Its view only.
+  - The kiosk embeds it with a banner `演示用途：请勿提交`; the employee procedure forbids submitting. A third-party iframe can't technically prevent a submit.
+  - Completion is demonstrated on the local mock form.
+  - Real URLs live only in `.env` (`TDS_CHMEETINGS_URL`) and the git-ignored `ENVIRONMENT.local.md`.
+  - No official ChMeetings demo form exists, and other organizations' forms must not receive test submissions.
+- **Q2 host operations:** all approved — local CA trust (user store), scoped firewall rules, kiosk VM + Veyon Master, WSL 7 GB integration profile while the VM runs.
+- **Q3 CI:** yes. **The repo is made public** so Actions minutes are unlimited (see D-012).
+- **Q4:** Chinese default with an English toggle.
+- **Q5:** the personal Codex account keeps running Sol beyond 2026-12-02 until the owner says otherwise.
+- **Frontend tooling — oxc stack:** oxlint (lint) and oxfmt (format) replace ESLint/Prettier, plus Vite+/Rolldown as shipped by the starter kit.
+  - TypeScript stays at the starter kit's 5.9 line, with `vue-tsc` for SFC type checks. No TypeScript 6/7 migration.
+  - M1 verifies that oxlint's Vue/TS coverage is adequate and records any gaps.
+- **PHP tooling:** Composer for dependencies; **Mago** for formatting and linting (replacing Pint); **Larastan** (PHPStan) for Laravel-aware static analysis. Mago found no evidence of Laravel-aware analysis, so `mago analyze` is evaluated in M1 as an optional extra.
+- **Security posture:** the legal-review gate is removed from production readiness (owner: probably not needed). Breach-notification considerations stay as an informational note only.
+- **PDF rendering (owner question):** PDFs *are* HTML/CSS. Blade templates are printed to PDF by headless Chrome on the server: the user's installed Chrome on Windows, the Playwright headless shell in WSL/CI. Server-side generation stays because the requirements need stored, hash-bound artifacts (signed agreement evidence, batch report revisions, archive contents) that a browser's print dialog can't produce reliably. Every report also gets a print-friendly HTML view (Ctrl+P) for convenience.
+
+## D-012 — Public repository with sanitized history (2026-12-01)
+- **Owner-approved:** history rewritten once with git filter-repo before publication.
+  - Host-specific values (IPs, host name, T3 environment/project IDs, T3 relay endpoint, ChMeetings org/form IDs, org name) were replaced with placeholders.
+  - Commit emails were changed to the GitHub noreply address.
+  - The rewrite took place while the repo was private and unshared; both clones were re-synced and the old remote branch deleted.
+- Real values live in the git-ignored `docs/project/ENVIRONMENT.local.md` (Windows clone).
+- **Publication rules from now on:** no host-specific values, credentials, real data or live form URLs in tracked files. Placeholders and `.env`/`*.local.md` only. Every milestone review includes a scan for these.

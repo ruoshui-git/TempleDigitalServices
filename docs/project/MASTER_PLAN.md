@@ -1,6 +1,6 @@
 # Consolidated Implementation Plan — for owner approval
 
-_Status: **READY FOR OWNER APPROVAL** (architecture v0.3 after two independent reviews). Nothing in §4–§6 is implemented before approval. Details: `ARCHITECTURE.md` (v0.3), `DECISIONS.md`, `DESIGN_SYSTEM.md`, `MASTER_REQUIREMENTS.md`, `REVIEW_FINDINGS.md`._
+_Status: **APPROVED by the owner with changes on 2026-12-01** (see D-011/D-012). Architecture v0.3 after two independent reviews. Nothing in §4–§6 is implemented before approval. Details: `ARCHITECTURE.md` (v0.3), `DECISIONS.md`, `DESIGN_SYSTEM.md`, `MASTER_REQUIREMENTS.md`, `REVIEW_FINDINGS.md`._
 
 ## 1. What gets built
 
@@ -11,7 +11,7 @@ Two independent web apps in one private repo, sharing one visual identity. Each 
 - The employee picks what the kiosk shows: welcome, instructions, a document, a form, a confirmation, a signature pad, an external form, or completion. The employee sees a live mirror of the kiosk.
 - **Guided fictional registration:** the visitor enters details, the employee approves or requests corrections, the visitor confirms, the employee prepares a personalized agreement, the visitor reads it and signs by hand, and the system produces a signed PDF. The session then ends and the kiosk resets to a clean welcome screen.
 - Veyon gives the employee remote view and control of the kiosk, plus a one-click "return kiosk to the app" action.
-- **ChMeetings:** a configured external form opens inside the kiosk with a return button. Blocked until you supply a public form link (§3, Q1). A mock form keeps the demo working meanwhile.
+- **ChMeetings:** a configured external form opens inside the kiosk with a return button. Uses the owner-supplied public link **view-only** (a live temple form: never submitted); completion is shown on a local mock form (D-011).
 
 **Temple Check Collect — 支票自助登记与移交系统**
 - **Member** (phone, no account): scan the general QR code, enter check details and a purpose, photograph the front and back, review, sign, and submit. The member is then told to drop the check in the box. Nothing claims the check was accepted.
@@ -70,7 +70,7 @@ Two independent web apps in one private repo, sharing one visual identity. Each 
 ## 5. Security posture (POC)
 - Fictional data only. Sample check images are generated with a `SAMPLE · VOID · 演示` overprint and zeroed bank lines.
 - Server-side role checks on every page and file download; private storage; audit trail; append-only history; batches immutable after handover (enforced in the database too); log redaction; strict CSP; rate limits on public pages.
-- **Not approved for real financial data.** `PRODUCTION_READINESS.md` will carry the gates from research 04. Headline: temple-owned hosting and keys, no developer production access, temple-approved releases, encrypted backups held by temple custodians, and a legal review of breach-notification duties.
+- **Not approved for real financial data.** `PRODUCTION_READINESS.md` will carry the gates from research 04. Headline: temple-owned hosting and keys, no developer production access, temple-approved releases, encrypted backups held by temple custodians, and a incident ownership (legal review dropped per owner, D-011).
 
 ## 6. What you'll be able to do at the end
 1. Run `Start-Demo.ps1`.
