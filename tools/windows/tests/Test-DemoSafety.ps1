@@ -1,0 +1,275 @@
+#Requires -Version 7.4
+[CmdletBinding()]
+param()
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$scripts = Split-Path -Parent $PSScriptRoot
+$modulePath = Join-Path $scripts 'lib/TdsDemo.psm1'
+$module = Import-Module $modulePath -Force -DisableNameChecking -PassThru
+$temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+$name = "tds safety 演示 $([guid]::NewGuid())"
+$root = Join-Path $temp $name
+
+function Assert-True($Condition, [string]$Message) {
+    if (!$Condition) { throw $Message }
+    Write-Host "PASS $Message"
+}
+
+function Assert-Denied([scriptblock]$Action, [string]$Pattern, [string]$Message) {
+    try { & $Action | Out-Null } catch {
+        if ($_.Exception.Message -notmatch $Pattern) { throw }
+        Write-Host "PASS $Message"
+        return
+    }
+    throw "Expected denial: $Message"
+}
+
+& $module {
+    param($allow, $deny)
+    Set-Item function:script:Assert-True -Value $allow
+    Set-Item function:script:Assert-Denied -Value $deny
+} ${function:Assert-True} ${function:Assert-Denied}
+
+try {
+    $paths = Get-TdsPaths $root
+    Initialize-TdsPrivateRoot $paths
+    Assert-TdsPrivateAcl $root -Root
+    New-Item -ItemType Directory -Path $paths.Data, $paths.Caddy, $paths.Run, $paths.Logs | Out-Null
+    $sd = Assert-TdsDataDirectory $paths 'service-desk' -Initialize
+    $cc = Assert-TdsDataDirectory $paths 'check-collect' -Initialize
+    $pidFile = Join-Path $paths.Run 'service-desk.pid.json'
+    $ccMarker = Join-Path $cc '.tds-demo-data'
+    $sdMarker = Join-Path $sd '.tds-demo-data'
+    $original = Get-Content -LiteralPath $ccMarker -Raw
+
+    Assert-Denied { Get-TdsPaths "$root\" } 'canonical' 'trailing separator rejected'
+    Assert-Denied { Get-TdsPaths ($root.ToUpperInvariant()) } 'on-disk' 'case variant rejected'
+    Assert-Denied { Get-TdsPaths '\\localhost\c$\tds' } 'canonical' 'UNC rejected'
+    Assert-Denied { & "$scripts/Reset-DemoData.ps1" -DataRoot $root -App service-desk -AppDataPath $cc } 'AppDataPath' 'other app override rejected'
+    Assert-Denied { & "$scripts/Reset-DemoData.ps1" -DataRoot $root -App service-desk -AppDataPath $paths.Data } 'AppDataPath' 'parent data override rejected'
+
+    Add-Type -Name TestNativePath -Namespace Tds -MemberDefinition @'
+        [System.Runtime.InteropServices.DllImport("kernel32.dll",
+            CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        public static extern uint GetShortPathName(string path, System.Text.StringBuilder result, uint capacity);
+'@
+    $shortPath = [Text.StringBuilder]::new(32768)
+    $length = [Tds.TestNativePath]::GetShortPathName($root, $shortPath, $shortPath.Capacity)
+    $alias = if ($length -gt 0) { $shortPath.ToString() }
+    if ($alias -and $alias -ne $root) {
+        Assert-Denied { Get-TdsPaths $alias } 'canonical|on-disk' '8.3 alias rejected'
+    } else { Write-Host 'SKIP 8.3 aliases are unavailable on this volume.' }
+
+    $junction = Join-Path $root 'junction'
+    New-Item -ItemType Junction -Path $junction -Target $cc | Out-Null
+    try {
+        Assert-Denied { Get-TdsPaths $junction } 'reparse point' 'junction rejected as data root'
+        Assert-Denied { Assert-TdsNoReparsePoints (Join-Path $junction 'child') } 'reparse point' 'junction ancestor rejected'
+        Assert-Denied { Get-TdsLocalCA (Join-Path $junction 'root.crt') } 'reparse point' 'CA reparse ancestor rejected'
+    } finally { [IO.Directory]::Delete($junction) }
+
+    $storage = Join-Path $sd 'storage'
+    New-Item -ItemType Directory -Path $storage | Out-Null
+    $nested = Join-Path $storage 'nested'
+    New-Item -ItemType Junction -Path $nested -Target $cc | Out-Null
+    try {
+        Assert-Denied { & "$scripts/Reset-DemoData.ps1" -DataRoot $root } 'containing a reparse point' 'reset rejects a junction inside storage'
+    } finally { [IO.Directory]::Delete($nested) }
+    $symlink = Join-Path $paths.Caddy 'linked-root.crt'
+    try { New-Item -ItemType SymbolicLink -Path $symlink -Target $sdMarker | Out-Null }
+    catch { Write-Host 'SKIP symbolic link creation is unavailable.' }
+    if (Get-TdsItem $symlink) {
+        Assert-Denied { Get-TdsLocalCA $symlink } 'reparse point' 'CA file symlink rejected'
+        [IO.File]::Delete($symlink)
+    }
+
+    Write-TdsAtomicText $pidFile 'malformed'
+    Write-TdsAtomicText $ccMarker (Get-Content -LiteralPath $sdMarker -Raw)
+    Assert-Denied {
+        & "$scripts/Reset-DemoData.ps1" -DataRoot $root -App service-desk
+    } 'marker belongs to another app' 'reset checks both app markers before attempting stop'
+    Write-TdsAtomicText $ccMarker (@{ app = 'check-collect'; root_id = 'different-root' } | ConvertTo-Json)
+    Assert-Denied { Assert-TdsDataDirectory $paths 'check-collect' } 'marker belongs' 'copied runtime marker rejected'
+    Write-TdsAtomicText $ccMarker $original
+    $envFile = Join-Path $sd '.env'
+    Write-TdsAtomicText $envFile 'TDS_DEMO_PASSWORD="fictional"'
+    Assert-TdsPrivateAcl $envFile
+    $acl = Get-Acl -LiteralPath $envFile
+    $world = [Security.Principal.SecurityIdentifier]::new('S-1-1-0')
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($world, 'Read', 'Allow'))
+    Set-Acl -LiteralPath $envFile -AclObject $acl
+    Assert-Denied { Assert-TdsPrivateAcl $envFile } 'unsafe ACL' 'broad secret-file ACL rejected'
+    Remove-Item -LiteralPath $envFile
+
+    $archiveSource = Join-Path $root 'archive-source'
+    New-Item -ItemType Directory -Path $archiveSource | Out-Null
+    $payload = Join-Path $archiveSource 'test.dll'
+    Write-TdsAtomicText $payload 'original payload'
+    $archive = Join-Path $root 'test-runtime.zip'
+    [IO.Compression.ZipFile]::CreateFromDirectory($archiveSource, $archive)
+    $runtime = $paths.Clone()
+    $runtime.BinaryDir = Join-Path $root 'extracted'
+    Install-TdsRuntimeArchive $runtime $archive
+    Install-TdsRuntimeArchive $runtime $archive
+    Assert-True (Test-Path -LiteralPath (Join-Path $runtime.BinaryDir 'test.dll')) 'pinned ZIP extraction and reuse verified'
+    Write-TdsAtomicText (Join-Path $runtime.BinaryDir 'test.dll') 'modified payload'
+    Assert-Denied { Install-TdsRuntimeArchive $runtime $archive } 'differs from the pinned ZIP' 'altered runtime file rejected on reinstall'
+    Write-TdsAtomicText (Join-Path $runtime.BinaryDir 'test.dll') 'original payload'
+    Write-TdsAtomicText (Join-Path $runtime.BinaryDir 'extra.dll') 'unexpected payload'
+    Assert-Denied { Install-TdsRuntimeArchive $runtime $archive } 'Unexpected entry' 'extra runtime DLL rejected on reinstall'
+
+    Assert-Denied { Stop-TdsServers $paths } 'Keeping' 'malformed PID record aborts stop'
+    Assert-True (Test-Path -LiteralPath $pidFile) 'ambiguous PID record retained'
+    $lock = [IO.File]::Open($pidFile, 'Open', 'ReadWrite', 'None')
+    try { Assert-Denied { Stop-TdsServers $paths } 'Keeping' 'unreadable PID record aborts stop' }
+    finally { $lock.Dispose() }
+    Write-TdsAtomicText $pidFile (@{ id = [int]::MaxValue; started = 1; image = $paths.FrankenPhp } | ConvertTo-Json)
+    Stop-TdsServers $paths
+    Assert-True (!(Test-Path -LiteralPath $pidFile)) 'conclusively absent PID record removed'
+
+    & $module {
+        param($p, $file)
+        function Get-TdsProcessById { throw [UnauthorizedAccessException]::new('mock access denied') }
+        Write-TdsAtomicText $file (@{ id = 123; started = 1; image = $p.FrankenPhp } | ConvertTo-Json)
+        Assert-Denied { Stop-TdsServers $p } 'mock access denied' 'process inspection denial aborts stop'
+        Assert-True (Test-Path -LiteralPath $file) 'access-denied PID record retained'
+        Remove-Item -LiteralPath $file
+    } $paths $pidFile
+
+    & $module {
+        param($p, $file)
+        function Start-Process {
+            # Launch a real loopback listener, then make atomic PID publication fail.
+            $options = [Diagnostics.ProcessStartInfo]::new((Get-Command node.exe).Source)
+            $options.ArgumentList.Add('-e')
+            $options.ArgumentList.Add("require('node:net').createServer().listen(8350, '127.0.0.1')")
+            $child = [Diagnostics.Process]::Start($options)
+            try {
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                do {
+                    if ($child.HasExited) { throw 'Probe listener did not start.' }
+                    try {
+                        $socket = [Net.Sockets.TcpClient]::new('127.0.0.1', 8350)
+                        $socket.Dispose()
+                        return $child
+                    } catch [Net.Sockets.SocketException] { Start-Sleep -Milliseconds 50 }
+                } while ($watch.Elapsed.TotalSeconds -lt 5)
+                throw 'Probe listener timed out.'
+            } catch {
+                if (!$child.HasExited) { $child.Kill(); $child.WaitForExit() }
+                $child.Dispose()
+                throw
+            }
+        }
+        Assert-True (!(Get-NetTCPConnection -State Listen -LocalPort 8350 -ErrorAction SilentlyContinue)) 'PID failure test port initially free'
+        New-Item -ItemType Directory -Path $file | Out-Null
+        Assert-Denied { Start-TdsServer $p 'service-desk' 'unused' @{} } 'Move' 'PID publication failure is terminating'
+        Assert-True (!(Get-NetTCPConnection -State Listen -LocalPort 8350 -ErrorAction SilentlyContinue)) 'failed PID publication leaves no listener'
+        [IO.Directory]::Delete($file)
+    } $paths $pidFile
+
+    & $module {
+        param($p)
+        # Every firewall operation below resolves to an in-memory replacement.
+        $script:fixture = @{ Rules = @{}; Added = 0; Removed = 0 }
+        function script:Assert-TdsFirewallAdministrator {}
+        function script:Get-NetFirewallRule($Name, $Group) {
+            $fixture.Rules.Values | Where-Object { $_.Name -eq $Name -or ($Group -and $_.Group -eq $Group) }
+        }
+        filter script:Get-NetFirewallAddressFilter { $_ }
+        filter script:Get-NetFirewallPortFilter { $_ }
+        filter script:Get-NetFirewallInterfaceFilter { $_ }
+        filter script:Get-NetFirewallApplicationFilter { $_ }
+        filter script:Remove-NetFirewallRule { $fixture.Rules.Remove($_.Name); $fixture.Removed++ }
+        function script:New-NetFirewallRule($Name, $DisplayName, $Group, $InterfaceAlias, $LocalAddress, $RemoteAddress,
+            $LocalPort, $Protocol, $Program, $Direction, $Action, $Enabled, $Profile) {
+            $fixture.Rules[$Name] = $PSBoundParameters
+            $fixture.Added++
+        }
+        $network = @(
+            [pscustomobject]@{ Kind = 'WiFi'; Index = 1; Interface = 'Wi-Fi'; Address = '192.0.2.2'; PrefixLength = 24; Profile = 'Private' }
+            [pscustomobject]@{ Kind = 'WiFi'; Index = 2; Interface = 'Wi-Fi 2'; Address = '198.51.100.3'; PrefixLength = 24; Profile = 'Private,Domain' }
+            [pscustomobject]@{ Kind = 'DefaultSwitch'; Index = 3; Interface = 'vEthernet (Default Switch)'; Address = '203.0.113.4'; PrefixLength = 26 }
+        )
+        $ports = Get-TdsPorts 8350
+        $rules = @(Get-TdsFirewallPlan $p $network $ports 8350)
+        Assert-True (($rules.Profile -join ';') -eq 'Private;Private,Domain;Public') 'firewall profiles follow D-014'
+        Assert-True ($rules[2].RemoteAddress -eq '203.0.113.0/26' -and $rules[2].LocalAddress -eq '203.0.113.4') 'Public rule has host and subnet scopes'
+        $links = @( (Get-TdsLauncherLinks $network $ports '198.51.100.3').Values )
+        Assert-True ($links[1] -eq 'https://198.51.100.3:8351/kiosk' -and
+            $links[-1] -eq 'http://198.51.100.3:8360/s/') 'LAN selection changes the primary kiosk and member URLs'
+        $network[2].Interface = 'Unrelated adapter'
+        Assert-Denied { Get-TdsFirewallPlan $p $network $ports 8350 } 'Unexpected' 'Public rule denied on another adapter'
+        $network[2].Interface = 'vEthernet (Default Switch)'
+        Set-TdsFirewallRules $p $rules 8350
+        Set-TdsFirewallRules $p $rules 8350
+        Assert-True ($fixture.Added -eq 3 -and $fixture.Removed -eq 0) 'firewall reconciliation is idempotent'
+        foreach ($value in @{
+            Profile = 'Public'; InterfaceAlias = 'other'; LocalAddress = 'Any'; RemoteAddress = 'Any'
+            LocalPort = 'Any'; Program = 'other.exe'
+        }.GetEnumerator()) {
+            $fixture.Rules[$rules[0].Name][$value.Key] = $value.Value
+            Assert-True (!(Test-TdsFirewallRule $rules[0])) "firewall mismatch detected for $($value.Key)"
+            Set-TdsFirewallRules $p $rules 8350
+        }
+        $other = $p.Clone()
+        $other.RootId = Get-TdsRootId "$($p.Home)\other"
+        $other.Runtime = Join-Path $p.Home 'other\runtime'
+        $other.FrankenPhp = Join-Path $other.Runtime 'frankenphp-1.13.6\frankenphp.exe'
+        Set-TdsFirewallRules $other @(Get-TdsFirewallPlan $other $network $ports 8350) 8350
+        $fixture.Rules['TDS-Demo-8350-1'] = @{ Name = 'TDS-Demo-8350-1'; Group = 'Temple Digital Services demo 8350'; Program = $p.FrankenPhp }
+        $fixture.Rules['TDS-Demo-8350-2'] = @{ Name = 'TDS-Demo-8350-2'; Group = 'Temple Digital Services demo 8350'; Program = $other.FrankenPhp }
+        Set-TdsFirewallRules $p @() 8350
+        Assert-True ($fixture.Rules.Count -eq 4 -and
+            @($fixture.Rules.Values | Where-Object Group -eq (Get-TdsFirewallGroup $other 8350)).Count -eq 3 -and
+            $fixture.Rules.ContainsKey('TDS-Demo-8350-2')) 'firewall removal is root-scoped for current and legacy rules'
+    } $paths
+
+    & $module {
+        param($p)
+        $now = [DateTimeOffset]::UtcNow
+        $key = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+        $issuer = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+        $script:store = [pscustomobject]@{
+            Certificates = [Security.Cryptography.X509Certificates.X509Certificate2Collection]::new()
+            Added = 0
+            Removed = 0
+        }
+        $store | Add-Member ScriptMethod Add {
+            param([Security.Cryptography.X509Certificates.X509Certificate2]$Cert)
+            $null = $this.Certificates.Add([Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPem($Cert.ExportCertificatePem()))
+            $this.Added++
+        }
+        $store | Add-Member ScriptMethod Remove { param($Cert) $this.Certificates.Remove($Cert); $this.Removed++ }
+        $store | Add-Member ScriptMethod Dispose {}
+        function script:Open-TdsCurrentUserRoot { return ,$store }
+        try {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $p.CA) | Out-Null
+            $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
+                'CN=Caddy Local Authority - 2026 ECC Root', $key, [Security.Cryptography.HashAlgorithmName]::SHA256)
+            $leaf = $request.CreateSelfSigned($now.AddDays(-1), $now.AddDays(1))
+            Write-TdsAtomicText $p.CA $leaf.ExportCertificatePem()
+            $leaf.Dispose()
+            Assert-Denied { Set-TdsCATrust $p } 'Expected the self-signed' 'non-CA certificate rejected'
+            $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($true, $false, 0, $true))
+            $signer = [Security.Cryptography.X509Certificates.X509SignatureGenerator]::CreateForECDsa($issuer)
+            $forged = $request.Create($request.SubjectName, $signer, $now.AddDays(-1), $now.AddDays(1), [byte[]]@(1))
+            Write-TdsAtomicText $p.CA $forged.ExportCertificatePem()
+            $forged.Dispose()
+            Assert-Denied { Set-TdsCATrust $p } 'signature does not verify' 'same-name CA signed by another key rejected'
+            $ca = $request.CreateSelfSigned($now.AddDays(-1), $now.AddDays(1))
+            Write-TdsAtomicText $p.CA $ca.ExportCertificatePem()
+            $ca.Dispose()
+            Set-TdsCATrust $p
+            Assert-True ($store.Added -eq 1 -and (Test-Path -LiteralPath (Join-Path $p.Home 'trusted-ca.json'))) 'validated certificate object imported and thumbprint recorded'
+            Remove-Item -LiteralPath $p.CA
+            Set-TdsCATrust $p -Untrust
+            Assert-True ($store.Removed -eq 1 -and $store.Certificates.Count -eq 0) 'recorded CA removed with source certificate absent'
+        } finally { $key.Dispose(); $issuer.Dispose() }
+    } $paths
+} finally {
+    if ([IO.Path]::GetFullPath($root) -cne (Join-Path $temp $name)) { throw 'Unexpected test directory.' }
+    Assert-TdsNoReparsePoints $root
+    if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+}

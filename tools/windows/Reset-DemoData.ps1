@@ -2,30 +2,33 @@
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [string]$DataRoot,
-    [ValidateSet('service-desk', 'check-collect')][string]$App,
-    [string]$AppDataPath
+    [ValidateSet('service-desk', 'check-collect')][string]$App
 )
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib/TdsDemo.psm1') -Force -DisableNameChecking
 $paths = Get-TdsPaths $DataRoot
-if ($AppDataPath -and !$App) { throw '-AppDataPath requires -App.' }
 if (!$PSCmdlet.ShouldProcess($paths.Data, 'Stop demo apps and recreate SQLite and storage')) { return }
 $lifecycle = Enter-TdsLock $paths
 try {
-    Stop-TdsServers $paths
     $selected = if ($App) { @($App) } else { $paths.Apps }
     $directories = @{}
     $targets = 'demo.sqlite', 'demo.sqlite-journal', 'demo.sqlite-shm', 'demo.sqlite-wal', 'storage', 'config.php', '.demo-seeded'
     # Validate both applications before deleting either application's files.
-    foreach ($name in $selected) {
-        $candidate = if ($AppDataPath) { $AppDataPath } else { Join-Path $paths.Data $name }
-        $data = Assert-TdsDataDirectory $paths $candidate
-        $directories[$name] = $data
+    foreach ($name in $paths.Apps) {
+        $directories[$name] = Assert-TdsDataDirectory $paths $name
+    }
+    foreach ($name in $paths.Apps) {
+        $data = $directories[$name]
         foreach ($target in $targets) {
             $item = Join-Path $data $target
             Assert-TdsNoReparsePoints $item
-            if (Test-Path -LiteralPath $item -PathType Container) {
+            $existing = Get-TdsItem $item
+            if (!$existing) { continue }
+            if ((Get-TdsFinalPath $item) -cne $item -or $existing.PSIsContainer -ne ($target -eq 'storage')) {
+                throw "Unexpected path or item type for reset: $item"
+            }
+            if ($existing.PSIsContainer) {
                 $links = Get-ChildItem -LiteralPath $item -Force -Recurse -Attributes ReparsePoint
                 if ($links) { throw "Refusing to remove a directory containing a reparse point: $item" }
             }
@@ -37,7 +40,9 @@ try {
             !(Test-Path -LiteralPath (Join-Path (Get-TdsAppPath $paths $name) 'vendor/autoload.php') -PathType Leaf)) {
             throw "Run Install-Runtime.ps1 before resetting $name."
         }
+        Assert-TdsPrivateAcl $envFile
     }
+    Stop-TdsServers $paths
     foreach ($name in $selected) {
         $data = $directories[$name]
         foreach ($target in $targets) {
