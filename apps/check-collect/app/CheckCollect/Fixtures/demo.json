@@ -1,0 +1,282 @@
+{
+  "member_slug": "demochecks",
+  "categories": {
+    "general": {
+      "name_zh": "演示供养",
+      "name_en": "Sample offering"
+    },
+    "lamp": {
+      "name_zh": "香灯供养",
+      "name_en": "Lamp offering"
+    },
+    "festival": {
+      "name_zh": "节庆敬仪",
+      "name_en": "Festival offering"
+    }
+  },
+  "custom_purpose": "演示 · 经书印赠",
+  "live_samples": [
+    "live_regular",
+    "live_same_number",
+    "live_amount_review"
+  ],
+  "samples": {
+    "live_regular": {
+      "member_name": "演示信众 · 现场甲",
+      "payer_name": "演示付款人 · 甲",
+      "check_number": "700001",
+      "check_date": "2026-06-18",
+      "amount_cents": 12500,
+      "purpose": "general"
+    },
+    "live_same_number": {
+      "member_name": "演示信众 · 现场乙",
+      "payer_name": "演示付款人 · 乙",
+      "check_number": "700001",
+      "check_date": "2026-06-18",
+      "amount_cents": 13750,
+      "purpose": "general"
+    },
+    "live_amount_review": {
+      "member_name": "演示信众 · 现场丙",
+      "payer_name": "演示付款人 · 丙",
+      "check_number": "700002",
+      "check_date": "2026-06-18",
+      "amount_cents": 8600,
+      "purpose": "general",
+      "entered_amount_cents": 6800
+    },
+    "amount_pending": {
+      "member_name": "演示信众 · 待改金额",
+      "payer_name": null,
+      "check_number": "700003",
+      "check_date": "2026-06-18",
+      "amount_cents": 9200,
+      "purpose": "general",
+      "entered_amount_cents": 2900
+    },
+    "amount_staff_pending": {
+      "member_name": "演示信众 · 收款员待改金额",
+      "payer_name": null,
+      "check_number": "700017",
+      "check_date": "2026-06-18",
+      "amount_cents": 9875,
+      "purpose": "general",
+      "entered_amount_cents": 8975
+    },
+    "amount_member_corrected": {
+      "member_name": "演示信众 · 信众已更正",
+      "payer_name": null,
+      "check_number": "700004",
+      "check_date": "2026-06-18",
+      "amount_cents": 10250,
+      "purpose": "general",
+      "entered_amount_cents": 12050
+    },
+    "amount_staff_corrected": {
+      "member_name": "演示信众 · 收款员已更正",
+      "payer_name": null,
+      "check_number": "700005",
+      "check_date": "2026-06-18",
+      "amount_cents": 11400,
+      "purpose": "general",
+      "entered_amount_cents": 14100
+    },
+    "missing_back": {
+      "member_name": "演示信众 · 缺背面照",
+      "payer_name": null,
+      "check_number": "700006",
+      "check_date": "2026-06-18",
+      "amount_cents": 6400,
+      "purpose": "general"
+    },
+    "unclear_front": {
+      "member_name": "演示信众 · 正面照模糊",
+      "payer_name": null,
+      "check_number": "700007",
+      "check_date": "2026-06-18",
+      "amount_cents": 7500,
+      "purpose": "general",
+      "unclear_front": true
+    },
+    "quick_entry": {
+      "member_name": "演示信众 · 现场补登",
+      "payer_name": null,
+      "check_number": "700008",
+      "check_date": "2026-06-18",
+      "amount_cents": 8800,
+      "purpose": "lamp"
+    },
+    "returned_predecessor": {
+      "member_name": "演示信众 · 原支票已退回",
+      "payer_name": "演示付款人 · 换票甲",
+      "check_number": "700009",
+      "check_date": "2026-06-18",
+      "amount_cents": 9500,
+      "purpose": "general"
+    },
+    "returned_successor": {
+      "member_name": "演示信众 · 退回后换票",
+      "payer_name": "演示付款人 · 换票甲",
+      "check_number": "700010",
+      "check_date": "2026-06-18",
+      "amount_cents": 9500,
+      "purpose": "general"
+    },
+    "cancelled_predecessor": {
+      "member_name": "演示信众 · 原登记已取消",
+      "payer_name": "演示付款人 · 换票乙",
+      "check_number": "700011",
+      "check_date": "2026-06-18",
+      "amount_cents": 10400,
+      "purpose": "general"
+    },
+    "cancelled_successor": {
+      "member_name": "演示信众 · 取消后换票",
+      "payer_name": "演示付款人 · 换票乙",
+      "check_number": "700012",
+      "check_date": "2026-06-18",
+      "amount_cents": 10400,
+      "purpose": "general"
+    },
+    "returned": {
+      "member_name": "演示信众 · 已退回",
+      "payer_name": null,
+      "check_number": "700013",
+      "check_date": "2026-06-18",
+      "amount_cents": 11600,
+      "purpose": "general"
+    },
+    "custom_purpose": {
+      "member_name": "演示信众 · 自定义用途",
+      "payer_name": null,
+      "check_number": "700014",
+      "check_date": "2026-06-18",
+      "amount_cents": 12700,
+      "purpose": "custom"
+    },
+    "replacement_pending": {
+      "member_name": "演示信众 · 待换支票",
+      "payer_name": null,
+      "check_number": "700015",
+      "check_date": "2026-06-18",
+      "amount_cents": 13800,
+      "purpose": "general"
+    },
+    "duplicate_original": {
+      "member_name": "演示信众 · 重复提示原件",
+      "payer_name": "演示付款人 · 同额甲",
+      "check_number": "700016",
+      "check_date": "2026-06-18",
+      "amount_cents": 14900,
+      "purpose": "general"
+    },
+    "duplicate_candidate": {
+      "member_name": "演示信众 · 重复提示待处理",
+      "payer_name": "演示付款人 · 同额乙",
+      "check_number": "700016",
+      "check_date": "2026-06-18",
+      "amount_cents": 14900,
+      "purpose": "general"
+    }
+  },
+  "batches": {
+    "baseline": {
+      "title": "端午节敬仪",
+      "report_heading": "端午节敬仪专用收费表",
+      "code": "B-20260618-01",
+      "first": 1,
+      "last": 30,
+      "status": "submitted",
+      "count": 30,
+      "total_cents": 358125,
+      "effective_revision": 2,
+      "revisions": {
+        "1": "invalidated",
+        "2": "handed_over",
+        "3": "pending_handover"
+      }
+    },
+    "same_day_open": {
+      "title": "端午节当日补收",
+      "report_heading": "端午节当日补收移交表",
+      "code": "B-20260618-02",
+      "first": 31,
+      "last": 54,
+      "status": "open",
+      "count": 24,
+      "total_cents": 367500,
+      "effective_revision": null,
+      "revisions": {}
+    },
+    "multi_day_prepared": {
+      "title": "三日香灯供养",
+      "report_heading": "三日香灯供养移交表",
+      "code": "B-20260619-01",
+      "first": 55,
+      "last": 72,
+      "status": "prepared",
+      "count": 18,
+      "total_cents": 322875,
+      "effective_revision": null,
+      "revisions": {
+        "1": "prepared"
+      }
+    },
+    "amended_submitted": {
+      "title": "端午节周末移交",
+      "report_heading": "端午节周末移交表",
+      "code": "B-20260619-02",
+      "first": 73,
+      "last": 78,
+      "status": "submitted",
+      "count": 6,
+      "total_cents": 116625,
+      "effective_revision": 2,
+      "revisions": {
+        "1": "handed_over",
+        "2": "handed_over"
+      }
+    }
+  },
+  "coverage": {
+    "checks": 100,
+    "source": {
+      "member": 69,
+      "staff": 31
+    },
+    "status": {
+      "accepted": 88,
+      "submitted": 4,
+      "correction_required": 2,
+      "on_hold": 2,
+      "replacement_required": 1,
+      "returned": 2,
+      "cancelled": 1
+    },
+    "custody": {
+      "not_received": 4,
+      "received": 94,
+      "returned_to_member": 2
+    },
+    "batch_status": {
+      "open": 1,
+      "prepared": 1,
+      "submitted": 2
+    },
+    "photos": 199,
+    "member_signatures": 70,
+    "check_versions": 104,
+    "evidence": 102,
+    "report_revisions": 6,
+    "invalidated_reports": 1,
+    "amendments": 2,
+    "handovers": 3,
+    "verification": {
+      "unverified": 9,
+      "discrepancy": 3,
+      "verified": 88
+    },
+    "photo_version_rows": 207
+  }
+}

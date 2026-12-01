@@ -1,10 +1,15 @@
 <?php
 
 use App\Enums\StaffRole;
+use App\Models\AgreementDocument;
+use App\Models\ManualAsset;
 use App\Models\User;
+use App\ServiceDesk\ExternalPresentation;
+use App\ServiceDesk\ExternalSettings;
 use Database\Seeders\DemoSeeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Storage;
 use Inertia\DevTools\DevTools;
 
 it('restricts staff routes by role', function (?StaffRole $role): void {
@@ -168,10 +173,19 @@ it('rejects demo seeding outside an opted-in local or demo environment', functio
     $this->assertDatabaseCount('users', 0);
 });
 
-it('provisions each fictional staff role once when demo seeding is explicitly enabled', function (): void {
+it('provisions the fictional accounts, approved assets and ended session history once', function (): void {
+    $disk = Storage::fake('local');
     $this->app->detectEnvironment(static fn(): string => 'demo');
-    config(['tds.demo' => true, 'tds.demo_password' => 'fictional-seeder-test-input']);
-    $this->seed(DemoSeeder::class)->seed(DemoSeeder::class);
+    $origin = ExternalPresentation::LIVE_ORIGIN;
+    config([
+        'tds.demo' => true,
+        'tds.demo_password' => bin2hex(random_bytes(16)),
+        'tds.chmeetings_url' => $origin . '/TDS_FIXTURE_NOT_A_TENANT/forms/TDS_FIXTURE_NOT_A_FORM',
+        'tds.frame_origins' => $origin,
+    ]);
+    $this->seed(DemoSeeder::class);
+    $files = $disk->allFiles('demo');
+    $this->seed(DemoSeeder::class);
 
     $this->assertDatabaseCount('users', count(StaffRole::cases()));
     foreach (StaffRole::cases() as $role) {
@@ -180,6 +194,43 @@ it('provisions each fictional staff role once when demo seeding is explicitly en
             ->sole();
         expect($user->role)->toBe($role)->and($user->hasVerifiedEmail())->toBeTrue();
     }
+    $this->assertDatabaseCount('workstations', 1);
+    $this->assertDatabaseHas('workstations', ['active_session_id' => null, 'device_token_hash' => null]);
+    $this->assertDatabaseCount('workstation_pairings', 0);
+    $this->assertDatabaseCount('manual_assets', 2);
+    expect(ManualAsset::query()->orderBy('mime')->pluck('mime')->all())->toBe(['application/pdf', 'image/png']);
+    foreach (ManualAsset::all() as $asset) {
+        expect(hash('sha256', $disk->get($asset->path)))->toBe($asset->sha256);
+    }
+    $this->assertDatabaseCount('service_sessions', 2);
+    expect(DB::table('service_sessions')->distinct()->pluck('status')->all())->toBe(['ended']);
+    $this->assertDatabaseHas('registrations', ['state' => 'completed', 'current_document_version' => 1]);
+    $this->assertDatabaseHas('registrations', [
+        'state' => 'cancelled',
+        'cancel_reason' => __('desk.demo_cancel_reason'),
+    ]);
+    $document = AgreementDocument::query()->sole();
+    expect($document->status->value)->toBe('signed');
+    expect(hash('sha256', $disk->get($document->signed_pdf_path)))->toBe($document->signed_sha256);
+    $this->assertDatabaseHas('signatures', [
+        'document_id' => $document->id,
+        'document_sha256' => $document->reviewed_sha256,
+    ]);
+    expect($disk->allFiles('demo'))->toBe($files);
+
+    $this->assertDatabaseCount('external_apps', 2);
+    $this->assertDatabaseHas('external_apps', [
+        'key' => ExternalPresentation::LIVE_KEY,
+        'url' => null,
+        'origin' => null,
+        'mode' => 'iframe',
+        'status' => 'active',
+    ]);
+    expect(ExternalSettings::list(admin: false)[0])->toMatchArray(['status' => 'active', 'view_only' => true]);
+    config(['tds.frame_origins' => '']);
+    expect(ExternalSettings::list(admin: false)[0]['status'])->toBe('blocked');
+    config(['tds.chmeetings_url' => null, 'tds.frame_origins' => $origin]);
+    expect(ExternalSettings::list(admin: true)[0]['status'])->toBe('blocked');
 });
 
 it('keeps Inertia request recording disabled even in local demo development', function (): void {

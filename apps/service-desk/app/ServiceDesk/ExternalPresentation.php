@@ -54,6 +54,17 @@ final class ExternalPresentation
         return $url;
     }
 
+    public static function liveConfigured(): bool
+    {
+        $url = config('tds.chmeetings_url');
+        return is_string($url) && ExternalOrigins::origin($url) === self::LIVE_ORIGIN && self::livePath($url);
+    }
+
+    public static function liveAvailable(): bool
+    {
+        return self::liveConfigured() && in_array(self::LIVE_ORIGIN, ExternalOrigins::frameOrigins(), true);
+    }
+
     /** @return array{?string, ?string} */
     private static function address(ExternalApp $app): array
     {
@@ -74,12 +85,16 @@ final class ExternalPresentation
     private static function eligible(ExternalApp $app, #[\SensitiveParameter] string $url, string $origin): bool
     {
         return match ($app->key) {
-            self::LIVE_KEY => $app->mode === 'iframe'
-                && preg_match('~\A/[^/]+/forms/[^/]+/?\z~', (string) parse_url($url, PHP_URL_PATH)) === 1,
+            self::LIVE_KEY => $app->mode === 'iframe' && self::livePath($url),
             self::MOCK_KEY => !self::usesLiveHost($origin)
                 && (str_starts_with($origin, 'https://') || $origin === config('tds.mock_form_origin')),
             default => !self::usesLiveHost($origin) && str_starts_with($origin, 'https://'),
         };
+    }
+
+    private static function livePath(#[\SensitiveParameter] string $url): bool
+    {
+        return preg_match('~\A/[^/]+/forms/[^/]+/?\z~', (string) parse_url($url, PHP_URL_PATH)) === 1;
     }
 
     private static function usesLiveHost(string $origin): bool

@@ -8,6 +8,10 @@ export default defineConfig({
   testDir: ".",
   fullyParallel: false,
   workers: 1,
+  projects: [
+    { name: "demo", testMatch: "**/m4a-*.spec.ts" },
+    { name: "regression", testIgnore: "**/m4a-*.spec.ts", dependencies: ["demo"] },
+  ],
   outputDir: process.env.TDS_SMOKE_ARTIFACTS
     ? `${process.env.TDS_SMOKE_ARTIFACTS}/playwright`
     : "../../artifacts/smoke-c/playwright",

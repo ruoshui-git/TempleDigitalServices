@@ -220,7 +220,7 @@ function Get-TdsPhpEnvironment($Paths) {
 
 function Get-TdsAppEnvironment($Paths, [string]$DataDirectory, [switch]$Testing) {
     $environment = Get-TdsPhpEnvironment $Paths
-    foreach ($name in 'APP_KEY', 'APP_PREVIOUS_KEYS', 'APP_ENV', 'APP_DEMO', 'TDS_DEMO_PASSWORD') {
+    foreach ($name in 'APP_KEY', 'APP_PREVIOUS_KEYS', 'APP_ENV', 'APP_DEMO', 'TDS_DEMO_PASSWORD', 'TDS_CHMEETINGS_URL') {
         # Use the isolated app's .env even when the operator has other Laravel apps open.
         $environment[$name] = $null
     }
@@ -869,17 +869,19 @@ function Write-TdsLauncher($Paths, $Links, $Network, $Ports) {
     }
     $lanSection = if ($lanRows) { "<h2>局域网地址 · LAN addresses</h2><ul>$($lanRows -join '')</ul>" }
     $accounts = foreach ($app in $Paths.Apps) {
-        if (Test-Path -LiteralPath (Join-Path $Paths.Data "$app/.demo-seeded") -PathType Leaf) {
-            if ($app -eq 'service-desk') {
-                '<li>服务台 · Service Desk <code>employee@sd.example.test</code>, <code>admin@sd.example.test</code></li>'
-            } else {
-                '<li>支票登记 · Check Collect <code>collector@cc.example.test</code>, <code>secretary@cc.example.test</code>, <code>admin@cc.example.test</code></li>'
-            }
+        $envFile = Join-Path $Paths.Data "$app/.env"
+        $autoload = Join-Path (Get-TdsAppPath $Paths $app) 'vendor/autoload.php'
+        Assert-TdsNoReparsePoints $envFile
+        Assert-TdsPrivateAcl $envFile
+        $password = Invoke-TdsNative $Paths.Php @((Join-Path $Paths.Project 'tools/demo-password.php'), $autoload, $envFile) (
+            Get-TdsPhpEnvironment $Paths)
+        $password = [Net.WebUtility]::HtmlEncode($password)
+        $users = if ($app -eq 'service-desk') {
+            '服务台 · Service Desk <code>employee@sd.example.test</code>, <code>admin@sd.example.test</code>'
+        } else {
+            '支票登记 · Check Collect <code>collector@cc.example.test</code>, <code>secretary@cc.example.test</code>, <code>admin@cc.example.test</code>'
         }
-    }
-    $accountSection = if ($accounts) {
-        "<h2>演示账户 · Demo accounts</h2><ul>$($accounts -join '')</ul>" +
-        '<p>密码在各应用的本地 <code>.env</code> 中。 <span lang="en">Find the passwords in the local <code>.env</code> files.</span></p>'
+        "<li>$users<details><summary>显示本机演示密码 · Show local demo password</summary><code>$password</code></details></li>"
     }
     $tokens = Get-Content -Raw (Join-Path $Paths.Project 'packages/design/tokens.css')
     $tokens = ($tokens -split '@theme inline', 2)[0]
@@ -903,12 +905,16 @@ li { margin-bottom: 0.5rem; }
 $lanSection
 <h2>信众登记二维码 · Member QR code</h2>
 <div role="img" aria-label="信众登记二维码 · Member QR code">$qr</div>
-<p>访客屏配对将在服务台流程中提供。 <span lang="en">Kiosk pairing will be available in the Service Desk workflow.</span></p>
-$accountSection
+<h2>访客屏配对 · Kiosk pairing</h2>
+<p>使用管理员账户登录员工工作台，选择演示工作站并点击「生成配对码」。打开访客屏，在 10 分钟内输入配对码并点击「配对访客屏」。</p>
+<p lang="en">Sign in to the Employee console as admin, select the demo workstation and click Issue pairing code. Open the Visitor kiosk, enter the code within 10 minutes and click Pair kiosk.</p>
+<h2>演示账户 · Demo accounts</h2>
+<ul>$($accounts -join '')</ul>
 </main>
 </html>
 "@
     $launcher = Join-Path $Paths.Home 'demo-launcher.html'
-    Set-Content -LiteralPath $launcher -Value $document -Encoding utf8NoBOM
+    Write-TdsAtomicText $launcher $document
+    Assert-TdsPrivateAcl $launcher
     $launcher
 }

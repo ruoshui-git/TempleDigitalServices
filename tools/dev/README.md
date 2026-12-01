@@ -1,10 +1,10 @@
-# M1a development on WSL
+# Development and demo on WSL
 
 From the repository root, run `tools/dev/setup-wsl.sh` with Node.js 26 and npm available. It installs PHP 8.5 through php.new only if needed, downloads and verifies pinned runtime assets, installs the Composer and npm locks, initializes missing app keys, migrates SQLite, and builds Vite assets. It uses a process-local PATH and preserves existing app keys and databases.
 
 - `tools/dev/check.sh service-desk`, `tools/dev/check.sh check-collect`, or `tools/dev/check.sh all` runs the format, lint, type and Pest checks.
 - `tools/dev/dev.sh` starts both FrankenPHP instances using the built frontend. Set `TDS_DEV_PORT_BLOCK` to your assigned block. The block starts at 8300 plus ten times the worker number. HTTPS uses offsets 1 and 2, Check Collect member HTTP uses offset 3, and the separate HTTPS `/mock-form` origin uses offset 4. Stop both with Ctrl+C.
-- `cd tests/e2e && npm test` runs the browser suite with Playwright 1.65.0 and the cached Chromium and WebKit builds. The guided signing test uses `uv` to compare the reviewed and signed PDF pages. The suite uses disposable application keys, a generated demo password, and isolated SQLite and storage directories. The browsers and health probe accept the runtime's internal CA for this test. Normal staff access requires trusting the CA.
+- `cd tests/e2e && npm test` runs the seeded demo walkthroughs before the browser regressions, using Playwright 1.65.0 and the cached Chromium and WebKit builds. The guided signing test uses `uv` to compare the reviewed and signed PDF pages. The suite uses disposable application keys, a generated demo password, isolated SQLite and storage directories, and a fictional loopback URL for the ChMeetings denial check. The browsers and health probe accept the runtime's internal CA for this test. Normal staff access requires trusting the CA.
 - `tools/dev/pdf-smokes/run.sh` produces the Linux PDF evidence under ignored `artifacts/`. The runner uses `uv` and the cached headless shell. `LARAVEL_PDF_CHROME_BINARY` overrides the Chrome path.
 
 The Caddy templates in `infra/caddy` accept `TDS_HTTPS_SITES`, `TDS_BIND_ADDRESSES`, `TDS_PUBLIC_ROOT`, and `TDS_CA_STORAGE`. Check Collect also accepts `TDS_HTTP_SITES` and `TDS_HTTPS_ORIGIN`. Keep the CA storage stable across starts. The templates run in classic mode and keep Caddy's admin endpoint off. The Linux script restricts its listeners to loopback.
@@ -17,7 +17,9 @@ The Service Desk launcher adds the mock origin to `TDS_KIOSK_FRAME_ORIGINS`. To 
 
 ## Local sample accounts
 
-Set `APP_DEMO=true` and choose a disposable `TDS_DEMO_PASSWORD` in each app's ignored `.env` before running `php artisan db:seed --class=DemoSeeder` in that app. The browser smoke sets these for its isolated runtime. Demo credentials are for fictional data.
+Choose a disposable `TDS_DEMO_PASSWORD` in each app's ignored `.env`, then run `tools/dev/dev.sh --demo`. The command creates and seeds fresh SQLite databases and private storage under ignored `runtime-data/dev/` for that run. Stop with Ctrl+C and restart with the same command to reset. The launcher prints the account names, passwords when run in a terminal, kiosk pairing steps, member link and local QR file path. A phone on a separate device needs the native Windows LAN demo, since WSL binds to loopback.
+
+To seed a development database separately, set `APP_DEMO=true` in its local `.env` and run `php artisan db:seed --class=DemoSeeder` in the app directory. The browser smoke sets demo mode and generates its own disposable credentials and data.
 
 ## Quality tooling
 

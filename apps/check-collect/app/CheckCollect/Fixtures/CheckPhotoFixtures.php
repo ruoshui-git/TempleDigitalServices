@@ -9,8 +9,18 @@ use RuntimeException;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 use Symfony\Component\Process\Process;
 
+/** @phpstan-type Details array{payer: string, number: string, date: string, amount: string, unclear?: bool} */
+// Keep the platform and GD failure checks beside the fixture rendering.
+// @mago-expect lint:cyclomatic-complexity
 final class CheckPhotoFixtures
 {
+    private const array DEFAULT_CHECK = [
+        'payer' => 'Sample Member',
+        'number' => '00042',
+        'date' => '2026-01-15',
+        'amount' => '123.45',
+    ];
+
     public static function front(string $font): string
     {
         $output = TemporaryDirectory::make();
@@ -23,10 +33,14 @@ final class CheckPhotoFixtures
         }
     }
 
-    public static function write(string $directory, string $font): void
+    /** @param array<string, Details> $checks Directory names for the requested fictional pairs. */
+    public static function write(string $directory, string $font, array $checks = []): void
     {
+        foreach (array_keys($checks) as $key) {
+            File::ensureDirectoryExists($directory . '/' . $key, 0o700);
+        }
         if (PHP_OS_FAMILY !== 'Windows') {
-            self::render($directory, $font);
+            self::render($directory, $font, $checks);
 
             return;
         }
@@ -40,8 +54,10 @@ final class CheckPhotoFixtures
             }
             $worker = <<<'PHP_WORKER'
                 require base64_decode($argv[1]);
-                App\CheckCollect\Fixtures\CheckPhotoFixtures::render(base64_decode($argv[2]), 'font.otf');
+                $checks = json_decode(file_get_contents('checks.json'), true, flags: JSON_THROW_ON_ERROR);
+                App\CheckCollect\Fixtures\CheckPhotoFixtures::render(base64_decode($argv[2]), 'font.otf', $checks);
                 PHP_WORKER;
+            File::put($staging->path('checks.json'), json_encode($checks, JSON_THROW_ON_ERROR));
 
             // Carry Unicode paths as ASCII arguments across the PHP CLI boundary.
             $process = new Process(
@@ -56,18 +72,44 @@ final class CheckPhotoFixtures
         }
     }
 
-    /** @internal Also called by the isolated GD worker on Windows. */
-    public static function render(string $directory, string $font): void
+    /**
+     * @internal Also called by the isolated GD worker on Windows.
+     * @param array<string, Details> $checks
+     */
+    public static function render(string $directory, string $font, array $checks): void
     {
-        foreach (PhotoSide::cases() as $side) {
-            $path = $directory . '/' . $side->value . '.jpg';
-            if (!imagejpeg(self::draw($side, $font), $path, 92)) {
-                throw new RuntimeException('Unable to write a fictional check photo.');
-            }
+        if ($checks === []) {
+            self::pair($directory, $font, self::DEFAULT_CHECK);
+            self::save($directory . '/front-blurred.jpg', self::draw(PhotoSide::Front, $font, [
+                ...self::DEFAULT_CHECK,
+                'unclear' => true,
+            ]));
+
+            return;
+        }
+
+        foreach ($checks as $key => $details) {
+            self::pair($directory . '/' . $key, $font, $details);
         }
     }
 
-    private static function draw(PhotoSide $side, string $font): GdImage
+    /** @param Details $details */
+    private static function pair(string $directory, string $font, array $details): void
+    {
+        foreach (PhotoSide::cases() as $side) {
+            self::save($directory . '/' . $side->value . '.jpg', self::draw($side, $font, $details));
+        }
+    }
+
+    private static function save(string $path, GdImage $image): void
+    {
+        if (!imagejpeg($image, $path, 92)) {
+            throw new RuntimeException('Unable to write a fictional check photo.');
+        }
+    }
+
+    /** @param Details $details */
+    private static function draw(PhotoSide $side, string $font, array $details): GdImage
     {
         $image = imagecreatetruecolor(1680, 1000);
         if ($image === false) {
@@ -86,18 +128,34 @@ final class CheckPhotoFixtures
         self::label($image, $font, 25, 150, 285, $ink, 'TRAINING DOCUMENT ONLY');
         self::label($image, $font, 26, 1080, 245, $ink, $side === PhotoSide::Front ? 'FRONT / 正面' : 'BACK / 背面');
         if ($side === PhotoSide::Front) {
-            self::label($image, $font, 28, 150, 395, $ink, 'Payer: Sample Member');
-            self::label($image, $font, 28, 985, 395, $ink, '2026-01-15   #00042');
+            self::label($image, $font, 28, 150, 395, $ink, 'Payer: ' . $details['payer']);
+            self::label($image, $font, 28, 985, 395, $ink, $details['date'] . '   #' . $details['number']);
             self::label($image, $font, 28, 150, 685, $ink, 'Pay to: Fictional Temple');
-            self::label($image, $font, 35, 1180, 685, $ink, '$123.45');
+            self::label($image, $font, 35, 1180, 685, $ink, '$' . $details['amount']);
+            if ($details['unclear'] ?? false) {
+                $image = self::blur($image);
+            }
         } else {
             self::label($image, $font, 28, 150, 395, $ink, 'Sample endorsement area');
-            self::label($image, $font, 28, 150, 685, $ink, 'Training use only');
+            self::label($image, $font, 28, 985, 395, $ink, 'Check #' . $details['number']);
+            self::label($image, $font, 28, 150, 685, $ink, 'Payer: ' . $details['payer']);
         }
         self::label($image, $font, 66, 238, 593, $void, 'SAMPLE · VOID · 演示');
         self::label($image, $font, 28, 150, 798, $ink, '000000000  000000000000  000000');
 
         return $image;
+    }
+
+    private static function blur(GdImage $image): GdImage
+    {
+        // Simulate an out-of-focus upload before drawing the legible safety markings.
+        $small = imagescale($image, 140, 83, IMG_BILINEAR_FIXED);
+        $blurred = $small === false ? false : imagescale($small, 1680, 1000, IMG_BILINEAR_FIXED);
+        if ($blurred === false || !imagefilter($blurred, IMG_FILTER_GAUSSIAN_BLUR)) {
+            throw new RuntimeException('Unable to blur a fictional check photo.');
+        }
+
+        return $blurred;
     }
 
     // The signature mirrors GD's text coordinates and style.

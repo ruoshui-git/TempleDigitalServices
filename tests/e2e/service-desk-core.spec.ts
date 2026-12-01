@@ -95,7 +95,8 @@ test("pairs a visitor kiosk and isolates each live service session", async ({
     await expect(kiosk.getByRole("heading", { name: "欢迎光临" })).toBeVisible();
     expect((await visitorContext.cookies()).find((cookie) => cookie.name === "__Host-tds_sd_kiosk"))
       .toMatchObject({ secure: true, httpOnly: true, sameSite: "Strict", path: "/" });
-    expect(await kioskState(kiosk)).toMatchObject({ generation: 0, screen: { payload: {} } });
+    const idle = await kioskState(kiosk);
+    expect(idle.screen).toMatchObject({ type: "welcome", payload: {} });
     await expect(consolePage.getByText("在线", { exact: true })).toBeVisible();
 
     const logout = await consolePage.request.post(`${serviceDesk}/logout`, {
@@ -107,7 +108,7 @@ test("pairs a visitor kiosk and isolates each live service session", async ({
     await consolePage.getByRole("button", { name: "开始会话" }).click();
     await expect(consolePage.getByRole("button", { name: "结束会话" })).toBeVisible();
     const first = await kioskState(kiosk);
-    expect(first).toMatchObject({ generation: 1, revision: 1 });
+    expect(first).toMatchObject({ generation: idle.generation + 1, revision: 1 });
 
     await consolePage.getByLabel("中文标题").fill("演示办理说明");
     await consolePage.getByLabel("英文标题").fill("Sample service instructions");
@@ -228,7 +229,9 @@ test("pairs a visitor kiosk and isolates each live service session", async ({
     await expect(kiosk.getByRole("heading", { name: "欢迎光临" })).toBeVisible();
     await expect(kiosk.locator("canvas")).toHaveCount(0);
     expect((await kiosk.request.get(file)).status()).toBe(404);
-    expect(await kioskState(kiosk)).toMatchObject({ generation: 2, screen: { type: "welcome", payload: {} } });
+    expect(await kioskState(kiosk)).toMatchObject({
+      generation: first.generation + 1, screen: { type: "welcome", payload: {} },
+    });
 
     await consolePage.getByRole("button", { name: "开始会话" }).click();
     await consolePage.getByLabel("画面类型").click();

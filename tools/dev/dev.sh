@@ -15,8 +15,9 @@ case "${1:-}" in
         mode=smoke
         : "${TDS_DEMO_PASSWORD:?Set a disposable password for the smoke test}"
         ;;
+    --demo) mode=demo ;;
     "") mode=dev ;;
-    *) echo "Usage: $0 [--smoke]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--demo|--smoke]" >&2; exit 2 ;;
 esac
 
 member_http="http://127.0.0.1:$((block + 3))"
@@ -62,6 +63,17 @@ fi
 
 mkdir -p "$root/runtime-data/caddy" "$root/runtime-data/dev"
 run_dir=$(mktemp -d "$root/runtime-data/dev/$mode.XXXXXX")
+declare -A demo_passwords
+if [[ "$mode" == demo ]]; then
+    for name in service-desk check-collect; do
+        app="$root/apps/$name"
+        if [[ ! -f "$app/.env" || ! -f "$app/vendor/autoload.php" ]]; then
+            echo "Set up $name with tools/dev/setup-wsl.sh before starting the demo." >&2
+            exit 1
+        fi
+        demo_passwords[$name]=$(php "$root/tools/demo-password.php" "$app/vendor/autoload.php" "$app/.env")
+    done
+fi
 export TDS_CA_STORAGE="$root/runtime-data/caddy"
 export TDS_BIND_ADDRESSES=127.0.0.1
 export TDS_BUILD_VERSION
@@ -103,16 +115,29 @@ start() {
             export TDS_KIOSK_ANCESTORS="$TDS_HTTPS_ORIGIN"
             export TDS_KIOSK_ORIGINS="$TDS_HTTPS_ORIGIN"
             export TDS_KIOSK_FRAME_ORIGINS="$TDS_MOCK_FORM_ORIGIN${TDS_KIOSK_FRAME_ORIGINS:+,$TDS_KIOSK_FRAME_ORIGINS}"
+            if [[ "$mode" == smoke ]]; then
+                export TDS_CHMEETINGS_URL="$TDS_MOCK_FORM_ORIGIN/fictional/forms/sample"
+                export TDS_KIOSK_FRAME_ORIGINS="$TDS_MOCK_FORM_ORIGIN"
+            elif [[ "$mode" == demo ]]; then
+                unset TDS_CHMEETINGS_URL
+            fi
         fi
         if [[ -n "$http_port" ]]; then
             export TDS_HTTP_SITES="http://$TDS_BIND_ADDRESSES:$http_port"
             export TDS_MEMBER_ORIGIN="$member_origin" TDS_MEMBER_ORIGINS="$member_origins"
             export PHP_INI_SCAN_DIR="$PWD/config"
         fi
-        if [[ "$mode" == smoke ]]; then
+        if [[ "$mode" != dev ]]; then
             export APP_ENV=local APP_DEBUG=false APP_DEMO=true
+            export DB_CONNECTION=sqlite DB_URL=''
+            export TDS_ENV_PATH="$PWD"
             export DB_DATABASE="$run_dir/$name.sqlite"
             export LARAVEL_STORAGE_PATH="$run_dir/$name"
+            export APP_CONFIG_CACHE="$run_dir/$name-config.php"
+            unset APP_PREVIOUS_KEYS
+            if [[ "$mode" == demo ]]; then
+                export TDS_DEMO_PASSWORD="${demo_passwords[$name]}"
+            fi
             mkdir -p "$LARAVEL_STORAGE_PATH"/{app/private,framework/{cache/data,sessions,views},logs}
             touch "$DB_DATABASE"
             export APP_KEY
@@ -128,7 +153,7 @@ start() {
             slug=$(php "${slug_command[@]}")
             if [[ "$slug" =~ ^[a-z2-7]{10}$ ]]; then
                 printf '%s/s/%s\n' "$member_origin" "$slug" >"$run_dir/check-collect.member-url"
-            elif [[ -n "$slug" || "$mode" == smoke ]]; then
+            elif [[ -n "$slug" || "$mode" != dev ]]; then
                 echo 'Check Collect did not return a valid active collection location slug.' >&2
                 exit 1
             fi
@@ -162,5 +187,19 @@ else
     printf 'Member submission requires an active collection location. Seed the local demo data or create a location as an admin.\n'
 fi
 printf 'Mock external form: https://127.0.0.1:%d/mock-form\n' "$((block + 4))"
+if [[ "$mode" == demo ]]; then
+    qr="$run_dir/member-qr.svg"
+    php "$root/tools/windows/lib/member-qr.php" "$root/apps/check-collect/vendor/autoload.php" \
+        "$(<"$run_dir/check-collect.member-url")" >"$qr"
+    printf 'Member QR (loopback): %s\n' "$qr"
+    printf 'Visitor kiosk: https://127.0.0.1:%d/kiosk\n' "$((block + 1))"
+    printf '%s\n' 'Kiosk pairing: Sign in to the Employee console as admin, select the demo workstation and click Issue pairing code. Open the Visitor kiosk, enter the code within 10 minutes and click Pair kiosk.'
+    printf '%s\n' 'Service Desk accounts: employee@sd.example.test, admin@sd.example.test'
+    printf '%s\n' 'Check Collect accounts: collector@cc.example.test, secretary@cc.example.test, admin@cc.example.test'
+    if [[ -t 1 ]]; then
+        printf 'Local demo passwords: Service Desk %s, Check Collect %s\n' \
+            "${demo_passwords[service-desk]}" "${demo_passwords[check-collect]}"
+    fi
+fi
 printf 'Runtime logs: %s\n' "$run_dir"
 wait -n "${pids[@]}"

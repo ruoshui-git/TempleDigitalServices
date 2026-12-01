@@ -2,14 +2,12 @@
 
 namespace App\ServiceDesk;
 
-use App\Enums\AgreementStatus;
 use App\Enums\RegistrationState;
 use App\Enums\ScreenType;
 use App\Models\AgreementDocument;
 use App\Models\Registration;
 use App\Models\ServiceSession;
 use App\Models\Workstation;
-use App\Support\CanonicalJson;
 use App\Support\Idempotency;
 use App\Support\IdempotencyOutcome;
 use App\Support\IdempotencyReservation;
@@ -19,7 +17,6 @@ use App\Support\PdfRenderer;
 use App\Support\Tx;
 use Closure;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
@@ -113,7 +110,7 @@ final readonly class SignAgreement
             return $registration;
         }
 
-        self::save($station, $session, $evidence, $path, $hash);
+        AgreementSignatureEvidence::record($session, $evidence->document, $evidence->certificate, $path, $hash);
         $registration->state = RegistrationState::Signed;
         $response = (object) [
             ...((array) $input),
@@ -183,33 +180,5 @@ final readonly class SignAgreement
         );
         $this->appender->append($reviewed, $certificatePdf, $destination);
         File::delete($certificatePdf);
-    }
-
-    private static function save(
-        Workstation $station,
-        ServiceSession $session,
-        AgreementSignatureEvidence $evidence,
-        string $path,
-        string $hash,
-    ): void {
-        $document = $evidence->document;
-        $certificate = $evidence->certificate;
-        $document->status = AgreementStatus::Signed;
-        $document->signed_pdf_path = $path;
-        $document->signed_sha256 = $hash;
-        $document->certificate = $evidence->json;
-        $document->save();
-        DB::table('signatures')->insert([
-            'document_id' => $document->id,
-            'document_sha256' => $document->reviewed_sha256,
-            'image_path' => dirname($path) . '/signature.png',
-            'image_sha256' => $certificate->signature_sha256,
-            'intent' => CanonicalJson::encode($certificate->intent),
-            'signed_at' => $certificate->signed_at,
-            'workstation_id' => $station->id,
-            'session_id' => $session->id,
-            'session_generation' => $session->generation,
-            'ua_hash' => $certificate->ua_sha256,
-        ]);
     }
 }
