@@ -8,4 +8,6 @@
 3. For an interrupted delegate: inspect its branch and worktree for committed work, then either re-delegate the remainder with a fresh brief or cancel it. Never assume uncommitted worktree changes are complete.
 4. Update `PROJECT_STATE.md` and the ledger before resuming work.
 
+If the WSL link reports `unreachable` after a WSL restart, run `wsl.exe -d Ubuntu -e bash ~/code/TempleDigitalServices/tools/dev/t3-wsl-serve.sh start` (the path inside the WSL clone), then verify with `t3_environment_read`.
+
 Do not `wsl --shutdown` without checking for active delegates and the owner's other WSL workloads (ERPNext Docker stack).

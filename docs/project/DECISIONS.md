@@ -45,3 +45,13 @@ WSL hosts unrelated live workloads. Concurrency is limited instead (≤ 3 heavy 
 - **Change:** owner-authorized. `.wslconfig` memory 14 GB → **10 GB**, `processors=12` added. Other settings preserved. Backup: `%USERPROFILE%\.wslconfig.bak-2026-12-01-before-tds`.
 - **Verified:** the guest shows 12 CPUs and 9.7 GiB. The ERPNext containers restarted automatically.
 - **Incidents:** the first restart attempt failed with `Wsl/Service/E_UNEXPECTED`; a second shutdown/start succeeded. T3 does not restart its WSL backend by itself, so the owner restarts it manually. See `ENVIRONMENT.md`.
+
+## D-010 — Transport: HTTPS for staff and kiosk, HTTP only for member routes (2026-12-01; supersedes D-007)
+- **Why D-007 changed:** review 2.1 (AR, D-007 challenge) noted that plain HTTP on the LAN exposes staff credentials, kiosk pairing, correction grants and signatures to observers.
+- **HTTPS:** each app serves HTTPS through FrankenPHP's internal CA.
+  - The kiosk VM trusts the CA (installed by `provision.sh`).
+  - The Windows host trusts it after a one-time, owner-approved `frankenphp trust`-equivalent install into the user store.
+  - Staff cookies are `Secure`.
+- **HTTP:** only Check Collect `:8120`, serving member routes `/s/*` and built assets, so members' phones need no CA. Every other path redirects to HTTPS. The member token cookie is HttpOnly, SameSite=Strict, path `/s/`.
+- **Binding:** listeners bind to loopback plus detected LAN/Default Switch IPs only.
+- **Production:** publicly trusted HTTPS everywhere.

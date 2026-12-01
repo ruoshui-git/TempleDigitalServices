@@ -1,6 +1,6 @@
 # Temple Digital Services — Design System (v0.1 draft)
 
-_Owner: root agent. Every frontend worker MUST use these tokens and conventions. No app may invent its own palette, type scale or terminology. Implemented in the shared package `packages/design` (CSS tokens + Tailwind 4 `@theme` + Nuxt UI `app.config` defaults)._
+_Owner: root agent. Every frontend worker MUST use these tokens and conventions. No app may invent its own palette, type scale or terminology. Implemented in the shared package `packages/design` (CSS tokens + Tailwind 4 `@theme` + shadcn-vue CSS-variable theme, D-005)._
 
 ## 1. Character
 
@@ -95,10 +95,10 @@ Chinese text uses no italics and no letter-spacing tricks. Emphasis comes from w
 
 Responsive breakpoints are Tailwind defaults (`sm` 640, `md` 768, `lg` 1024, `xl` 1280). Staff UIs must remain usable on a phone (stacked cards replace table rows below `md`).
 
-## 7. Component conventions (Nuxt UI)
+## 7. Component conventions (shadcn-vue on Reka UI, D-005)
 
-- **Buttons:** one `solid primary` per view region. Secondary actions are `outline neutral`. Destructive actions are `soft error` and always confirm in a `UModal` that names the object, e.g. `退回支票 #00123（张三）？`.
-- **Status badges:** `UBadge variant="subtle"` with an icon. One mapping table lives in code (`statusMeta`), shared by every view, export label and test.
+- **Buttons:** one `default` (primary) per view region. Secondary actions use `outline`. Destructive actions use `destructive` and always confirm in an `AlertDialog` that names the object, e.g. `退回支票 #00123（张三）？`.
+- **Status badges:** `StatusBadge` (shared, built on shadcn `Badge`) with a tinted background and an icon. One mapping table lives in code (`statusMeta`), shared by every view, export label and test.
 - **Forms:**
   - The label always sits above the field; placeholders are never the only label.
   - Required fields are marked `*` with a legend. Optional fields say `（选填）`.
@@ -147,7 +147,7 @@ Copy rules:
   - A4 portrait, 18 mm margins, Noto Sans CJK SC.
   - Header: custom heading (e.g. `端午节敬仪专用收费表`), batch ID, revision, location, date range.
   - Table header repeats on every page; amounts right-aligned with tabular figures.
-  - Footer: `第 X 页 / 共 Y 页`, generated timestamp, document hash prefix.
+  - Footer: `第 X 页 / 共 Y 页`, generated timestamp, and the manifest checksum `清单校验码` (the SHA-256 of the batch manifest; a PDF cannot contain its own hash, AR-04).
   - The last page has totals and the collector signature area: `收集员签名：________ 日期：________`.
   - Fictional-data watermark `演示数据 · SAMPLE` in the POC.
 - **XLSX:**

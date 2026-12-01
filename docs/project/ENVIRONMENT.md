@@ -101,6 +101,8 @@ Procedure: back up `.wslconfig` → apply the dev profile → `wsl --shutdown` (
 | First restart | ⚠️ `wsl -l` showed *Running* within seconds of shutdown. The next `wsl.exe` call hung, then failed with `Wsl/Service/E_UNEXPECTED`. A second `wsl --shutdown` followed by a normal start worked. |
 | T3 WSL backend (`server-child-wsl_Ubuntu`) and its relay tunnel | ❌ **Not restarted automatically.** The child log stops at 03:51:42 "backend child process failure". The link reports `unreachable` and calls fail with "did not answer at …t3coderelay.com". It needs the owner to restart the WSL backend from the T3 desktop app. |
 
+**Recovered without the owner:** running the WSL runtime's own `t3 serve --mode desktop --host 0.0.0.0 --port 3774` as a transient systemd user unit (`t3-serve`) re-registered the T3 Connect tunnel, and `t3_environment_read` on `<T3_WSL_ENV_ID>…` succeeded (00:02 local, 2026-12-01). This is scripted in `tools/dev/t3-wsl-serve.sh start|stop|status`. If the desktop app later starts its own WSL backend, stop the unit first, because both bind port 3774.
+
 Lessons for future restarts:
 - Expect to restart the T3 WSL backend by hand afterwards, and verify with `t3_environment_read` on env `<T3_WSL_ENV_ID>…`, not with `pgrep -f`. The pgrep probe gave a false positive by matching its own `bash -c` command line.
 - Don't restart WSL while WSL delegates are active.
