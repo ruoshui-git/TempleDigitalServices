@@ -12,3 +12,4 @@
 | 1.7 | WSL restart + dev profile (root, owner-authorized) | Windows/WSL | root | — | `ENVIRONMENT.md` resilience section, D-009 | Done; T3 WSL backend restored by root via `tools/dev/t3-wsl-serve.sh` |
 | 2.1 | Independent architecture review v0.1 | Windows | codex_personal / gpt-6.2-sol (xhigh) | `delegate-task:89b38f65` | `REVIEW_FINDINGS.md` (19 findings; resolved in v0.2 `3a66620`) | Done |
 | 2.2 | Re-review architecture v0.2 (AR resolution) | Windows | codex_ws3 / gpt-6.2-sol (high) | `delegate-task:9414c66d` | `REVIEW_FINDINGS.md` RR-01..12 → v0.3 §12 | Done |
+| 3.1 | M1a orchestrator: foundation + Linux risk smokes (A: CJK PDF, B: signed-derivative composition, C: both apps/HTTPS/cookies/CSP) + CONTRACTS.md draft + CI | WSL | codex_ws1 / gpt-6.2-sol (high) → workers ws2–ws4/personal | `remote-delegate:37dd1975`, WSL thread `mcp:launch:424b711a` | `integration/m1a` | Running |

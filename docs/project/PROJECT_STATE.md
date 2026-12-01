@@ -6,7 +6,7 @@ _Authoritative snapshot for recovery. Update after every milestone and before ri
 
 ## Current milestone
 
-Phases 0–2 (preflight, research, architecture, design, consolidated plan) are **complete**. **Waiting on the owner to approve `MASTER_PLAN.md`.** No application code exists yet.
+**M1 (foundation + risk retirement) in progress.** The plan was approved with changes on 2026-12-01 (D-011). The repo is public with sanitized history (D-012). M1a (Linux side) is delegated to a WSL orchestrator. M1b (Windows runtime scripts + Windows smokes) follows after M1a is reviewed.
 
 ## Completed
 
@@ -37,6 +37,6 @@ See `TASK_LEDGER.md`.
 
 ## Next actions
 
-1. On approval: record the answers to Q1–Q5 in `DECISIONS.md`, then start M1 (foundation + risk retirement) through a WSL Sol orchestrator.
-2. M1 exit: risk smokes pass on Windows and WSL; `CONTRACTS.md` independently reviewed.
-3. Then M2 (Check Collect + kiosk VM in parallel) and M3 (Service Desk).
+1. When M1a reports: review the diff, rerun `tools/dev/check.sh all` + Playwright in WSL, inspect the smoke evidence and the login screens, then start an independent review. Resolve the CONTRACTS.md open questions, and freeze contracts after an independent review.
+2. M1b: a Windows-local worker writes and tests Install-Runtime/Start-Demo/Stop-Demo (both apps, trusted HTTPS via local CA, firewall rules per D-011 Q2) and runs the Windows smokes.
+3. Then M2 (Check Collect slices + kiosk VM in parallel) and M3.
