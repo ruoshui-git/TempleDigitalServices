@@ -29,6 +29,55 @@ final class PdfPublisher
      */
     public function publish(string $publicId, Closure $render, Closure $commit): mixed
     {
+        return $this->publishAttempt($publicId, $render, $commit);
+    }
+
+    /**
+     * @param Closure(string): void $render
+     * @param Closure(string, string): IdempotencyOutcome $commit
+     */
+    public function publishIdempotent(
+        IdempotencyReservation $reservation,
+        string $publicId,
+        Closure $render,
+        Closure $commit,
+    ): IdempotencyOutcome {
+        if (DB::transactionLevel() !== 0 || $reservation->ownerToken === null) {
+            throw new LogicException('PDF publication requires an owned reservation outside the write transaction.');
+        }
+
+        try {
+            return $this->publishAttempt(
+                $publicId,
+                $render,
+                static fn(string $path, string $hash) => Idempotency::inMutation($reservation, static fn() => $commit(
+                    $path,
+                    $hash,
+                )),
+                static fn(IdempotencyOutcome $outcome) => $outcome->isSuccess(),
+                // The digest prefix lets the orphan scan identify a live lease.
+                substr(hash('sha256', $reservation->ownerToken), 0, 16),
+            );
+        } catch (Throwable $error) {
+            Idempotency::release($reservation);
+            throw $error;
+        }
+    }
+
+    /**
+     * @template T
+     * @param Closure(string): void $render
+     * @param Closure(string, string): T $commit
+     * @param (Closure(T): bool)|null $keepArtifact
+     * @return T
+     */
+    private function publishAttempt(
+        string $publicId,
+        Closure $render,
+        Closure $commit,
+        ?Closure $keepArtifact = null,
+        ?string $leaseHash = null,
+    ): mixed {
         if (!Str::isUlid($publicId)) {
             throw new InvalidArgumentException('A PDF publication requires a public ULID.');
         }
@@ -37,15 +86,16 @@ final class PdfPublisher
             throw new LogicException('Publish PDFs outside an existing write transaction.');
         }
 
-        // Each attempt owns its own directory, even if two PDFs have identical bytes.
-        $directory = 'pdf/' . Str::uuid() . '/' . $publicId;
+        // Keep the directory component at 36 characters for Windows paths.
+        $attempt = $leaseHash === null ? (string) Str::uuid() : $leaseHash . '-' . Str::random(19);
+        $directory = 'pdf/' . $attempt . '/' . $publicId;
         $disk = Storage::disk('local');
         $absoluteDirectory = $disk->path($directory);
-        File::ensureDirectoryExists($absoluteDirectory, 0o700);
         $staging = $disk->path($directory . '/pending.pdf');
 
-        $committed = false;
+        $published = false;
         try {
+            File::ensureDirectoryExists($absoluteDirectory, 0o700);
             $render($staging);
 
             if (!is_file($staging) || file_get_contents($staging, length: 5) !== '%PDF-') {
@@ -62,19 +112,16 @@ final class PdfPublisher
                 throw new RuntimeException('Could not finalize PDF artifact.');
             }
 
-            return Tx::write(static function () use ($commit, $path, $hash, &$committed): mixed {
-                DB::afterCommit(static function () use (&$committed): void {
-                    $committed = true;
-                });
-
-                return $commit($path, $hash);
+            return Tx::write(static fn() => $commit($path, $hash), static function (mixed $result) use (
+                $keepArtifact,
+                &$published,
+            ): void {
+                $published = $keepArtifact === null || $keepArtifact($result);
             });
-        } catch (Throwable $exception) {
-            if (!$committed) {
+        } finally {
+            if (!$published) {
                 File::deleteDirectory(dirname($absoluteDirectory));
             }
-
-            throw $exception;
         }
     }
 }
