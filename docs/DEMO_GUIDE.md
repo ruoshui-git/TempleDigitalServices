@@ -25,16 +25,16 @@ At the start of Demo 1, open the configured entry through **在访客屏打开�
 
 Allow about **10 minutes** for matching and handover and **4 extra minutes** for phone submissions. Sign in as the collector and secretary in separate browser profiles. Have fictional paper checks, a printer or prepared paper prop, and the public collection QR at hand.
 
-Before presenting, look in **支票审核** (Check review) and **批次** (Batches) to confirm which fixtures your build seeds. The full DEMO-2 fixture set calls for about 100 fictional checks. Select examples of duplicate numbers, wrong amounts, missing or unclear photos, digital registrations without paper, paper without a registration, corrections, replacements, returns, custom purposes, multiple same-day batches, a multi-day batch with a custom heading, and prepared and submitted reports. Find rows by the visible status, date, or search filters. Use the check or batch reference displayed by the current run.
+Start with the 100 checks at **演示收款点**. In **支票审核** (Check review), search for **现场甲** and **现场乙**. Both use check number `700001` dated June 18, 2026, with different payers and amounts of **$125.00** and **$137.50**. They start as submitted and physically unreceived. **现场丙** is a separate discrepancy example with **$86.00** on the check and **$68.00** entered. The fixture manifest lists the other exceptions and their lookup names. [Demo seed manifest](../apps/check-collect/app/CheckCollect/Fixtures/demo.json)
 
-If the lists start empty, submit a fictional check through the member link and use collector **快速登记** (Quick entry) for a paper-only example. Use the collection location shown by the launcher. Add the two checks to the demonstration as you verify them. The repository can generate a matching front and back to print, photograph, or upload. In a prepared WSL checkout run:
+Generate the matching paper props in a prepared WSL checkout.
 
 ```bash
 export PATH="$HOME/.config/herd-lite/bin:$PATH"
-(cd apps/check-collect && php artisan tds:member-check-fixtures)
+(cd apps/check-collect && php artisan tds:member-check-fixtures --demo)
 ```
 
-The command writes `front.jpg` and `back.jpg` under ignored `artifacts/phase-b/cc-member/fixtures/`. Both sides have the fictional overprint and zeroed MICR. Copy them to the demo device privately or print the pair. For a second check with independent data, prepare another visibly marked fictional prop with a zeroed MICR line and a different check number or date.
+The command writes `front.jpg` and `back.jpg` under the ignored `artifacts/phase-b/cc-member/fixtures/` directory. Print the pairs in `live_regular/` and `live_same_number/` for matching, and the pair in `live_amount_review/` if rehearsing the discrepancy. Each image has the fictional overprint and a zeroed MICR line. Save the standalone fixture pair for the live phone flow and enter its printed check details in the member form.
 
 | Elapsed | Collector and secretary actions | Expected result |
 | --- | --- | --- |
@@ -44,7 +44,7 @@ The command writes `front.jpg` and `back.jpg` under ignored `artifacts/phase-b/c
 | 6:00–8:00 | Physically pass the sample checks and signed report to the person playing the secretary. Under **记录实物移交** (Record physical handover), select the revision on the signed paper, tick the acknowledgment, and choose **确认移交** (Confirm handover). | The collector sees **已移交总秘书处** (Submitted), with the handover recorded for that revision. |
 | 8:00–10:00 | Refresh **总秘书处** (General secretary), find the batch by title or code, and open it. Inspect a check row. Choose **下载 PDF** (Download PDF), **下载 XLSX** (Download XLSX), and **下载归档 ZIP** (Download archive ZIP). | PDF and XLSX totals agree with the batch. The XLSX keeps leading zeros. The authorized archive includes the report, structured records, and available evidence and images. |
 
-For a revision drill, reopen the prepared batch with a reason before the simulated handover. Prepare it again, print and sign the new version, and confirm handover with that version. The former revision is marked **已失效** (Invalidated). For a screen-only rehearsal without paper, stop at **待移交** (Prepared for handover) and open an existing submitted fixture on the secretary side, if one is available.
+For a revision drill, use **三日香灯供养**, the prepared batch spanning three check dates. Reopen it with a reason, then prepare, print, sign and hand over the new revision. The former revision is marked **已失效** (Invalidated). In a screen-only rehearsal, stop at **待移交** (Prepared for handover) and open **端午节敬仪** on the secretary side. Its effective revision is **2**, with **30 checks** totaling **$3,581.25**. Revision **1** was invalidated, and amendment revision **3** is waiting for its own paper handover.
 
 ## Physical device rehearsal
 
