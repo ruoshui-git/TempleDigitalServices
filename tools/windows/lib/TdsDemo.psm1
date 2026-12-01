@@ -517,10 +517,14 @@ function Get-TdsOwnedProcess($Paths, [string]$PidFile) {
         if ($process.SafeHandle.IsInvalid) { throw 'Could not open the process handle.' }
         $image = Get-TdsFinalPath $process.MainModule.FileName
         $binary = [IO.Path]::GetDirectoryName($image)
-        if ($image -ne (Get-TdsFinalPath $record['image']) -or
-            [IO.Path]::GetFileName($binary) -notmatch '^frankenphp-[\d.]+$' -or
+        if ([IO.Path]::GetFileName($binary) -notmatch '^frankenphp-[\d.]+$' -or
             [IO.Path]::GetDirectoryName($binary) -ne (Get-TdsFinalPath $Paths.Runtime) -or
             [IO.Path]::GetFileName($image) -ne 'frankenphp.exe') { return }
+        if ($record['image'] -notmatch ('^' + [regex]::Escape($Paths.Runtime) + '\\frankenphp-[\d.]+\\frankenphp\.exe$')) {
+            throw 'Process record names an image outside this runtime.'
+        }
+        Assert-TdsNoReparsePoints $record['image']
+        if ($image -ne (Get-TdsFinalPath $record['image'])) { return }
         $owned = $process
         $process = $null
         $owned
@@ -672,6 +676,7 @@ function ConvertTo-TdsFirewallSubnet([string]$Address) {
         })
         if ($bits -match '^1+0*$') { return "$ip/$($bits.TrimEnd('0').Length)" }
     }
+    if ($Address -match '^\d+\.\d+\.\d+\.\d+$') { return "$Address/32" }
     $Address
 }
 

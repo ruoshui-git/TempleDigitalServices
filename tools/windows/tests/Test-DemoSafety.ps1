@@ -69,6 +69,21 @@ try {
         Assert-Denied { Get-TdsLocalCA (Join-Path $junction 'root.crt') } 'reparse point' 'CA reparse ancestor rejected'
     } finally { [IO.Directory]::Delete($junction) }
 
+    $storage = Join-Path $sd 'storage'
+    New-Item -ItemType Directory -Path $storage | Out-Null
+    $nested = Join-Path $storage 'nested'
+    New-Item -ItemType Junction -Path $nested -Target $cc | Out-Null
+    try {
+        Assert-Denied { & "$scripts/Reset-DemoData.ps1" -DataRoot $root } 'containing a reparse point' 'reset rejects a junction inside storage'
+    } finally { [IO.Directory]::Delete($nested) }
+    $symlink = Join-Path $paths.Caddy 'linked-root.crt'
+    try { New-Item -ItemType SymbolicLink -Path $symlink -Target $sdMarker | Out-Null }
+    catch { Write-Host 'SKIP symbolic link creation is unavailable.' }
+    if (Get-TdsItem $symlink) {
+        Assert-Denied { Get-TdsLocalCA $symlink } 'reparse point' 'CA file symlink rejected'
+        [IO.File]::Delete($symlink)
+    }
+
     Write-TdsAtomicText $pidFile 'malformed'
     Write-TdsAtomicText $ccMarker (Get-Content -LiteralPath $sdMarker -Raw)
     Assert-Denied {
@@ -181,6 +196,9 @@ try {
         $rules = @(Get-TdsFirewallPlan $p $network $ports 8350)
         Assert-True (($rules.Profile -join ';') -eq 'Private;Private,Domain;Public') 'firewall profiles follow D-014'
         Assert-True ($rules[2].RemoteAddress -eq '203.0.113.0/26' -and $rules[2].LocalAddress -eq '203.0.113.4') 'Public rule has host and subnet scopes'
+        $links = @( (Get-TdsLauncherLinks $network $ports '198.51.100.3').Values )
+        Assert-True ($links[1] -eq 'https://198.51.100.3:8351/kiosk' -and
+            $links[-1] -eq 'http://198.51.100.3:8360/s/') 'LAN selection changes the primary kiosk and member URLs'
         $network[2].Interface = 'Unrelated adapter'
         Assert-Denied { Get-TdsFirewallPlan $p $network $ports 8350 } 'Unexpected' 'Public rule denied on another adapter'
         $network[2].Interface = 'vEthernet (Default Switch)'

@@ -43,6 +43,7 @@ if ($WhatIfPreference) {
     return
 }
 
+Assert-TdsNoReparsePoints $paths.FrankenPhp
 if (!(Test-Path -LiteralPath $paths.FrankenPhp -PathType Leaf)) {
     throw 'FrankenPHP is missing. Run Install-Runtime.ps1 first.'
 }

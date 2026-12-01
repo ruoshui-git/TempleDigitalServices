@@ -21,7 +21,7 @@ function wayfinderCommand(php: string | undefined): string | undefined {
     if (
         process.platform !== 'win32' ||
         !/^[a-z]:[\\/]/i.test(php) ||
-        /["'%!^&|<>;#$`*?()\x00-\x1f]/.test(php) ||
+        /["'%!^&|<>;#$`*?()\p{Cc}]/u.test(php) ||
         win32.basename(php).toLowerCase() !== 'php.exe' ||
         !statSync(php, { throwIfNoEntry: false })?.isFile()
     ) {
