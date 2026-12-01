@@ -73,3 +73,14 @@ Phase B fix worker integration details from `integration/phase-b-fixes`
 The three workers used `gpt-6.2-sol` with high reasoning effort. `integration/m4a` integrated them from `dfa2167` in a separate WSL worktree. The application and browser evidence is for `802f9ab`. Both Pest suites passed with Service Desk 134 tests and 1,716 assertions, and Check Collect 161 tests and 6,022 assertions. Playwright passed 21 of 21, including both seeded walkthroughs. Frozen-contract probes, PDF smokes, npm audits and the publication scan passed. Native Windows, the live ChMeetings view, the kiosk VM and physical devices remain unverified.
 | 6.3 | Root Windows verification of M4a (`1e8e904`): safety 58/58; Pest SD 134/1716, CC 161/6022; DEMO-1 passed; **DEMO-2 failed**: concurrent first GET /login → sanitized 500 on Check Collect (19 specs did not run) | Windows | root | — | — | Fix → 6.4 |
 | 6.4 | Fix Windows concurrent first-request 500 (likely Blade compile rename race) | Windows (worktree) | codex_ws5 / gpt-6.2-sol (high) | `delegate-task:f8bd98b2` | `t3/m4a-windows-fixes` @ `fb3b5ce` → merged `9768b66` | Done. Root cause: concurrent Blade compile rename → Windows access denied (26/30 failed); views precompiled at start; plus a batch revision UI race. **Root re-verified:** WSL 134/1716, 161/6022, e2e 21/21; Windows safety 58/58, Pest 134+161, Playwright 21/21, cold start 30/30; real install+reset+start OK; firewall reconciled to add mock port 8112 (D-014 scope) |
+
+## M4b live integration and M5 final review
+
+| Task | Windows assignment | Delegate task identifier | State |
+| --- | --- | --- | --- |
+| 6.5 | Root, kiosk and Veyon | Root | Verified VM creation, offline base checkpoint and Ubuntu boot. Guest, Veyon and live form acceptance in progress. |
+| 7.1 | Independent security and correctness review, ws3 | delegate-task:d9890ecf-6bba-4123-a6d4-ede9d478a739 | Completed at cf82344. Four findings assigned below. |
+| 7.2 | Independent UX and handover review, ws4 | delegate-task:ae5d3d4e-a657-4ea7-b14c-02364d51b2ac | Integrated aab86c8. Two UX findings assigned below. |
+| 7.3 | Check Collect evidence integrity, ws3 | delegate-task:d42f003c-aefb-4afd-900a-85ed31e57dce | Implementation and regression tests. |
+| 7.4 | Service Desk signing cleanup, ws1 | delegate-task:aeb7103b-7a4b-40fc-a99c-d1698c3aa294 | Implementation and regression tests. |
+| 7.5 | Agreement acknowledgment and draft expiry warning, ws4 | delegate-task:b4863a91-1c57-4bca-8597-7991d9322670 | Implementation and regression tests. |

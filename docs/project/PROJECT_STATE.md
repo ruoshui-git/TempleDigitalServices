@@ -1,42 +1,20 @@
-# Project State
+# Project state
 
-_Authoritative snapshot for recovery. Update after every milestone and before risky operations._
+Updated 2026-12-01 by the Windows root agent.
 
-**Last updated:** 2026-12-01 UTC — root agent (Claude Opus 5.5, Windows)
+## Application baseline
 
-## Current milestone
+Both applications completed M4a. Windows and WSL results for the integrated application baseline and the remaining device checks are recorded in [TEST_RESULTS.md](../TEST_RESULTS.md). The repository is public. Use fictional data and keep machine settings in ignored local files.
 
-**M4a merged** (demo seed data, DEMO-1/DEMO-2 walkthroughs, launcher, operator docs; green on WSL and native Windows). **Next: M4b live kiosk VM + Veyon** (prep on branch `t3/m4b-kiosk-prep` @ `464f54d`): switch WSL to the 7 GB integration profile, build the VM, test Veyon, checkpoints. Then final reviews, TEST_RESULTS, release tag.
+## Live integration
 
-## Completed
+- Windows root work continues on `t3/root-kiosk-validation`. The kiosk build scripts are integrated and Veyon Master setup completed on this host. The integration WSL profile is 7 GiB and 8 logical processors.
+- The Gen2 kiosk VM booted Ubuntu from its expanded disk on the Default Switch with Secure Boot and a private NoCloud seed. The offline `base-OS` checkpoint exists. Ten Windows kiosk preparation assertions passed. The guest journal confirmed Xubuntu package installation. An early diagnostic shutdown interrupted the first package installation. The root retained a diagnostic checkpoint and restarted provisioning from the offline base.
+- The owner-approved live form returned HTTP 200 to a view-only HEAD request. Verify actual browser rendering and return separately. The mock remains the completion demonstration.
+- Live guest acceptance and the validated checkpoint are pending. Keep the release tag pending until final application regression, review dispositions and delivery checks are recorded.
 
-- Environment inspected and recorded in `ENVIRONMENT.md`.
-- Git repo initialized; private GitHub `ruoshui-git/TempleDigitalServices`; WSL clone at `~/code/TempleDigitalServices`.
-- T3 projects registered: Windows `<T3_WIN_PROJECT_ID>`, WSL `mcp:<T3_WSL_PROJECT_ID>`.
-- Cross-environment and nested worktree delegation smoke test passed and was verified by the root agent.
-- Research 01–04 and spikes 05–06 (`docs/research/`); `MASTER_REQUIREMENTS.md`; `DESIGN_SYSTEM.md` v0.1.
-- `ARCHITECTURE.md` v0.3 after two independent reviews (`REVIEW_FINDINGS.md`: AR-01..19, RR-01..12); decisions D-001..D-010.
-- WSL dev profile applied (10 GB / 12 CPU); T3 WSL backend recovery scripted (`tools/dev/t3-wsl-serve.sh`).
+## Review and handover
 
-## Active delegated tasks
+The independent M5 source review at `cf82344` identified three Check Collect findings (purpose rename, PDF integrity at handover and blank signature) and one Service Desk interrupted-signature cleanup finding. The independent accessibility review found agreement reader keyboard/screen-reader navigation and draft expiry warning gaps. Worktree assignments are recorded in [TASK_LEDGER.md](TASK_LEDGER.md). The UX and handover documentation review is integrated at `aab86c8`.
 
-See `TASK_LEDGER.md`.
-
-## Selected execution strategy
-
-- The root orchestrates from Windows.
-- Implementation runs through a WSL Sol orchestrator in the shared WSL checkout. It spawns local worktree workers that push `t3/*` branches to GitHub.
-- The root reviews and merges into `main` (Windows clone), then pushes. The WSL clone pulls.
-- Research runs as Windows-local delegates with no repo writes.
-
-## Outstanding approvals / owner decisions
-
-- Consolidated implementation plan (after Phase 1–2). **No application implementation before approval.**
-- WSL restart: **authorized by the owner on 2026-12-01** (the ERPNext stack is idle). Planned after spike 1.5: apply the dev profile and run the controlled stop test.
-- Hyper-V kiosk VM creation and Veyon installation (Phase 4).
-
-## Next actions
-
-1. When M1a reports: review the diff, rerun `tools/dev/check.sh all` + Playwright in WSL, inspect the smoke evidence and the login screens, then start an independent review. Resolve the CONTRACTS.md open questions, and freeze contracts after an independent review.
-2. M1b: a Windows-local worker writes and tests Install-Runtime/Start-Demo/Stop-Demo (both apps, trusted HTTPS via local CA, firewall rules per D-011 Q2) and runs the Windows smokes.
-3. Then M2 (Check Collect slices + kiosk VM in parallel) and M3.
+See [DECISIONS.md](DECISIONS.md) for approvals including D-011, [KIOSK_SETUP.md](../KIOSK_SETUP.md) for VM acceptance, and [DELIVERY_CHECKLIST.md](DELIVERY_CHECKLIST.md) for final handover.
