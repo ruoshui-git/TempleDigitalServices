@@ -27,7 +27,7 @@ async function postWithInertia(
   return headers["x-csrf-token"];
 }
 
-async function logIn(page: Page, origin: string, email: string, password: string) {
+async function logIn(page: Page, origin: string, email: string, password: string, appName: string) {
   const login = await page.goto(`${origin}/login`);
   expect(login?.ok()).toBe(true);
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
@@ -47,6 +47,7 @@ async function logIn(page: Page, origin: string, email: string, password: string
     ),
   ).toBe(true);
 
+  await page.screenshot({ path: fileURLToPath(new URL(`${appName}-login.png`, smokeEvidence)) });
   await page.locator("#email").fill(email);
   await page.locator("#password").fill(password);
   const token = await postWithInertia(page, origin, "/login", () =>
@@ -92,8 +93,15 @@ test("isolates staff sessions and CSRF on a shared browser under enforced CSP", 
   await expect
     .poll(async () => (await context.request.get(`${checkCollect}/up`)).status())
     .toBe(200);
-  const sdToken = await logIn(sd, serviceDesk, "employee@example.test", password);
-  const ccToken = await logIn(cc, checkCollect, "collector@example.test", password);
+  await mkdir(smokeEvidence, { recursive: true });
+  const sdToken = await logIn(sd, serviceDesk, "employee@example.test", password, "service-desk");
+  const ccToken = await logIn(
+    cc,
+    checkCollect,
+    "collector@example.test",
+    password,
+    "check-collect",
+  );
   expect(sdToken !== ccToken).toBe(true);
 
   for (const [page, origin] of [
@@ -147,7 +155,6 @@ test("isolates staff sessions and CSRF on a shared browser under enforced CSP", 
   }
   expect(failures).toEqual([]);
 
-  await mkdir(smokeEvidence, { recursive: true });
   await sd.screenshot({ path: fileURLToPath(new URL("service-desk.png", smokeEvidence)) });
   await cc.screenshot({ path: fileURLToPath(new URL("check-collect.png", smokeEvidence)) });
 });

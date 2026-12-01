@@ -37,6 +37,7 @@ The role abbreviations below are E = employee, C = collector, S = secretary, A =
 | GET, PATCH /settings/profile | Staff web, own account | GET profile form, PATCH name/email → validation or redirect. |
 | DELETE /settings/profile | Staff web, verified own account | Current password → account deletion and redirect. |
 | GET /settings/security | Staff web, verified own account, password confirmed | → Password settings. |
+| GET /settings/appearance | Staff web, verified own account | → Language settings. |
 | PUT /settings/password | Staff web, verified own account, throttled | Current/new/confirmation passwords → redirect. |
 | GET /admin/diagnostics | Staff web, A | → Sanitized version, runtime, migrations, recent error IDs/classes and config checks. |
 
