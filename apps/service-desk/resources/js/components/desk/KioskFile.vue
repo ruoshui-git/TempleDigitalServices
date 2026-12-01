@@ -52,8 +52,8 @@ onMounted(async () => {
             canvas.height = viewport.height;
             canvas.className = 'mx-auto h-auto max-w-full';
             canvas.setAttribute('aria-label', t('desk.pdfPage', { number }));
-            pages.value?.append(canvas);
             await page.render({ canvas, viewport }).promise;
+            if (!abort.signal.aborted) pages.value?.append(canvas);
         }
     } catch {
         if (!abort.signal.aborted) failed.value = true;
