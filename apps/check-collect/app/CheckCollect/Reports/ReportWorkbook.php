@@ -46,10 +46,10 @@ final class ReportWorkbook
             $records->getStyle("G2:G$line")->getNumberFormat()->setFormatCode('#,##0.00');
             $records->getStyle("H$line")->getNumberFormat()->setFormatCode('#,##0.00');
             $records->setCellValueExplicit("A$line", $manifest['totals']['count'], DataType::TYPE_NUMERIC);
-            self::text($records, "F$line", __('batches.spreadsheet_total', [], 'zh_CN'));
+            self::text($records, "F$line", self::label('spreadsheet_total'));
             $records->setCellValueExplicit("G$line", "=SUM(G2:G$last)", DataType::TYPE_FORMULA);
             $records->setCellValueExplicit("H$line", $manifest['totals']['amount_cents'] / 100, DataType::TYPE_NUMERIC);
-            self::text($records, "I$line", __('batches.recorded_total', [], 'zh_CN'));
+            self::text($records, "I$line", self::label('recorded_total'));
             $records->getStyle("A$line:I$line")->getFont()->setBold(true);
 
             $metadata = $book->createSheet()->setTitle('元数据');
@@ -59,7 +59,7 @@ final class ReportWorkbook
                 'generated_at' => $report->generated_at,
                 'manifest_sha256' => $report->manifest_sha256,
                 'pdf_sha256' => $report->pdf_sha256,
-                __('batches.batch_code', [], 'zh_CN') => $manifest['batch']['code'],
+                self::label('batch_code') => $manifest['batch']['code'],
             ]);
             new Xlsx($book)->save($output->path);
         } finally {
@@ -67,6 +67,13 @@ final class ReportWorkbook
         }
 
         return $output;
+    }
+
+    private static function label(string $name): string
+    {
+        $key = 'batches.' . $name;
+
+        return __($key, [], 'zh_CN') . ' · ' . __($key, [], 'en');
     }
 
     /** @param array<string, mixed> $row */

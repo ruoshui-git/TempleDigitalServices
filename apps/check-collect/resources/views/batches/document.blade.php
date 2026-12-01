@@ -17,7 +17,7 @@
                 · <strong>{{ $marker }}</strong>
             @endif
         </p>
-        <p>{{ __('batches.report_identity', ['code' => $batch['code'], 'revision' => $batch['report_revision']], 'zh_CN') }}</p>
+        <p>{{ __('batches.batch_code', [], 'zh_CN') }} {{ $batch['code'] }} <span lang="en">({{ __('batches.batch_code', [], 'en') }})</span> · {{ __('batches.report_revision', ['revision' => $batch['report_revision']], 'zh_CN') }}</p>
         <p>{{ __('batches.report_range', ['location' => $batch['location']['name'], 'from' => $totals['date_from'], 'to' => $totals['date_to']], 'zh_CN') }}</p>
         @if ($batch['notes'] !== null)
             <p class="notes">{{ __('batches.notes', [], 'zh_CN') }}：{{ $batch['notes'] }}</p>

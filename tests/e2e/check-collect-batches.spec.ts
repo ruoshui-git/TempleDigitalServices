@@ -158,6 +158,7 @@ async function pdfEvidence(bytes: Uint8Array, manifest: ReportView["manifest"], 
     const text = chunks.join("");
     expect(text).toContain(manifest.batch.report_heading);
     expect(text).toContain("批次编号" + manifest.batch.code);
+    expect(text).toContain("(Batchcode)");
     for (const row of manifest.rows)
       expect(text).toContain(row.member_name + row.member_name + row.check_number);
     expect(text).toContain("合计:" + count + "张支票·$542.96");
@@ -358,6 +359,8 @@ test("collector prepares paper handover and secretary reviews exact revisions an
   await expect(print).toHaveTitle(`batch-${created.public_id}-r1`);
   await expect(print.getByRole("heading", { name: heading })).toBeVisible();
   await expect(print.getByText("演示数据", { exact: true })).toBeVisible();
+  await expect(print.getByText("Sample data", { exact: true })).toBeVisible();
+  await expect(print.getByText("(Batch code)", { exact: true })).toBeVisible();
   await expect(print.getByText(`批次编号 ${created.code}`, { exact: false })).toBeVisible();
   await expect(print.locator(".watermark")).toHaveAttribute("aria-hidden", "true");
   const sampleContrast = await print.locator(".sample-data").evaluate((label) => {

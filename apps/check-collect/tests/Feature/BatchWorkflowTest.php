@@ -621,16 +621,16 @@ final class BatchWorkflowTest extends FileBackedSqliteTestCase
             $this->assertSame('2026-02-01', $records->getCell('E3')->getFormattedValue());
             $this->assertSame(DataType::TYPE_NUMERIC, $records->getCell('G3')->getDataType());
             $this->assertSame(2, $records->getCell('A4')->getValue());
-            $this->assertSame('表格合计', $records->getCell('F4')->getValue());
+            $this->assertSame('表格合计 · Spreadsheet total', $records->getCell('F4')->getValue());
             $this->assertSame('=SUM(G2:G3)', $records->getCell('G4')->getValue());
             $this->assertEqualsWithDelta(33.45, $records->getCell('G4')->getCalculatedValue(), 0.00001);
             $this->assertSame(33.45, $records->getCell('H4')->getValue());
-            $this->assertSame('系统合计', $records->getCell('I4')->getValue());
+            $this->assertSame('系统合计 · Recorded total', $records->getCell('I4')->getValue());
             $metadata = $workbook->getSheet(1);
             $this->assertSame($batch, $metadata->getCell('B1')->getValue());
             $this->assertSame(1, $metadata->getCell('B2')->getValue());
             $this->assertSame($checksum, $metadata->getCell('B4')->getValue());
-            $this->assertSame('批次编号', $metadata->getCell('A6')->getValue());
+            $this->assertSame('批次编号 · Batch code', $metadata->getCell('A6')->getValue());
             $this->assertSame(
                 DB::table('batches')->where('public_id', $batch)->value('code'),
                 $metadata->getCell('B6')->getValue(),
