@@ -118,14 +118,15 @@ async function pdfEvidence(bytes: Uint8Array, manifest: ReportView["manifest"], 
     const normalize = (text: string) =>
       text.normalize("NFKC").replaceAll("⻚", "页").replace(/\s+/g, "");
     const chunks = [];
+    const checkNumbers = new Set(manifest.rows.map((row) => row.check_number));
     for (let index = 1; index <= document.numPages; index++) {
       const page = await document.getPage(index);
       expect(Math.abs(page.view[2] - 595.28)).toBeLessThan(1.5);
       expect(Math.abs(page.view[3] - 841.89)).toBeLessThan(1.5);
       const content = await page.getTextContent();
-      const text = normalize(
-        content.items.flatMap((item) => ("str" in item ? [item.str] : [])).join(""),
-      );
+      const lines = content.items.flatMap((item) => ("str" in item ? [item.str] : []));
+      for (const line of lines) checkNumbers.delete(line.trim());
+      const text = normalize(lines.join(""));
       expect(text).toContain("支票号码");
       expect(text).toContain("演示数据·SAMPLE");
       if (index === 1) expect(text.match(/演示数据/g)).toHaveLength(2);
@@ -133,6 +134,7 @@ async function pdfEvidence(bytes: Uint8Array, manifest: ReportView["manifest"], 
       expect(text).toContain("清单校验码" + checksum);
       chunks.push(text);
     }
+    expect([...checkNumbers]).toEqual([]);
     const text = chunks.join("");
     expect(text).toContain(manifest.batch.report_heading);
     expect(text).toContain("批次编号" + manifest.batch.code);

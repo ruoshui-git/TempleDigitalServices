@@ -37,7 +37,7 @@
                     <td>{{ $row['seq'] }}</td>
                     <td>{{ $row['member_name'] }}</td>
                     <td>{{ $row['payer_name'] ?? $row['member_name'] }}</td>
-                    <td>{{ $row['check_number'] }}</td>
+                    <td class="check-number">{{ $row['check_number'] }}</td>
                     <td class="date">{{ $row['check_date'] }}</td>
                     <td>{{ $row['purpose_label_zh'] }}</td>
                     <td class="amount">{{ \App\CheckCollect\Reports\ReportDocument::amount($row['amount_cents']) }}</td>

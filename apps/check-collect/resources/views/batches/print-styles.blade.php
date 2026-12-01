@@ -22,7 +22,7 @@ th, td {
     overflow-wrap: anywhere;
 }
 .amount { text-align: end; white-space: nowrap; }
-.date { white-space: nowrap; }
+.date, .check-number { white-space: nowrap; }
 .notes { white-space: pre-wrap; }
 .totals { margin-top: 5mm; }
 .sample-data {

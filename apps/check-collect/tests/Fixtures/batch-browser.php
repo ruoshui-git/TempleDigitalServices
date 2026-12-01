@@ -35,7 +35,7 @@ for ($n = 1; $n <= (int) $argv[1]; $n++) {
                 'member_name' => '虚构信众' . $number,
                 'payer_name' => null,
                 'contact' => null,
-                'check_number' => $number,
+                'check_number' => $n === 2 ? sprintf('%015d', $n) : $number,
                 'check_date' => $n === 1 ? '2026-11-28' : '2026-12-01',
                 'amount' => '12.34',
                 'purpose' => ['kind' => 'category', 'purpose_category_id' => $purpose['public_id']],
