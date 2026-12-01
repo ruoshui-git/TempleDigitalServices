@@ -6,7 +6,7 @@ _Authoritative snapshot for recovery. Update after every milestone and before ri
 
 ## Current milestone
 
-**Phase B merged** (all user-facing slices, reviewed for security and UX, fixed, green on WSL and native Windows). Contracts v1.3 (D-018..D-020), references D-019. **Next: M4 integration**: demo seed data (~100 fictional checks covering DEMO-2), SD demo scenario, Windows end-to-end rehearsal, then the kiosk VM + Veyon (memory permitting) and final reviews and docs.
+**M4a merged** (demo seed data, DEMO-1/DEMO-2 walkthroughs, launcher, operator docs; green on WSL and native Windows). **Next: M4b live kiosk VM + Veyon** (prep on branch `t3/m4b-kiosk-prep` @ `464f54d`): switch WSL to the 7 GB integration profile, build the VM, test Veyon, checkpoints. Then final reviews, TEST_RESULTS, release tag.
 
 ## Completed
 
