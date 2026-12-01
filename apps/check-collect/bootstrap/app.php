@@ -20,6 +20,38 @@ use Illuminate\Support\Env;
 use Illuminate\Support\Facades\Route;
 use Symfony\Component\HttpFoundation\Response;
 
+$usesCheckContract = static fn(Request $request): bool => $request->routeIs(
+    'member.*',
+    'collector.checks.*',
+    'collector.batches.*',
+    'secretary.batches.*',
+    'batches.reports.*',
+    'admin.batches.amend',
+);
+
+$formatExceptionResponse = static function (Response $response) use ($usesCheckContract): Response {
+    if ($usesCheckContract(request())) {
+        if ($response->getStatusCode() >= 500 && $response->getStatusCode() !== 503) {
+            $response = response()->json(
+                ['error' => ['code' => 'E-UNEXPECTED', 'message' => __('check_collect.errors.E-UNEXPECTED')]],
+                500,
+                ['Cache-Control' => 'private, no-store'],
+            );
+        }
+
+        return request()->routeIs('member.*') ? MemberRequest::headers($response) : $response;
+    }
+    if ($response->getStatusCode() < 500) {
+        return $response;
+    }
+
+    return response()->json(
+        ['message' => __('security.server_error'), 'error_id' => request()->attributes->get('tds_error_id')],
+        $response->getStatusCode(),
+        ['Cache-Control' => 'no-store'],
+    );
+};
+
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__ . '/../routes/web.php',
@@ -44,7 +76,7 @@ return Application::configure(basePath: dirname(__DIR__))
             AddLinkHeadersForPreloadedAssets::class,
         ]);
     })
-    ->withExceptions(function (Exceptions $exceptions): void {
+    ->withExceptions(function (Exceptions $exceptions) use ($usesCheckContract, $formatExceptionResponse): void {
         $exceptions->report(SanitizedErrors::report(...));
         $exceptions->render(static function (ContractViolation $error, Request $request): ?Response {
             if (!$request->routeIs('member.*') || $request->routeIs('member.api.*', 'member.photo')) {
@@ -72,10 +104,12 @@ return Application::configure(basePath: dirname(__DIR__))
                 ],
             ], 413));
         });
-        $exceptions->render(static function (PDOException $error, Request $request): ?Response {
+        $exceptions->render(static function (PDOException $error, Request $request) use (
+            $usesCheckContract,
+        ): ?Response {
             $cause = $error->getPrevious() ?? $error;
             $code = $cause instanceof PDOException ? $cause->errorInfo[1] ?? null : null;
-            if (!$request->routeIs('member.*') || !is_int($code) || ($code & 255) !== 5) {
+            if (!$usesCheckContract($request) || !is_int($code) || ($code & 255) !== 5) {
                 return null;
             }
 
@@ -84,29 +118,10 @@ return Application::configure(basePath: dirname(__DIR__))
                     'error' => ['code' => 'E-BUSY', 'message' => __('check_collect.errors.E-BUSY')],
                 ],
                 503,
-                ['Retry-After' => '1'],
+                ['Retry-After' => '1', 'Cache-Control' => 'private, no-store'],
             );
         });
-        $exceptions->respond(static function (Response $response): Response {
-            if (request()->routeIs('member.*')) {
-                if ($response->getStatusCode() >= 500 && $response->getStatusCode() !== 503) {
-                    $response = response()->json([
-                        'error' => ['code' => 'E-UNEXPECTED', 'message' => __('check_collect.errors.E-UNEXPECTED')],
-                    ], 500);
-                }
-
-                return MemberRequest::headers($response);
-            }
-            if ($response->getStatusCode() < 500) {
-                return $response;
-            }
-
-            return response()->json(
-                ['message' => __('security.server_error'), 'error_id' => request()->attributes->get('tds_error_id')],
-                $response->getStatusCode(),
-                ['Cache-Control' => 'no-store'],
-            );
-        });
+        $exceptions->respond($formatExceptionResponse);
         $exceptions->dontFlash(['current_password', 'password', 'password_confirmation', '_token']);
         $exceptions->shouldRenderJsonWhen(
             fn(Request $request) => (

@@ -438,6 +438,33 @@ final class BatchWorkflowTest extends FileBackedSqliteTestCase
             );
     }
 
+    public function test_report_render_failure_has_the_sanitized_contract_envelope(): void
+    {
+        $this->actingAs($this->collector);
+        $batch = $this->createBatch('演示渲染失败');
+        $base = '/collector/batches/' . $batch;
+        $check = $this->quick('000001');
+        $revision = $this
+            ->postJson($base . '/checks', [
+                'check_public_id' => $check->public_id,
+                'expected_check_revision' => $check->revision,
+                'expected_revision' => 1,
+            ])
+            ->assertOk()
+            ->json('revision');
+        config(['laravel-pdf.fonts.regular' => storage_path('missing-test-font.otf')]);
+
+        $this
+            ->postJson($base . '/prepare', ['expected_revision' => $revision], self::key())
+            ->assertInternalServerError()
+            ->assertExactJson([
+                'error' => ['code' => 'E-UNEXPECTED', 'message' => __('check_collect.errors.E-UNEXPECTED')],
+            ]);
+        $this->assertDatabaseHas('batches', ['public_id' => $batch, 'status' => 'open', 'revision' => $revision]);
+        $this->assertDatabaseCount('batch_reports', 0);
+        $this->assertDatabaseCount('idempotency_keys', 0);
+    }
+
     private function createBatch(string $title): string
     {
         return $this
