@@ -2,7 +2,7 @@
 
 Each row tracks the full requirement in [Master Requirements](MASTER_REQUIREMENTS.md). **Verified** means the cited commit and source record evidence for that row. **Unverified** means only partial evidence exists, or a decision, inspection or physical run remains open. **Planned** means the remaining acceptance work has an assigned milestone. Evidence for domain rules and fixtures alone does not establish that a complete workflow works. Test filenames refer to the named app's `tests/` tree or the shared `tests/e2e/` directory.
 
-Evidence references below use the [Task Ledger](TASK_LEDGER.md) and [Review Findings](REVIEW_FINDINGS.md). Milestones follow the [Master Plan](MASTER_PLAN.md).
+Evidence references below use the [Task Ledger](TASK_LEDGER.md) and [Review Findings](REVIEW_FINDINGS.md). Milestones follow the [Master Plan](MASTER_PLAN.md). The [test results](../TEST_RESULTS.md) summarize the M4a runs and remaining release checks.
 
 ## Goals and scope
 
@@ -96,7 +96,7 @@ Evidence references below use the [Task Ledger](TASK_LEDGER.md) and [Review Find
 | DEMO-3 | One-command safe fictional-data reset | manual-root | `Reset-DemoData.ps1`, `Test-DemoSafety.ps1` and M4 reset with final seeded apps | Unverified. `tools/dev/dev.sh --demo` was restarted with fresh WSL databases, and `DemoSeedIntegrityTest.php` covered repeat seeding and interrupted-seed refusal (`802f9ab`). The native Windows reset needs owner verification. |
 | DEMO-4 | Windows start, stop, reset, kiosk start and acceptance entry points | manual-root | Windows scripts and M4 `Start-KioskVM.ps1` or agreed equivalent, with full prerequisite and health checks | Unverified (M1 runtime and acceptance recorded in Task Ledger §3.8) |
 | DEMO-5 | Phone and VM LAN access with scoped firewall and no public exposure | manual-root / owner-procedure | [Windows demo README](../../tools/windows/README.md), M4 LAN access and denied off-network probe | Unverified (host-only checks recorded in Task Ledger §3.9) |
-| DOC-1 | Start here, user/demo/dev/kiosk/Veyon/security/test/review/recovery/limits/readiness/design/decision guides | document | M6 release documentation inventory and link check | Unverified. The five M4a operator guides and their links were checked (`802f9ab`). Kiosk setup and the final test results are pending. |
+| DOC-1 | Start here, user/demo/dev/kiosk/Veyon/security/test/review/recovery/limits/readiness/design/decision guides | document | M6 release documentation inventory and link check | Unverified. M4a operator guides were checked at `802f9ab`. The [kiosk runbook](../KIOSK_SETUP.md) and [test results](../TEST_RESULTS.md) are available. Final release documentation review remains pending. |
 | DOC-2 | Temple requirements-discovery checklist | document | [Requirements discovery](../REQUIREMENTS_DISCOVERY.md), review with administration in M6 | Unverified (drafted here) |
 | DOC-3 | Final delivery covers all 11 items in brief §21 | document | M6 delivery checklist against the owner's brief §21. Obtain the original section from the owner for item-by-item verification. | Planned |
 

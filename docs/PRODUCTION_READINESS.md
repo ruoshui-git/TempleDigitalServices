@@ -1,6 +1,8 @@
 # Production readiness
 
-**Use fictional data until the temple approves production after meeting these gates (SEC-6/7).** This checklist is planned. POC test results do not establish production readiness. [Production security research](research/04-production-security.md) · [Decision log](project/DECISIONS.md)
+**Production status: unapproved. Both apps remain fictional-data demos (SEC-6/7).** The M4a WSL and Windows runs cover seeded software workflows and export checks. Kiosk preparation, live ChMeetings viewing, physical-device operation and operator acceptance carry separate evidence requirements. The gates below require approval and verification in the intended temple deployment. [POC test results](TEST_RESULTS.md), [Known limitations](KNOWN_LIMITATIONS.md), [Decision log](project/DECISIONS.md)
+
+Before release, the temple should record a decision owner, the approved deployment scope and evidence for each applicable gate. Record outstanding requirements and the temple’s decisions on forms, signing, access, custody and retention in its own records. [Requirements discovery](REQUIREMENTS_DISCOVERY.md), [Production security research](research/04-production-security.md)
 
 ## Ownership and release
 
@@ -12,17 +14,20 @@
 
 ## Access and workflows
 
-- [ ] Require publicly trusted HTTPS everywhere, including 信众登记, and disable the HTTP member mode. Verify on actual phones, staff browsers and kiosk devices (D-010, CC-5, T-3/4).
+- [ ] Require publicly trusted HTTPS everywhere, including 信众登记, and disable the HTTP member mode. The demo HTTP listener exposes member traffic to network observers. Verify TLS and secure member credentials on actual phones, staff browsers and kiosk devices (D-010, CC-5, T-3/4).
 - [ ] Require named staff accounts with MFA. Implement and verify per-location grants, including cross-location denials for records, files, reports and exports. Assign and review collector and general secretary permissions (SEC-1/2, CC-22).
 - [ ] Decide whether to rotate the QR slug on collection days, limit the submission window or require another member access mechanism. Verify that a public QR grants no record retrieval and retired entry points stop accepting drafts. Exercise grant expiry, correction and replacement, lost-response recovery, upload limits and abuse controls (CC-2/6/10/14, SEC-3).
 - [ ] Verify both apps with fictional data against the [acceptance criteria](project/ACCEPTANCE_CRITERIA.md). Include device pairing and revocation, kiosk reset, denied file/export access, custody matching and report handover and amendments (SD-11–13, CC-13/21/22, SEC-1–4).
-- [ ] Resolve the kiosk limits for the deployment. Assess physical access, X11 isolation, safe administration and one-way Veyon control. Approve a signing procedure that prevents remote input during signing or select a different control model. Confirm the required identity and signature assurance. Use a dedicated test form to establish the ChMeetings login, submission and return workflow before enabling an operational form (SD-17–25, D-011).
-- [ ] Approve an accessible signing procedure. Both POC signature pads require pointer input. Members who need signing assistance can ask a collector to use quick entry with staff attestation. Visitors who need signing assistance can ask an employee (CC-16, SD-20–23, D-019).
+- [ ] Validate the kiosk deployment on its actual hardware and network. Assess physical access, X11 isolation, safe maintenance, recovery and one-way Veyon control. Approve a signing procedure that prevents remote input during signing or select a different control model. Confirm the identity and signature assurance the temple requires. [Kiosk procedure](KIOSK_SETUP.md), [Signing limits](SECURITY.md#threat-model-and-operating-limits)
+- [ ] Define the operational ChMeetings workflow with the temple administrator. Check framing, session handling and return on the target kiosk. Use a dedicated authorized test form for submission testing. During the POC, show the live form in view-only mode by procedure and demonstrate completion on the mock (SD-17–19, D-011). [External form procedure](DEMO_GUIDE.md#configured-chmeetings-view)
+- [ ] Verify accessibility for all operator roles in both languages. Check keyboard workflows, screen readers and 200% zoom on supported browsers and devices. Address the open PDF navigation and member session-expiry findings. Approve accessible signing procedures for both flows. Member quick entry supports staff attestation; visitor signing assistance needs an owner-approved procedure that preserves visitor consent (CC-16, SD-20–23, D-019). [UX findings](project/REVIEW_FINDINGS.md#m5--uxaccessibility-and-operator-documentation)
 
 ## Data, recovery and operations
 
-- [ ] Minimize retained banking fields. Encrypt volumes and separately encrypt backups with temple-held keys. Agree how exported copies are handled. Implement and test portable archive encryption and recipient key or password recovery for off-host use. AES for portable archives was deferred in the POC (CC-22/24, SEC-2/6).
+- [ ] Minimize retained banking fields. Encrypt volumes and separately encrypt backups with temple-held keys. Agree how exported copies are handled. The POC authorizes and audits ZIP downloads. The resulting file is unencrypted. Implement and test portable archive encryption and recipient key or password recovery before off-host transfers (CC-22/24, SEC-2/6, ARCHITECTURE §12.6).
 - [ ] Approve retention and deletion rules for drafts, photos, signatures, audit history, exports, physical records and backup copies. Expire abandoned uploads and temporary exports. Approve the privacy notice and physical custody and banking workflow (CC-13/21, SEC-4/6).
 - [ ] Back up SQLite and private files as a consistent pair, with writes paused during the snapshot. Schedule nightly backups and keep an offline or immutable copy. Rehearse an encrypted restore before launch and quarterly thereafter, checking that reports and their underlying files agree (SEC-2/4/6).
 - [ ] Review staff access quarterly and review views, exports, role changes and deployments monthly. Assign a named incident lead and backup, with responsibilities for containment, recovery and communications (SEC-5/6).
-- [ ] Keep debug off and review a diagnostics bundle for redaction before sharing it. Disable request capture, session replay and attachments in any error tracker, and verify scrubbing. Establish who handles possible breach notifications as part of incident response. Breach-notification considerations are informational under D-011 (SEC-5/6).
+- [ ] Keep debug off and review a diagnostics bundle for redaction before sharing it. Disable request capture, session replay and attachments in any error tracker, and verify scrubbing (SEC-5/6).
+
+Incident planning may also record who handles possible breach notifications. D-011 treats breach-notification considerations as informational. [Decision log](project/DECISIONS.md#d-011--owner-approval-of-master_plan-with-changes-2026-12-01)
