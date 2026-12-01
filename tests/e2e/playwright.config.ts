@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { defineConfig } from "@playwright/test";
-import { serviceDesk } from "./origins";
+import { checkCollect } from "./origins";
 
 process.env.TDS_DEMO_PASSWORD ??= randomBytes(24).toString("base64url");
 
@@ -19,7 +19,7 @@ export default defineConfig({
     ? undefined
     : {
         command: "../../tools/dev/dev.sh --smoke",
-        url: `${serviceDesk}/up`,
+        url: `${checkCollect}/up`,
         ignoreHTTPSErrors: true,
         timeout: 60_000,
         reuseExistingServer: false,

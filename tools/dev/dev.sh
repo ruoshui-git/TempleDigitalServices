@@ -91,6 +91,15 @@ start() {
 }
 
 start service-desk "$((block + 1))"
+# Wait for the first site to initialize the shared TLS authority before another process reads it.
+deadline=$((SECONDS + 45))
+until curl --insecure --silent --fail --max-time 1 "https://127.0.0.1:$((block + 1))/up" >/dev/null; do
+    if ((SECONDS >= deadline)) || ! kill -0 "${pids[0]}" 2>/dev/null; then
+        echo "Service Desk did not become ready. Runtime logs: $run_dir" >&2
+        exit 1
+    fi
+    sleep 0.25
+done
 start check-collect "$((block + 2))" "$((block + 3))"
 printf 'Service Desk: https://127.0.0.1:%d\n' "$((block + 1))"
 printf 'Check Collect: https://127.0.0.1:%d · member HTTP: http://127.0.0.1:%d/s/\n' "$((block + 2))" "$((block + 3))"
