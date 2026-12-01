@@ -26,6 +26,7 @@ function Get-SmokePassword($paths, [string]$App) {
 New-Item -ItemType Directory -Path $testRoot | Out-Null
 $checkedOut = $false
 $stopped = $true
+$passed = $false
 try {
     Invoke-TdsNative 'git.exe' @('-C', $operatorProject, 'worktree', 'add', '--detach', $checkout, 'HEAD')
     $checkedOut = $true
@@ -58,9 +59,22 @@ try {
         $fakeForm = "https://127.0.0.1:$($PortBase + 2)/fictional/forms/sample"
         Write-TdsAtomicText $sdEnvironment ($sdEnvironmentText + "`nTDS_CHMEETINGS_URL=$fakeForm`n")
         & (Join-Path $scripts 'Reset-DemoData.ps1') -DataRoot $runtimeRoot
+        $ports = Get-TdsPorts $PortBase
+        $memberOrigin = "http://127.0.0.1:$($ports['check-collect'].Http)"
+        $ccEnvironment = Get-TdsAppEnvironment $paths (Join-Path $paths.Data 'check-collect')
+        $slug = Get-TdsDemoMemberSlug $paths $ccEnvironment
         $stopped = $false
-        $memberOrigin = "http://127.0.0.1:$($PortBase + 10)"
         & (Join-Path $scripts 'Start-Demo.ps1') -DataRoot $runtimeRoot -PortBase $PortBase -LoopbackOnly -NoOpen -MemberOrigin $memberOrigin
+        try {
+            Invoke-TdsNative 'node.exe' @(
+                (Join-Path $scripts 'tests/check-cold-requests.mjs'), $paths.CA,
+                "https://127.0.0.1:$($ports['service-desk'].Https)",
+                "https://127.0.0.1:$($ports['check-collect'].Https)", "$memberOrigin/s/$slug"
+            )
+        } catch {
+            $failures += 'Concurrent startup pages'
+            Write-Warning $_
+        }
         $e2e = Join-Path $checkout 'tests/e2e'
         $browser = @{
             TDS_WINDOWS_SMOKE_PORT_BASE = [string]$PortBase
@@ -84,6 +98,7 @@ try {
             Write-Warning $_
         }
         if ($failures.Count) { throw "Acceptance checks failed: $($failures -join ', ')." }
+        $passed = $true
     } finally {
         & (Join-Path $scripts 'Stop-Demo.ps1') -DataRoot $runtimeRoot
         $stopped = $true
@@ -97,7 +112,11 @@ try {
         if ($checkedOut) {
             Invoke-TdsNative 'git.exe' @('-C', $operatorProject, 'worktree', 'remove', '--force', $checkout)
         }
-        Remove-Item -LiteralPath $confirmed -Recurse -Force
+        if (!$passed -and (Test-Path -LiteralPath $runtimeRoot -PathType Container)) {
+            Write-Warning "Preserving the private runtime at $runtimeRoot. App exception logs are under data/<app>/storage/logs/security.jsonl."
+        } else {
+            Remove-Item -LiteralPath $confirmed -Recurse -Force
+        }
     } else {
         Write-Warning "Acceptance stop could not verify both processes. Preserving $testRoot for recovery."
     }
