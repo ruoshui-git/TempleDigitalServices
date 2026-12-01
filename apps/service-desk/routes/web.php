@@ -19,3 +19,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
 require __DIR__ . '/settings.php';
 
 require __DIR__ . '/service-desk.php';
+
+require __DIR__ . '/guided.php';
+
+require __DIR__ . '/external.php';
+
+require __DIR__ . '/history.php';

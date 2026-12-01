@@ -17,3 +17,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
 });
 
 require __DIR__ . '/settings.php';
+
+require __DIR__ . '/collector.php';
+
+require __DIR__ . '/batches.php';
+
+require __DIR__ . '/secretary.php';
