@@ -9,12 +9,25 @@ use LogicException;
 
 final class AuditLogger
 {
-    private const array ACTOR_TYPES = ['staff'];
-    private const array SUBJECT_TYPES = ['session'];
-    private const array ACTIONS = ['session.start', 'session.end', 'session.takeover'];
+    private const array ACTOR_TYPES = ['staff', 'kiosk'];
+    private const array SUBJECT_TYPES = ['session', 'workstation'];
+    private const array ACTIONS = [
+        'session.start',
+        'session.end',
+        'session.takeover',
+        'screen.presented',
+        'workstation.created',
+        'workstation.reset',
+        'workstation.pairing_issued',
+        'workstation.pairing_revoked',
+        'workstation.paired',
+        'workstation.credential_rotated',
+    ];
     private const array REASON_CODES_BY_ACTION = [
         'session.end' => ['admin_intervention'],
         'session.takeover' => ['admin_intervention'],
+        'screen.presented' => ['admin_intervention'],
+        'workstation.reset' => ['admin_intervention'],
     ];
 
     private const array REVISION_FIELDS = ['revision', 'report_revision', 'generation', 'version'];

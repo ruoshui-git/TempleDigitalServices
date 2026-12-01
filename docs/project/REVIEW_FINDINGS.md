@@ -121,6 +121,15 @@ Reviewer: codex_ws4 / gpt-6.2-sol (high), task `delegate-task:31d76308`, 2026-12
 | M1BR-10 | Low | Wayfinder PHP command via shell string | Accepted |
 | M1BR-11 | Low | Quick start unseeded; launcher picks the first IP silently | Accepted |
 
+## M2/M3-A implementation findings
+
+Both items were resolved by D-015.
+
+| Finding | Reported by | Proposed contract change |
+|---|---|---|
+| **CONTRACT ISSUE** — §8 calls for persisting exact canonical request bytes. The lease schema provides only `request_fingerprint`, and request bytes can contain visitor data. | Phase 0, `delegate-task:06877c7a` | Hash the exact canonical request bytes and store only the SHA-256 digest in `request_fingerprint`. Keep the separate canonical-byte requirements for evidence and manifests. |
+| **CONTRACT ISSUE** — `KioskActive` omits whether the current screen has been answered. Reload can display an already-answered form, while the server continues to reject a second answer. | Phase A2, `delegate-task:b727b9ce` | Add `answered: boolean` to the revisioned snapshot so the kiosk can restore its accepted state on reload. |
+
 ## Review 4.2 — Independent review of M2/M3 phase A (`7eb60fb`)
 
 Reviewer: codex_personal / gpt-6.2-sol (high), task `delegate-task:cda6404a`, 2026-12-01. Verdict: **Do not merge**. The reviewer independently ran Pest on Windows (CC 131/1144, SD 112/952), `verify.py` on SQLite 3.47.1 (104 probes pass), and an exact `sqlite_master` comparison (71 CC + 30 SD objects matched). All findings accepted → fix task 4.3. Contract changes → D-016 (v1.2).

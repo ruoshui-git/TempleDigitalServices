@@ -9,9 +9,44 @@ use LogicException;
 
 final class AuditLogger
 {
-    private const array ACTOR_TYPES = ['staff'];
-    private const array SUBJECT_TYPES = ['session'];
-    private const array ACTIONS = ['session.start', 'session.end', 'session.takeover'];
+    private const array ACTOR_TYPES = ['staff', 'member', 'system'];
+    private const array SUBJECT_TYPES = ['session', 'check', 'batch', 'location', 'purpose'];
+    private const array ACTIONS = [
+        'session.start',
+        'session.end',
+        'session.takeover',
+        'check.create',
+        'check.edit',
+        'check.photo',
+        'check.submit',
+        'check.quick_entry',
+        'check.hold',
+        'check.require_correction',
+        'check.require_replacement',
+        'check.stage',
+        'check.promote',
+        'check.accept',
+        'check.return',
+        'check.cancel',
+        'check.receive',
+        'check.verify',
+        'check.dismiss_duplicate',
+        'check.issue_grant',
+        'check.redeem',
+        'check.replacement_start',
+        'check.purge',
+        'check.membership',
+        'batch.create',
+        'batch.edit',
+        'batch.membership',
+        'batch.prepare',
+        'batch.reopen',
+        'batch.submit',
+        'batch.amend',
+        'batch.handover',
+        'location.save',
+        'purpose.save',
+    ];
     private const array REASON_CODES_BY_ACTION = [
         'session.end' => ['admin_intervention'],
         'session.takeover' => ['admin_intervention'],
@@ -64,7 +99,7 @@ final class AuditLogger
         array $changes = [],
         ?string $reason = null,
         ?string $requestId = null,
-    ): void {
+    ): int {
         if (DB::transactionLevel() === 0) {
             throw new LogicException('Audit writes require the mutation transaction.');
         }
@@ -107,7 +142,7 @@ final class AuditLogger
             ARRAY_FILTER_USE_BOTH,
         );
 
-        DB::table('audit_events')->insert([
+        return (int) DB::table('audit_events')->insertGetId([
             'actor_type' => $actorType,
             'actor_id' => $actorId,
             'action' => $action,

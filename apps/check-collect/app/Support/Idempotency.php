@@ -3,100 +3,138 @@
 namespace App\Support;
 
 use Closure;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use LogicException;
+use SensitiveParameter;
+use Throwable;
 
+/**
+ * @phpstan-import-type Scope from IdempotencyReservation
+ * @phpstan-import-type ScopedIdentity from IdempotencyReservation
+ */
 final class Idempotency
 {
-    private const int TTL_SECONDS = 86_400;
-
     /**
-     * Authorize against current state. The callback receives true for a completed replay.
-     * Only a reservation with no response may proceed to rendering and mutation.
+     * Pass validated, fingerprint-ready input. The authorizer reloads the current
+     * principal and exact target under the lock. For a kiosk it checks generation
+     * and screen even for a replay, which skips only pre-transition guards.
+     * Return ReplayOnly for a currently valid member receipt or replay-only grant.
      *
-     * @param array{principal_type: string, principal_id: string, action: string, resource_public_id: string} $scope
-     * @param Closure(bool): void $authorize
+     * @param Scope $scope
+     * @param Closure(bool, ScopedIdentity): (IdempotencyAccess|null) $authorize
      */
-    public static function reserve(array $scope, string $key, mixed $body, Closure $authorize): IdempotencyReservation
-    {
+    public static function reserve(
+        array $scope,
+        #[SensitiveParameter]
+        ?string $key,
+        #[SensitiveParameter]
+        mixed $body,
+        Closure $authorize,
+    ): IdempotencyReservation {
         if (DB::transactionLevel() !== 0) {
             throw new LogicException('An idempotency reservation requires its own transaction.');
         }
 
-        abort_unless(preg_match('/^[A-Za-z0-9_-]{16,64}$/D', $key) === 1, 422);
-
-        $identity = [
-            'principal_type' => $scope['principal_type'],
-            'principal_id' => $scope['principal_id'],
-            'action' => $scope['action'],
-            'resource_public_id' => $scope['resource_public_id'],
-            'key' => $key,
-        ];
-        $fingerprint = hash('sha256', CanonicalJson::encode($body));
-
-        return Tx::write(static function () use ($identity, $fingerprint, $authorize): IdempotencyReservation {
-            $now = now()->getTimestamp();
-            $record = DB::table('idempotency_keys')->where($identity)->first();
-            $active = $record !== null && (int) $record->expires_at > $now;
-            $completed = $active && $record->response !== null;
-
-            $authorize($completed);
-
-            if (!$active) {
-                DB::table('idempotency_keys')->where($identity)->where('expires_at', '<=', $now)->delete();
-
-                return new IdempotencyReservation(DB::table('idempotency_keys')->insertGetId([
-                    ...$identity,
-                    'request_fingerprint' => $fingerprint,
-                    'created_at' => $now,
-                    'expires_at' => $now + self::TTL_SECONDS,
-                ]));
-            }
-
-            abort_unless(hash_equals((string) $record->request_fingerprint, $fingerprint), 422);
-            abort_unless($completed, 409, headers: ['Retry-After' => '1']);
-
-            /** @var array<string, mixed> $response */
-            $response = json_decode((string) $record->response, true, flags: JSON_THROW_ON_ERROR);
-
-            return new IdempotencyReservation((int) $record->id, $response);
-        });
-    }
-
-    /**
-     * Call inside the same write transaction as the mutation and audit event.
-     *
-     * @param array<string, mixed> $response
-     */
-    public static function complete(IdempotencyReservation $reservation, array $response): void
-    {
-        if (DB::transactionLevel() === 0 || $reservation->response !== null) {
-            throw new LogicException('Completion requires an owned reservation and mutation transaction.');
+        if ($key === null || preg_match('/\A[A-Za-z0-9_-]{16,64}\z/', $key) !== 1) {
+            throw ValidationException::withMessages(['Idempotency-Key' => __('idempotency.invalid_key')]);
         }
 
-        $updated = DB::table('idempotency_keys')
-            ->where('id', $reservation->id)
-            ->whereNull('response')
-            ->where('expires_at', '>', now()->getTimestamp())
-            ->update(['response' => CanonicalJson::encode((object) $response)]);
+        $scope += ['scope_version' => 0];
+        $fingerprint = hash('sha256', CanonicalJson::encode($body));
 
-        abort_unless($updated === 1, 409);
+        return Tx::write(static fn() => IdempotencyLease::acquire($scope, $key, $fingerprint, $authorize));
     }
 
     /**
-     * Release after rollback and artifact cleanup, when the caller owns the reservation.
+     * Use for database-only mutations. The callback returns an outcome or throws
+     * on a transient or non-cacheable failure.
+     *
+     * @param Closure(): IdempotencyOutcome $mutation
      */
+    public static function mutate(IdempotencyReservation $reservation, Closure $mutation): IdempotencyOutcome
+    {
+        if (DB::transactionLevel() !== 0 || $reservation->ownerToken === null) {
+            throw new LogicException('An idempotent mutation requires an owned reservation and its own transaction.');
+        }
+
+        try {
+            return Tx::write(static fn() => self::inMutation($reservation, $mutation));
+        } catch (Throwable $error) {
+            self::release($reservation);
+            throw $error;
+        }
+    }
+
+    /**
+     * Use within the publisher's write transaction. Domain writes and successful
+     * completion share a savepoint. Release outside the transaction after artifact cleanup.
+     *
+     * @param Closure(): IdempotencyOutcome $mutation
+     */
+    public static function inMutation(IdempotencyReservation $reservation, Closure $mutation): IdempotencyOutcome
+    {
+        if (DB::transactionLevel() === 0 || $reservation->ownerToken === null) {
+            throw new LogicException('An idempotent mutation requires an owned reservation and write transaction.');
+        }
+
+        if (!self::liveAttempt($reservation, now()->getTimestamp())->exists()) {
+            throw IdempotencyException::pending();
+        }
+
+        if (($reservation->authorize)(false, $reservation->scope) === IdempotencyAccess::ReplayOnly) {
+            throw IdempotencyException::scope();
+        }
+
+        try {
+            return Tx::write(static function () use ($reservation, $mutation): IdempotencyOutcome {
+                $result = $mutation();
+                if (!$result->isSuccess()) {
+                    throw new IdempotentMutationRejected($result);
+                }
+
+                return self::complete($reservation, $result);
+            });
+        } catch (IdempotentMutationRejected $rejection) {
+            // Retain the deterministic outcome after rolling back domain writes.
+            return self::complete($reservation, $rejection->outcome);
+        }
+    }
+
+    private static function complete(
+        IdempotencyReservation $reservation,
+        IdempotencyOutcome $outcome,
+    ): IdempotencyOutcome {
+        $encoded = IdempotencyOutcomeCodec::encode($outcome);
+        $now = now()->getTimestamp();
+        $updated = self::liveAttempt($reservation, $now)
+            ->update([
+                'response' => $encoded,
+                'owner_token' => null,
+                'locked_until' => null,
+                'expires_at' => $now + IdempotencyLease::TTL_SECONDS,
+            ]);
+        if ($updated !== 1) {
+            throw IdempotencyException::pending();
+        }
+
+        return $outcome;
+    }
+
     public static function release(IdempotencyReservation $reservation): void
     {
-        if (DB::transactionLevel() !== 0 || $reservation->response !== null) {
+        if (DB::transactionLevel() !== 0 || $reservation->ownerToken === null) {
             throw new LogicException('Release requires an owned reservation outside the mutation transaction.');
         }
 
-        Tx::write(
-            static fn() => DB::table('idempotency_keys')
-                ->where('id', $reservation->id)
-                ->whereNull('response')
-                ->delete(),
-        );
+        Tx::write(static fn() => IdempotencyLease::ownedPending($reservation)->delete());
+    }
+
+    private static function liveAttempt(IdempotencyReservation $reservation, int $now): Builder
+    {
+        return IdempotencyLease::ownedPending($reservation)
+            ->where('locked_until', '>', $now)
+            ->where('expires_at', '>', $now);
     }
 }

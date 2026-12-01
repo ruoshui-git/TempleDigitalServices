@@ -6,6 +6,7 @@ use App\Support\SanitizedErrors;
 use Illuminate\Database\Migrations\Migrator;
 use Illuminate\Encryption\Encrypter;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Vite;
 use Symfony\Component\Process\ExecutableFinder;
 use ZipArchive;
@@ -39,13 +40,17 @@ final class DiagnosticsController
         $cookie = config('session.cookie');
         $peer = config('tds.peer_session_cookie');
 
+        $sqlite = (string) DB::scalar('SELECT sqlite_version()');
+
         return response()->json([
             'version' => config('tds.version'),
             'php' => PHP_VERSION,
+            'sqlite' => $sqlite,
             'extensions' => $extensions,
             'frankenphp' => PHP_SAPI === 'frankenphp' ? config('tds.frankenphp_version') : null,
             'migrations' => ['applied' => $applied, 'pending' => count($migrations) - $applied],
             'checks' => [
+                'sqlite_supported' => version_compare($sqlite, '3.45.0', '>='),
                 'debug_off' => config('app.debug') === false,
                 'key_set' => is_string($key) && Encrypter::supported($key, (string) config('app.cipher')),
                 'storage_writable' => is_writable(storage_path('app/private')) && is_writable(storage_path('logs')),

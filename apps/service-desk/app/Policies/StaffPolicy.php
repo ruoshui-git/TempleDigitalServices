@@ -12,6 +12,11 @@ class StaffPolicy
         return in_array($user->role, StaffRole::cases(), true);
     }
 
+    public function audit(User $user): bool
+    {
+        return $user->role === StaffRole::Admin;
+    }
+
     public function diagnostics(User $user): bool
     {
         return $user->role === StaffRole::Admin;
