@@ -56,6 +56,12 @@ ufw allow from "$host_ip" to any port 11100 proto tcp comment 'TDS Veyon Master'
 ufw --force enable
 
 apt-get -o Acquire::Retries=3 -y --no-install-recommends install "$state/veyon.deb"
+# Veyon updates systemd enablement on every configuration write. Permit that
+# operation while keeping the service stopped until key import succeeds.
+install -d -m 0755 /etc/systemd/system/veyon.service.d
+printf '[Unit]\nConditionPathExists=%s/veyon-ready\n' "$state" > /etc/systemd/system/veyon.service.d/tds-ready.conf
+systemctl unmask veyon.service
+systemctl daemon-reload
 veyon-cli config set Authentication/Method 1
 veyon-cli config set Network/FirewallExceptionEnabled 0
 veyon-cli config set Network/LocalConnectOnly 0
@@ -194,7 +200,8 @@ exec /usr/bin/systemctl --user restart kiosk-browser.service
 EOF
 chmod 0755 /usr/local/libexec/tds-kiosk-session /usr/local/libexec/tds-kiosk-trust /usr/local/bin/kiosk-return
 
-systemctl unmask lightdm.service veyon.service
+touch "$state/veyon-ready"
+systemctl unmask lightdm.service
 systemctl daemon-reload
 systemctl enable lightdm.service veyon.service
 systemctl set-default graphical.target

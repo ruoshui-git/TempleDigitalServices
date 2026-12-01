@@ -33,6 +33,8 @@ The [generic Noble cloud image](https://cloud-images.ubuntu.com/releases/noble/r
    Remove-Variable maintenanceHash
    ~~~
 
+   Enter the password at OpenSSL's prompt inside WSL. A PowerShell text pipeline to Linux `openssl passwd -stdin` can include a carriage return in the password being hashed. This produces a valid-looking hash that rejects the password typed at the Ubuntu console.
+
    The helper extracts Veyon Master, Configurator, CLI and supporting files from the pinned 4.11.6 archive. The vendor's silent installer always registers a Windows service and enables a firewall exception, so this setup uses the operator executables directly. Run it on a dedicated demo host with no other Veyon configuration. Veyon's CLI writes its normal system configuration in the Windows registry. The private key is restricted to the operator and stays under `kiosk\veyon-keys\private`. Only `servicedesk-public.pem` goes into the ISO. [Veyon 4.11.6 installer source](https://github.com/veyon/veyon/blob/v4.11.6/nsis/veyon.nsi.in)
 
 3. Create the VM and take its offline base checkpoint. The script detects the current Default Switch IPv4 address and uses it for both HTTPS origins and the guest's UFW rule. It refuses an existing VM. To rebuild an existing managed instance, shut it down and use `-Recreate`. That removes the VM registration and its checkpoints after staging succeeds and retains the previous build files. Export a VM you want to preserve before recreating.
