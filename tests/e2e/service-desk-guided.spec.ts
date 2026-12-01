@@ -1,10 +1,11 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import axe from "axe-core";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import type { DocumentSummary, KioskActive, SessionState } from "../../docs/project/contracts/contracts";
 import { serviceDesk } from "./origins";
 
@@ -37,6 +38,8 @@ async function audit(page: Page) {
 async function draw(kiosk: Page) {
   const canvas = kiosk.locator("canvas").last();
   await expect(canvas).toBeVisible();
+  expect(await canvas.evaluate(({ width, height }: HTMLCanvasElement) => Math.max(width, height)))
+    .toBeLessThanOrEqual(2048);
   const box = await canvas.boundingBox();
   if (!box) throw new Error("Missing signature canvas");
   await kiosk.mouse.move(box.x + box.width * 0.18, box.y + box.height * 0.65);
@@ -47,6 +50,22 @@ async function draw(kiosk: Page) {
   await kiosk.mouse.up();
 }
 
+async function extractedPages(path: string) {
+  const task = getDocument({ data: new Uint8Array(await readFile(path)), useSystemFonts: false });
+  try {
+    const document = await task.promise;
+    const pages = [];
+    for (let number = 1; number <= document.numPages; number++) {
+      const page = await document.getPage(number);
+      const text = await page.getTextContent();
+      pages.push(text.items.flatMap((item) => "str" in item ? [item.str] : []).join(""));
+    }
+    return pages;
+  } finally {
+    await task.destroy();
+  }
+}
+
 test("guides registration, review, signing and historical downloads in separate browser contexts", async ({
   browser,
   page: staff,
@@ -54,7 +73,7 @@ test("guides registration, review, signing and historical downloads in separate 
   test.setTimeout(180_000);
   await mkdir(artifacts, { recursive: true });
   await staff.setViewportSize(viewport);
-  const visitor = await browser.newContext({ ignoreHTTPSErrors: true, viewport, deviceScaleFactor: 2 });
+  const visitor = await browser.newContext({ ignoreHTTPSErrors: true, viewport, deviceScaleFactor: 3 });
   const kiosk = await visitor.newPage();
   const csp: string[] = [];
   for (const page of [staff, kiosk]) {
@@ -115,11 +134,8 @@ test("guides registration, review, signing and historical downloads in separate 
     await staff.locator("#password").fill(password);
     await staff.locator('[data-test="login-button"]').click();
     await expect(staff).toHaveURL(`${serviceDesk}/dashboard`);
-    const [shell] = await Promise.all([
-      staff.waitForResponse((candidate) => candidate.url() === `${serviceDesk}/console`),
-      staff.getByRole("main").getByRole("link", { name: "员工工作台" }).click(),
-    ]);
-    expect(shell.headers()["content-security-policy"]).toContain("object-src 'none'");
+    const shell = await staff.goto(`${serviceDesk}/console`);
+    expect(shell?.headers()["content-security-policy"]).toContain("object-src 'none'");
     await button(staff, "生成配对码").click();
     const code = staff.getByTestId("desk-pair-code");
     await expect(code).toHaveText(/^[23456789A-HJ-NP-Z]{8}$/);
@@ -326,7 +342,20 @@ test("guides registration, review, signing and historical downloads in separate 
       await readFile(join(artifacts, "v1-signed_pdf.pdf")),
     );
 
+    const uvUnavailableOnWindows = process.platform === "win32" &&
+      (spawnSync("uv", ["--version"], { stdio: "ignore" }).error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+    if (uvUnavailableOnWindows) {
+      testInfo.annotations.push({ type: "verification", description: "Compared extracted pages. Install uv for the 100 dpi raster comparison." });
+    }
     for (const [prefix, language] of [["v1", "zh-CN"], ["v2", "en"]]) {
+      if (uvUnavailableOnWindows) {
+        const reviewed = await extractedPages(join(artifacts, `${prefix}-reviewed_pdf.pdf`));
+        const signed = await extractedPages(join(artifacts, `${prefix}-signed_pdf.pdf`));
+        expect(signed).toHaveLength(reviewed.length + 1);
+        expect(signed.slice(0, -1)).toEqual(reviewed);
+        expect(signed.at(-1)?.normalize("NFKC")).toContain(language === "zh-CN" ? "签名证书" : "Signature certificate");
+        continue;
+      }
       execFileSync("uv", [
         "run", "--no-project", "--with", "pymupdf==2.2", "python",
         fileURLToPath(new URL("./verify-guided-pdf.py", import.meta.url)), artifacts, prefix, language,

@@ -30,7 +30,9 @@ const rows = computed(() => {
         class="grid gap-x-6 gap-y-3 rounded-lg border bg-background p-4 text-start sm:grid-cols-2"
     >
         <div v-for="(value, key) in rows" :key="key" class="min-w-0">
-            <dt class="text-sm text-muted-foreground">
+            <dt
+                class="text-[length:var(--tds-small-size)] text-muted-foreground"
+            >
                 {{ t('guided.fields.' + key) }}
             </dt>
             <dd class="wrap-anywhere font-medium">{{ value ?? '—' }}</dd>

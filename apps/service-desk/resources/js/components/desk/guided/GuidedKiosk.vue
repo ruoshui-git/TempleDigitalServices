@@ -261,7 +261,9 @@ onBeforeUnmount(() => {
                 :generation="state.generation"
                 @reached-last-page="lastPage = $event"
             />
-            <p class="text-sm text-muted-foreground">
+            <p
+                class="text-[length:var(--tds-small-size)] text-muted-foreground"
+            >
                 {{ t('guided.reviewInstruction') }}
             </p>
             <Button
@@ -301,9 +303,11 @@ onBeforeUnmount(() => {
                 </p>
                 <div class="flex min-h-11 items-center gap-3">
                     <Checkbox id="guided-signing-intent" v-model="intent" />
-                    <Label for="guided-signing-intent">{{
-                        t('guided.intentChecked')
-                    }}</Label>
+                    <Label
+                        for="guided-signing-intent"
+                        class="text-[length:var(--tds-body-size)] leading-[var(--tds-body-leading)]"
+                        >{{ t('guided.intentChecked') }}</Label
+                    >
                 </div>
                 <SignaturePad
                     v-if="intent"
@@ -317,7 +321,11 @@ onBeforeUnmount(() => {
             </fieldset>
         </template>
         <p v-else>{{ t('guided.stayAtDesk') }}</p>
-        <p v-if="busy" role="status" class="text-sm text-muted-foreground">
+        <p
+            v-if="busy"
+            role="status"
+            class="text-[length:var(--tds-small-size)] text-muted-foreground"
+        >
             {{ t('guided.working') }}
         </p>
     </section>

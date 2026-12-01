@@ -103,7 +103,7 @@ function submit() {
         >
             {{ payload.correction_note }}
         </p>
-        <p class="text-sm text-muted-foreground">
+        <p class="text-[length:var(--tds-small-size)] text-muted-foreground">
             {{ t('guided.requiredLegend') }}
         </p>
         <fieldset :disabled="busy" class="space-y-4">
@@ -113,7 +113,10 @@ function submit() {
                     :key="field.key"
                     class="space-y-1.5"
                 >
-                    <Label :for="'guided-' + field.key">
+                    <Label
+                        :for="'guided-' + field.key"
+                        class="text-[length:var(--tds-body-size)] leading-[var(--tds-body-leading)]"
+                    >
                         {{ t('guided.fields.' + field.key) }}
                         {{ required(field.key) ? '*' : t('guided.optional') }}
                     </Label>
@@ -130,7 +133,9 @@ function submit() {
                     />
                 </div>
                 <div class="space-y-1.5">
-                    <Label for="guided-language"
+                    <Label
+                        for="guided-language"
+                        class="text-[length:var(--tds-body-size)] leading-[var(--tds-body-leading)]"
                         >{{ t('guided.fields.preferred_language') }} *</Label
                     >
                     <Select
@@ -140,19 +145,23 @@ function submit() {
                     >
                         <SelectTrigger
                             id="guided-language"
-                            class="min-h-11 w-full"
+                            class="w-full text-[length:var(--tds-body-size)]"
                         >
                             <SelectValue
                                 :placeholder="t('guided.chooseLanguage')"
                             />
                         </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="zh-CN">{{
-                                t('guided.languages.zh-CN')
-                            }}</SelectItem>
-                            <SelectItem value="en">{{
-                                t('guided.languages.en')
-                            }}</SelectItem>
+                        <SelectContent data-tds-audience="kiosk">
+                            <SelectItem
+                                value="zh-CN"
+                                class="min-h-[var(--tds-target)] text-[length:var(--tds-body-size)]"
+                                >{{ t('guided.languages.zh-CN') }}</SelectItem
+                            >
+                            <SelectItem
+                                value="en"
+                                class="min-h-[var(--tds-target)] text-[length:var(--tds-body-size)]"
+                                >{{ t('guided.languages.en') }}</SelectItem
+                            >
                         </SelectContent>
                     </Select>
                 </div>
@@ -164,7 +173,9 @@ function submit() {
                         v-model="form.consent_registration"
                         required
                     />
-                    <Label for="guided-registration-consent"
+                    <Label
+                        for="guided-registration-consent"
+                        class="text-[length:var(--tds-body-size)] leading-[var(--tds-body-leading)]"
                         >{{ t('guided.formConsent.registration') }} *</Label
                     >
                 </div>
@@ -173,7 +184,9 @@ function submit() {
                         id="guided-contact-consent"
                         v-model="form.consent_contact"
                     />
-                    <Label for="guided-contact-consent"
+                    <Label
+                        for="guided-contact-consent"
+                        class="text-[length:var(--tds-body-size)] leading-[var(--tds-body-leading)]"
                         >{{ t('guided.formConsent.contact') }}
                         {{ t('guided.optional') }}</Label
                     >

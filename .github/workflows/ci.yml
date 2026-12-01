@@ -57,6 +57,9 @@ jobs:
             apps/service-desk/package-lock.json
             apps/check-collect/package-lock.json
             tests/e2e/package-lock.json
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: '0.13.7'
       - run: tools/dev/setup-wsl.sh
       - run: npx playwright install --with-deps chromium webkit
         working-directory: tests/e2e
