@@ -23,7 +23,7 @@ final class Idempotency
             throw new LogicException('An idempotency reservation requires its own transaction.');
         }
 
-        abort_unless(preg_match('/^[A-Za-z0-9._-]{1,128}$/D', $key) === 1, 422);
+        abort_unless(preg_match('/^[A-Za-z0-9_-]{16,64}$/D', $key) === 1, 422);
 
         $identity = [
             'principal_type' => $scope['principal_type'],

@@ -9,6 +9,14 @@ use LogicException;
 
 final class AuditLogger
 {
+    private const array ACTOR_TYPES = ['staff'];
+    private const array SUBJECT_TYPES = ['session'];
+    private const array ACTIONS = ['session.start', 'session.end', 'session.takeover'];
+    private const array REASON_CODES_BY_ACTION = [
+        'session.end' => ['admin_intervention'],
+        'session.takeover' => ['admin_intervention'],
+    ];
+
     private const array REVISION_FIELDS = ['revision', 'report_revision', 'generation', 'version'];
     private const array FLAGS = ['paused', 'front_required', 'back_required'];
     private const array STATES = [
@@ -46,7 +54,7 @@ final class AuditLogger
     ];
 
     /**
-     * For caller-controlled action, type and reason codes. Never pass free-form notes.
+     * Record an allowlisted reason code. Required human reasons belong in the protected domain record.
      *
      * @param array{actor_type: string, actor_id: int|string, action: string, subject_type: string, subject_public_id: string} $event
      * @param array<string, mixed> $changes
@@ -71,13 +79,13 @@ final class AuditLogger
 
         $requestId ??= (string) Str::ulid();
 
-        foreach (array_filter(
-            [$actorType, $action, $subjectType, $reason],
-            static fn($code) => $code !== null,
-        ) as $code) {
-            if (preg_match('/^[a-z][a-z_.-]{0,63}$/D', $code) !== 1) {
-                throw new InvalidArgumentException('Invalid audit code.');
-            }
+        if (
+            !in_array($actorType, self::ACTOR_TYPES, true)
+            || !in_array($subjectType, self::SUBJECT_TYPES, true)
+            || !in_array($action, self::ACTIONS, true)
+            || $reason !== null && !in_array($reason, self::REASON_CODES_BY_ACTION[$action] ?? [], true)
+        ) {
+            throw new InvalidArgumentException('Invalid audit code.');
         }
 
         if (!is_int($actorId) && !Str::isUlid($actorId) || !Str::isUlid($subjectPublicId) || !Str::isUlid($requestId)) {

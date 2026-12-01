@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n';
 import { Button } from '@/components/ui/button';
 import { update } from '@/routes/locale';
 
-const { locale } = useI18n();
+const { locale, t } = useI18n();
 </script>
 
 <template>
@@ -26,8 +26,12 @@ const { locale } = useI18n();
             data-testid="locale-toggle"
         >
             <Languages aria-hidden="true" />
-            <span v-if="locale === 'en'" lang="zh-CN">简体中文</span>
-            <span v-else lang="en">English</span>
+            <span v-if="locale === 'en'" lang="zh-CN">{{
+                t('languageName', {}, { locale: 'zh-CN' })
+            }}</span>
+            <span v-else lang="en">{{
+                t('languageName', {}, { locale: 'en' })
+            }}</span>
         </Button>
     </Form>
 </template>

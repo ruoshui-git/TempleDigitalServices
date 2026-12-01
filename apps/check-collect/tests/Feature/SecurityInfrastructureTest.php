@@ -116,10 +116,26 @@ it('exposes a minimal health response without starting a session', function (): 
     expect($health->headers->getCookies())->toBeEmpty();
 });
 
+it('requires HTTPS based on the matched route middleware before serving staff content', function (): void {
+    Route::get('/s/staff-transport-smoke', static fn() => response()->noContent());
+
+    $this->get('https://localhost/s/staff-transport-smoke')->assertNoContent();
+    $this->get('http://localhost/s/staff-transport-smoke?source=smoke')->assertStatus(308)->assertHeader(
+        'Location',
+        'https://localhost/s/staff-transport-smoke?source=smoke',
+    );
+    $this
+        ->get('http://localhost/login')
+        ->assertStatus(308)
+        ->assertHeader('Location', 'https://localhost/login')
+        ->assertCookieMissing('__Host-tds_cc');
+    $this->post('http://localhost/login')->assertNotFound()->assertCookieMissing('__Host-tds_cc');
+});
+
 it('keeps the member smoke outside the session and requires the member request contract for writes', function (): void {
     $this
         ->withUnencryptedCookie('__Host-tds_cc', 'fictional-session')
-        ->get('/s/')
+        ->get('http://localhost/s/')
         ->assertOk()
         ->assertViewIs('member.smoke')
         ->assertHeaderMissing('X-CSRF-TOKEN')
@@ -136,7 +152,7 @@ it('keeps the member smoke outside the session and requires the member request c
     $this->postJson('/s/write-smoke', [], [...$headers, 'Origin' => 'https://wrong.example.test'])->assertForbidden();
     $this->post('/s/write-smoke', [], $headers)->assertStatus(415);
     $this
-        ->postJson('/s/write-smoke', [], $headers)
+        ->postJson('http://localhost/s/write-smoke', [], $headers)
         ->assertOk()
         ->assertExactJson(['session' => false])
         ->assertHeaderMissing('Access-Control-Allow-Origin')
