@@ -24,7 +24,9 @@ final class ExternalSettings
                     'key' => $app->key,
                     'names' => ['zh' => $app->name_zh, 'en' => $app->name_en],
                     'mode' => $app->mode,
-                    'status' => $app->status,
+                    'status' => $app->key === ExternalPresentation::LIVE_KEY && !ExternalPresentation::liveAvailable()
+                        ? 'blocked'
+                        : $app->status,
                     'note' => $app->note,
                     'view_only' => $app->key === ExternalPresentation::LIVE_KEY,
                 ];

@@ -16,9 +16,12 @@ use stdClass;
 
 final class SessionRecords
 {
-    public static function open(User $actor, Workstation $station): ServiceSession
+    public static function open(User $actor, Workstation $station, ?string $publicId = null): ServiceSession
     {
         $session = new ServiceSession();
+        if ($publicId !== null) {
+            $session->public_id = $publicId;
+        }
         $session->employee_id = $actor->id;
         $session->workstation_id = $station->id;
         $session->generation = $station->session_generation + 1;

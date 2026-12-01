@@ -23,7 +23,7 @@ class DemoSeeder extends Seeder
             throw new RuntimeException('Set TDS_DEMO_PASSWORD before provisioning demo staff.');
         }
 
-        Tx::write(static function () use ($password): void {
+        $employee = Tx::write(static function () use ($password): User {
             foreach (StaffRole::cases() as $role) {
                 $user = User::query()->firstOrNew(['email' => $role->value . '@sd.example.test']);
                 $user->name = __('security.demo.' . $role->value);
@@ -32,8 +32,10 @@ class DemoSeeder extends Seeder
                 $user->password = $password;
                 $user->save();
             }
+
+            return User::query()->where('email', 'employee@sd.example.test')->sole();
         });
 
-        ServiceDeskDemo::seed();
+        ServiceDeskDemo::seed($employee);
     }
 }
