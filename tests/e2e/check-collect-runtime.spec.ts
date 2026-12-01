@@ -42,6 +42,11 @@ test('the demo launcher opens an active Check Collect collection location', asyn
         await expect(
             page.getByRole('img', { name: /Member QR code/ }).locator('svg'),
         ).toBeVisible();
+        await expect(page.getByRole('heading', { name: /Kiosk pairing/ })).toBeVisible();
+        await expect(page.getByText('employee@sd.example.test', { exact: true })).toBeVisible();
+        await expect(page.getByText('secretary@cc.example.test', { exact: true })).toBeVisible();
+        await expect(page.locator('details > summary')).toHaveCount(2);
+        await expect(page.locator('details[open]')).toHaveCount(0);
         const link = page.locator('main > ul a[href*="/s/"]');
         await expect(link).toHaveCount(1);
         memberUrl = (await link.getAttribute('href')) ?? '';
