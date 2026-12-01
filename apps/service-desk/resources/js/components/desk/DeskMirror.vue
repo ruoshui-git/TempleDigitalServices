@@ -1,0 +1,99 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { useI18n } from 'vue-i18n';
+import type { ViewScreen } from '@/lib/desk';
+import KioskFile from './KioskFile.vue';
+import MirrorFields from './MirrorFields.vue';
+import ScreenContent from './ScreenContent.vue';
+
+const props = defineProps<{ view: Extract<ViewScreen, { mode: 'mirror' }> }>();
+const { t } = useI18n();
+const document = computed(() => {
+    const { screen } = props.view;
+    return screen.type === 'document' || screen.type === 'signature'
+        ? screen.payload.document
+        : null;
+});
+const values = computed(() => {
+    const { screen, draft, response } = props.view;
+    if (response && 'values' in response) return response;
+    if (draft) return draft;
+    if (screen.type === 'info_request')
+        return screen.origin === 'guided'
+            ? { origin: 'guided' as const, values: screen.payload.prefill }
+            : { origin: 'manual' as const, values: screen.payload.prefill };
+    if (screen.origin === 'guided' && screen.type === 'confirmation')
+        return { origin: screen.origin, values: screen.payload.values };
+    return null;
+});
+</script>
+
+<template>
+    <div
+        class="rounded-[var(--tds-radius-panel)] border bg-background p-6"
+        @click.capture.prevent
+    >
+        <ScreenContent :screen="view.screen" heading-tag="h3">
+            <template v-if="view.screen.type === 'external_app'">
+                <p>{{ t('external.phase.' + view.screen.payload.phase) }}</p>
+                <p
+                    v-if="view.screen.payload.return_requested"
+                    class="font-medium text-tds-warning"
+                >
+                    {{ t('external.returnRequested') }}
+                </p>
+            </template>
+            <div
+                v-if="document"
+                class="space-y-1 text-sm text-muted-foreground"
+            >
+                <p>
+                    {{ document.mime }}
+                    <span v-if="document.pages"
+                        >·
+                        {{
+                            t('history.pages', { count: document.pages })
+                        }}</span
+                    >
+                </p>
+                <p class="font-mono break-all">
+                    {{ document.document_public_id }}
+                </p>
+            </div>
+            <KioskFile
+                v-if="document && view.screen.origin === 'guided'"
+                :key="document.document_public_id"
+                :asset="document"
+                :title="t('desk.screens.document')"
+                staff-reviewed
+            />
+            <section v-if="values" class="space-y-2">
+                <h4 v-if="view.response || view.draft">
+                    {{ t(view.response ? 'desk.response' : 'desk.draft') }}
+                </h4>
+                <MirrorFields
+                    v-if="values.origin === 'guided'"
+                    :values="values.values"
+                />
+                <dl
+                    v-else
+                    class="grid grid-cols-[minmax(7rem,auto)_1fr] gap-2 text-sm"
+                >
+                    <dt class="text-muted-foreground">
+                        {{ t('desk.visitorName') }}
+                    </dt>
+                    <dd class="break-words">{{ values.values.name ?? '—' }}</dd>
+                    <dt class="text-muted-foreground">
+                        {{ t('desk.visitorPhone') }}
+                    </dt>
+                    <dd class="break-words">
+                        {{ values.values.phone ?? '—' }}
+                    </dd>
+                </dl>
+            </section>
+            <p v-if="view.response" class="text-sm font-medium">
+                {{ t('desk.actions.' + view.response.action) }}
+            </p>
+        </ScreenContent>
+    </div>
+</template>

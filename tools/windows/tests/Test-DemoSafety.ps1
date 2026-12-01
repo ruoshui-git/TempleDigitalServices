@@ -193,7 +193,13 @@ try {
             [pscustomobject]@{ Kind = 'DefaultSwitch'; Index = 3; Interface = 'vEthernet (Default Switch)'; Address = '203.0.113.4'; PrefixLength = 26 }
         )
         $ports = Get-TdsPorts 8350
+        Assert-True ((Get-TdsPorts 8110)['service-desk'].Mock -eq 8112) 'default mock listener uses the reserved static port'
+        Assert-True ($ports['service-desk'].Mock -eq 8352) 'mock listener follows alternate port base'
+        $rendered = Get-Content -Raw (New-TdsCaddyfile $p 'service-desk' $ports['service-desk'] @('127.0.0.1', '203.0.113.4'))
+        Assert-True ($rendered.Contains('https://127.0.0.1:8352, https://203.0.113.4:8352') -and
+            $rendered.Contains("frame-ancestors https://127.0.0.1:8351 https://203.0.113.4:8351")) 'Windows Caddy renders the isolated mock and its exact kiosk ancestor origins'
         $rules = @(Get-TdsFirewallPlan $p $network $ports 8350)
+        Assert-True (@($rules | Where-Object { 8352 -notin $_.LocalPort }).Count -eq 0) 'mock port follows existing scoped firewall rules'
         Assert-True (($rules.Profile -join ';') -eq 'Private;Private,Domain;Public') 'firewall profiles follow D-014'
         Assert-True ($rules[2].RemoteAddress -eq '203.0.113.0/26' -and $rules[2].LocalAddress -eq '203.0.113.4') 'Public rule has host and subnet scopes'
         $links = @( (Get-TdsLauncherLinks $network $ports '198.51.100.3').Values )

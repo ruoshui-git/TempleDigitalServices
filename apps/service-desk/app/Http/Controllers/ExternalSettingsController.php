@@ -1,0 +1,66 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Enums\StaffRole;
+use App\Http\Middleware\DeskStaff;
+use App\ServiceDesk\DeskError;
+use App\ServiceDesk\DeskJson;
+use App\ServiceDesk\ExternalSettings;
+use Closure;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
+use Inertia\Response;
+
+final class ExternalSettingsController
+{
+    public function index(Request $request): Response
+    {
+        $actor = DeskStaff::actor($request);
+
+        return Inertia::render('External/Settings', [
+            'apps' => ExternalSettings::list($actor->role === StaffRole::Admin),
+        ]);
+    }
+
+    public function create(Request $request): RedirectResponse
+    {
+        DeskStaff::admin($request);
+
+        return self::save($request, static fn() => ExternalSettings::create(DeskJson::read($request)));
+    }
+
+    public function edit(Request $request, string $key): RedirectResponse
+    {
+        DeskStaff::admin($request);
+
+        return self::save($request, static fn() => ExternalSettings::edit($key, DeskJson::read($request)));
+    }
+
+    /** @param Closure(): void $write */
+    private static function save(Request $request, Closure $write): RedirectResponse
+    {
+        try {
+            $write();
+        } catch (ValidationException $error) {
+            if (!$request->inertia()) {
+                throw $error;
+            }
+
+            return redirect()->route('desk.external.index', status: 303)->withErrors($error->errors());
+        } catch (DeskError $error) {
+            if (!$request->inertia() || $error->codeName !== 'E-EXTERNAL-BLOCKED') {
+                throw $error;
+            }
+
+            Inertia::flash('toast', ['type' => 'error', 'message' => $error->getMessage()]);
+
+            return redirect()->route('desk.external.index', status: 303);
+        }
+        Inertia::flash('toast', ['type' => 'success', 'message' => __('desk.external_settings_saved')]);
+
+        return redirect()->route('desk.external.index', status: 303);
+    }
+}

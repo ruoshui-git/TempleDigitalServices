@@ -3,6 +3,7 @@
 return [
     'kiosk' => 'Visitor kiosk',
     'demo_workstation' => 'Demo counter',
+    'external_settings_saved' => 'External form settings saved.',
     'external_demo' => 'Demo only. Do not submit.',
     'invalid' => 'Enter a valid value and try again.',
     'errors' => [

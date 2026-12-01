@@ -16,6 +16,7 @@ final class AuditLogger
         'session.end',
         'session.takeover',
         'screen.presented',
+        'external.completed',
         'workstation.created',
         'workstation.reset',
         'workstation.pairing_issued',
@@ -27,6 +28,7 @@ final class AuditLogger
         'session.end' => ['admin_intervention'],
         'session.takeover' => ['admin_intervention'],
         'screen.presented' => ['admin_intervention'],
+        'external.completed' => ['admin_intervention'],
         'workstation.reset' => ['admin_intervention'],
     ];
 

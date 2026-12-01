@@ -2,9 +2,11 @@
 
 namespace Database\Seeders;
 
+use App\Models\ExternalApp;
 use App\Models\ManualAsset;
 use App\Models\Workstation;
 use App\ServiceDesk\DeskState;
+use App\ServiceDesk\ExternalPresentation;
 use App\Support\Tx;
 use FPDF;
 use Illuminate\Support\Facades\Storage;
@@ -51,6 +53,29 @@ final class ServiceDeskDemo
             $asset->mime = 'application/pdf';
             $asset->pages = 1;
             $asset->save();
+            self::externalApps();
         });
+    }
+
+    private static function externalApps(): void
+    {
+        $apps = [
+            ExternalPresentation::MOCK_KEY => ['外部表单演示', 'Mock external form', 'active'],
+            ExternalPresentation::LIVE_KEY => ['ChMeetings 表单', 'ChMeetings form', 'blocked'],
+        ];
+        foreach ($apps as $key => [$zh, $en, $status]) {
+            if (ExternalApp::query()->whereKey($key)->exists()) {
+                continue;
+            }
+
+            // The mock follows the isolated demo listener, including alternate runtime ports.
+            $app = new ExternalApp();
+            $app->key = $key;
+            $app->name_zh = $zh;
+            $app->name_en = $en;
+            $app->mode = 'iframe';
+            $app->status = $status;
+            $app->save();
+        }
     }
 }

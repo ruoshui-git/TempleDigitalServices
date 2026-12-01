@@ -1,1 +1,118 @@
-{}
+{
+    "title": "会话历史",
+    "details": "会话详情",
+    "timeline": "会话时间线",
+    "viewTimeline": "查看会话时间线",
+    "lastScreen": "访客屏预览",
+    "documents": "协议文件",
+    "noDocuments": "此会话没有协议文件。",
+    "noSessions": "没有符合筛选条件的会话。",
+    "noEvents": "没有符合筛选条件的事件。",
+    "sessionId": "会话编号",
+    "workstationId": "工作站编号",
+    "employeeId": "员工编号",
+    "sessionStatus": "会话状态",
+    "started": "开始时间",
+    "ended": "结束时间",
+    "endReason": "结束原因",
+    "endReasons": {
+        "ended": "会话已结束",
+        "reset": "已重置工作站"
+    },
+    "from": "开始日期自（UTC）",
+    "to": "开始日期至（UTC）",
+    "sort": "排序",
+    "apply": "应用筛选",
+    "clear": "清除筛选",
+    "all": "全部",
+    "eventType": "事件类型",
+    "pagination": "分页",
+    "page": "第 {page} 页，共 {pages} 页",
+    "previous": "上一页",
+    "next": "下一页",
+    "pages": "{count} 页",
+    "documentVersion": "协议版本 {version}",
+    "yes": "是",
+    "no": "否",
+    "paused": "已暂停",
+    "status": {
+        "active": "进行中",
+        "ended": "已结束"
+    },
+    "sorts": {
+        "-started_at": "最新优先",
+        "started_at": "最早优先",
+        "-ended_at": "结束时间降序",
+        "ended_at": "结束时间升序",
+        "status": "进行中优先",
+        "-status": "已结束优先"
+    },
+    "actor": {
+        "staff": "员工",
+        "kiosk": "访客屏",
+        "system": "系统"
+    },
+    "documentStatus": {
+        "prepared": "已准备",
+        "superseded": "已替代",
+        "signed": "已签名",
+        "signed_superseded": "已签名且已替代"
+    },
+    "slots": {
+        "reviewed_pdf": "已阅 PDF",
+        "signed_pdf": "已签 PDF",
+        "certificate": "签名凭证",
+        "signature": "签名"
+    },
+    "guidedMessages": {
+        "wait_for_staff": "请等待员工处理。",
+        "signed": "已收到您的签名。",
+        "completed": "登记已完成。"
+    },
+    "fields": {
+        "name": "姓名",
+        "phone": "电话号码",
+        "email": "电子邮箱",
+        "address": "地址",
+        "preferred_language": "首选语言",
+        "emergency_contact": "紧急联系人",
+        "consent_registration": "同意登记",
+        "consent_contact": "同意联系"
+    },
+    "registration": {
+        "collecting": "收集信息中",
+        "under_review": "待审核",
+        "correction_requested": "已请求修改",
+        "awaiting_confirmation": "待确认",
+        "confirmed": "已确认",
+        "agreement_prepared": "协议已准备",
+        "document_review": "查阅文件中",
+        "awaiting_signature": "待签名",
+        "signed": "已签名",
+        "completed": "已完成",
+        "cancelled": "已取消"
+    },
+    "events": {
+        "session": {
+            "started": "会话已开始",
+            "ended": "会话已结束"
+        },
+        "workstation": {
+            "reset": "工作站已重置"
+        },
+        "screen": {
+            "presented": "已展示页面"
+        },
+        "registration": {
+            "transition": "登记进度已更新"
+        },
+        "kiosk": {
+            "response": "访客已回应"
+        },
+        "external": {
+            "launched": "已打开外部表单",
+            "return_requested": "访客已请求返回",
+            "completed": "已记录演示表单完成"
+        }
+    }
+}

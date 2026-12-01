@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string|null $url
  * @property string|null $origin
  * @property string $mode
+ * @property string|null $note
  * @property string $status
  */
 final class ExternalApp extends Model

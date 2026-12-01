@@ -36,6 +36,7 @@ if ($WhatIfPreference) {
     foreach ($app in $paths.Apps) {
         Write-Host "$app HTTP $($ports[$app].Http), HTTPS $($ports[$app].Https)"
     }
+    Write-Host "Mock external form HTTPS $($ports['service-desk'].Mock)"
     foreach ($entry in $plan) {
         Write-Host "Firewall: $($entry.InterfaceAlias) [$($entry.Profile)] $($entry.RemoteAddress) -> $($entry.LocalAddress) TCP $($entry.LocalPort -join ', ')"
     }
@@ -70,7 +71,7 @@ try {
     $memory = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory * 1KB
     if ($memory -lt 3GB) { Write-Warning 'Less than 3 GB of RAM is free.' }
     elseif ($memory -lt 5GB) { Write-Warning 'Less than 5 GB of RAM is free. Allow 5 GB when also using the kiosk VM.' }
-    $wanted = @($ports.Values | ForEach-Object { $_.Http; $_.Https })
+    $wanted = @(Get-TdsListenerPorts $ports)
     $occupied = @(Get-NetTCPConnection -State Listen | Where-Object LocalPort -In $wanted)
     if ($occupied.Count) { throw "Demo ports already in use: $(($occupied.LocalPort | Sort-Object -Unique) -join ', ')." }
 
@@ -107,6 +108,12 @@ try {
             if ($app -eq 'check-collect') {
                 $environment.TDS_MEMBER_ORIGINS = (@(Get-TdsOrigins $addresses 'http' $appPorts.Http) +
                     @(Get-TdsOrigins $addresses 'https' $appPorts.Https)) -join ','
+            } else {
+                $kioskAddress = ([uri]$links['访客屏 · Visitor kiosk']).Host
+                $environment.TDS_MOCK_FORM_ORIGIN = "https://${kioskAddress}:$($appPorts.Mock)"
+                $environment.TDS_KIOSK_ORIGINS = (Get-TdsOrigins $addresses 'https' $appPorts.Https) -join ','
+                $environment.TDS_KIOSK_FRAME_ORIGINS = (@($environment.TDS_MOCK_FORM_ORIGIN) +
+                    @($env:TDS_KIOSK_FRAME_ORIGINS -split ',' | Where-Object { $_ })) -join ','
             }
             Start-TdsServer $paths $app $config $environment
         }
