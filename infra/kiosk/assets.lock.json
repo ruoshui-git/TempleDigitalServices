@@ -1,0 +1,19 @@
+{
+  "ubuntu": {
+    "url": "https://cloud-images.ubuntu.com/releases/noble/release-20261017/ubuntu-24.04-server-cloudimg-amd64.img",
+    "sha256": "04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94"
+  },
+  "qemu": {
+    "url": "https://qemu.weilnetz.de/w64/qemu-w64-setup-20260811.exe",
+    "sha256": "f98a8aeb5f7faea9765b6dee28316c266cd179d80354a2fed8e50176f9a2e59f",
+    "sha512": "5bcf9eed634e8575a37b74f445af41a2fe4106da512d0c30c368301d4c105037fdfab40a5287367a28a957624cddebbc8c07e16c88ab6634f554cdf3d16bf543"
+  },
+  "veyonGuest": {
+    "url": "https://github.com/veyon/veyon/releases/download/v4.11.6/veyon_4.11.6.0-ubuntu.24.04_amd64.deb",
+    "sha256": "27b3118e5202cbe1eea7c13df76f389e85bfe38d007fac4d572b8edde98a0597"
+  },
+  "veyonMaster": {
+    "url": "https://github.com/veyon/veyon/releases/download/v4.11.6/veyon-4.11.6.0-win64-setup.exe",
+    "sha256": "c58842739372dee01f0adc88ede71a9b9e4517dcc44044950468af202509207a"
+  }
+}

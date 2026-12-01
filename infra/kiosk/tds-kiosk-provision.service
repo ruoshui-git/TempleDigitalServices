@@ -1,0 +1,13 @@
+[Unit]
+Description=Provision the Temple Digital Services kiosk
+Wants=network-online.target
+After=network-online.target cloud-init.service
+ConditionPathExists=!/var/lib/tds-kiosk/provisioned
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tds-kiosk-provision
+TimeoutStartSec=45min
+
+[Install]
+WantedBy=multi-user.target
