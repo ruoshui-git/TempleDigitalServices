@@ -65,7 +65,6 @@ export async function deskRequest(
         headers: {
             'X-Requested-With': 'XMLHttpRequest',
             Accept: 'application/json',
-            'X-Requested-With': 'XMLHttpRequest',
             ...(options.method ? csrfHeaders() : {}),
             ...(options.data === undefined
                 ? {}

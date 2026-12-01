@@ -256,12 +256,12 @@ test("clears visitor inputs and the PDF after reset, lower-generation re-pairing
       await kiosk.locator("#visitor-phone").fill("555-0100");
       await draft;
       await expect(name).toHaveValue(value);
-      const [answered] = await Promise.all([
-        kiosk.waitForResponse((response) => response.url().endsWith("/response") && response.ok()),
-        kiosk.locator("form").getByRole("button", { name: "提交信息" }).click(),
-      ]);
+      await kiosk.locator("form").getByRole("button", { name: "提交信息" }).click();
       await expect(kiosk.getByRole("heading", { name: "已收到您的答复" })).toBeVisible();
-      return { ...info, kiosk: await answered.json() } as SessionState;
+      const answered = await kioskState(kiosk);
+      if (!("revision" in answered)) throw new Error("The visitor session ended before the answer was confirmed.");
+      expect(answered).toMatchObject({ answered: true, revision: info.kiosk.revision + 1 });
+      return { ...info, kiosk: answered };
     };
     const showDocument = async (current: SessionState, value: string) => {
       const state = await present(current, {

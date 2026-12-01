@@ -26,7 +26,7 @@
 | 4.1 | M2/M3 phase A orchestrator: Phase 0 idempotency v1 (both apps) → A1 CC domain ‖ A2 SD core (+ minimal console/kiosk, two-context e2e) | WSL | codex_ws2 / gpt-6.2-sol (high) → workers ws3/ws4/personal | `remote-delegate:ed07aeca`, WSL thread `mcp:launch:d4cb222b`; workers `06877c7a` (idempotency), `646c24c6` (CC domain), `b727b9ce` (SD core) | `integration/m2a` @ `7eb60fb` | Done; 2 CONTRACT ISSUEs → D-015 (v1.1). Root verification + review pending |
 | 4.2 | Independent review: M2/M3 phase A | Windows | codex_personal / gpt-6.2-sol (high) | `delegate-task:cda6404a` | REVIEW_FINDINGS M2AR-01..08 | Done (do not merge) |
 | 4.3 | Phase A review fixes M2AR-01..08 + v1.2 implementation | WSL (own worktree) | codex_ws3 / gpt-6.2-sol (high) | `remote-delegate:316c2f74`, WSL thread `mcp:launch:28c1ff4b` | `t3/m2a-review-fixes` @ `85c3606` | Done. **Root re-verified:** SD 117/1050, CC 137/1244, e2e 5/5, npm audit 0; merged to main |
-| 5.1 | Phase B orchestrator: B1 CC member, collector, batches/exports/secretary; B2 SD guided/signing and external/history/mirror | WSL | codex_ws4 / gpt-6.2-sol (high) → workers ws1/ws2/ws3 | `remote-delegate:60313b0e`, WSL thread `mcp:launch:d18e3d98` | `integration/phase-b` | Running |
+| 5.1 | Phase B integration of CC member, collector, batches and secretary plus SD guided signing, external apps, history and mirror | WSL | codex_ws4 / gpt-6.2-sol (high) → workers ws1/ws2/ws3 | `remote-delegate:60313b0e`, WSL thread `mcp:launch:d18e3d98` | `integration/phase-b` | Ready for root review. WSL gates passed with SD Pest 125/1376, CC Pest 154/2131, Playwright 15/15, frozen schema and contract checks, and clean npm audits. Native Windows safety 46/46. |
 
 Phase A worker integration details from `integration/m2a`
 
@@ -42,4 +42,4 @@ Phase B worker integration details from `integration/phase-b`
 | CC collector | codex_ws2 | `delegate-task:2f6014c8-1b76-4e4a-9bf0-2ed7019642bf` | `t3/f0ca05d1` @ `950c03e` | Integrated. Worker verified 145 Pest tests, 3 Playwright tests and 16 axe scans. |
 | CC batches and secretary | codex_ws3 | `delegate-task:74ec1f41-0bc6-4b5c-bcd9-cb7acbb7b0b7` | `t3/6a1ba55f` @ `e617113` | Integrated. Worker verified 140 Pest tests, a Playwright handover, and multipage PDF totals. |
 | SD guided registration and signing | codex_ws2 | `delegate-task:2e11c03b-0518-4d97-8c4d-7ce912cdba4f` | `t3/b065a190` @ `fb0dfb7` | Integrated. Worker verified 122 Pest tests, three browser tests, and exact page text and raster comparison in both languages. |
-| SD external apps, history and mirror | codex_ws1 | `delegate-task:f06b7b79-a845-4046-ae12-593b6ec54958` | Pending | Running |
+| SD external apps, history and mirror | codex_ws1 | `delegate-task:f06b7b79-a845-4046-ae12-593b6ec54958` | `t3/23848676` @ `83f7781` | Integrated. Worker verified 120 Pest tests, seven browser tests, and 46 Windows safety checks. |

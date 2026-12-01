@@ -3,13 +3,15 @@
 From the repository root, run `tools/dev/setup-wsl.sh` with Node.js 26 and npm available. It installs PHP 8.5 through php.new only if needed, downloads and verifies pinned runtime assets, installs the Composer and npm locks, initializes missing app keys, migrates SQLite, and builds Vite assets. It uses a process-local PATH and preserves existing app keys and databases.
 
 - `tools/dev/check.sh service-desk`, `tools/dev/check.sh check-collect`, or `tools/dev/check.sh all` runs the format, lint, type and Pest checks.
-- `tools/dev/dev.sh` starts both FrankenPHP instances using the built frontend. Set `TDS_DEV_PORT_BLOCK` to your assigned block. The block starts at 8300 plus ten times the worker number. HTTPS uses offsets 1 and 2, and Check Collect member HTTP uses offset 3. Stop both with Ctrl+C.
+- `tools/dev/dev.sh` starts both FrankenPHP instances using the built frontend. Set `TDS_DEV_PORT_BLOCK` to your assigned block. The block starts at 8300 plus ten times the worker number. HTTPS uses offsets 1 and 2, Check Collect member HTTP uses offset 3, and the separate HTTPS `/mock-form` origin uses offset 4. Stop both with Ctrl+C.
 - `cd tests/e2e && npm test` runs the browser suite with Playwright 1.65.0 and the cached Chromium and WebKit builds. The guided signing test uses `uv` to compare the reviewed and signed PDF pages. The suite uses disposable application keys, a generated demo password, and isolated SQLite and storage directories. The browsers and health probe accept the runtime's internal CA for this test. Normal staff access requires trusting the CA.
 - `tools/dev/pdf-smokes/run.sh` produces the Linux PDF evidence under ignored `artifacts/`. The runner uses `uv` and the cached headless shell. `LARAVEL_PDF_CHROME_BINARY` overrides the Chrome path.
 
 The Caddy templates in `infra/caddy` accept `TDS_HTTPS_SITES`, `TDS_BIND_ADDRESSES`, `TDS_PUBLIC_ROOT`, and `TDS_CA_STORAGE`. Check Collect also accepts `TDS_HTTP_SITES` and `TDS_HTTPS_ORIGIN`. Keep the CA storage stable across starts. The templates run in classic mode and keep Caddy's admin endpoint off. The Linux script restricts its listeners to loopback.
 
 The demo launchers load `apps/check-collect/config/member-uploads.ini` for the Check Collect PHP server. Use the same INI when starting Check Collect with a custom PHP server so the 8 MiB photo limit is available.
+
+The Service Desk launcher adds the mock origin to `TDS_KIOSK_FRAME_ORIGINS`. To enable the live view-only form, configure `TDS_CHMEETINGS_URL` in the Service Desk `.env`, supply the exact form origin in `TDS_KIOSK_FRAME_ORIGINS` in the launcher shell, and activate the ChMeetings entry in External form settings.
 
 ## Local sample accounts
 
