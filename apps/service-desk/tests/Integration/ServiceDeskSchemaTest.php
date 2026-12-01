@@ -33,6 +33,25 @@ final class ServiceDeskSchemaTest extends FileBackedSqliteTestCase
             $tables = $reference->fetchAll(PDO::FETCH_COLUMN);
             unset($reference);
             self::assertCount(10, $tables);
+            // M1 and lease tables have their own schema tests. CONTRACT ADDITION REQUEST: pairing_attempts table DDL.
+            $actualTables = DB::table('sqlite_master')
+                ->where('type', 'table')
+                ->whereNotIn('name', [
+                    'sqlite_sequence',
+                    'migrations',
+                    'users',
+                    'password_reset_tokens',
+                    'sessions',
+                    'cache',
+                    'cache_locks',
+                    'audit_events',
+                    'idempotency_keys',
+                    'pairing_attempts',
+                ])
+                ->orderBy('name')
+                ->pluck('name')
+                ->all();
+            self::assertSame($tables, $actualTables);
             self::assertSame(self::schema($frozen, $tables), self::schema(DB::getPdo(), $tables));
             self::assertSame([], DB::select('PRAGMA foreign_key_check'));
         } finally {

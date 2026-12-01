@@ -124,9 +124,11 @@ final class BatchReplay
             }
             $report = CheckCollectPolicy::report($actor, $id, $outcome->reference->report_revision);
 
-            return $action === 'batch.prepare'
-                ? BatchView::detail($batch, $actor)
-                : BatchView::report($batch, $report, $actor);
+            return (
+                $action === 'batch.prepare'
+                    ? ['batch' => BatchView::detail($batch, $actor), 'prepared_report' => BatchView::summary($report)]
+                    : BatchView::report($batch, $report, $actor)
+            );
         });
     }
 }

@@ -10,5 +10,8 @@ import { Button } from '@/components/ui/button';
         <Button as-child>
             <Link href="/console">{{ $t('desk.console') }}</Link>
         </Button>
+        <Button v-if="$page.props.auth.user.role === 'admin'" as-child>
+            <Link href="/admin/audit">{{ $t('audit.title') }}</Link>
+        </Button>
     </div>
 </template>

@@ -6,6 +6,7 @@ use App\Support\Idempotency;
 use App\Support\IdempotencyAccess;
 use App\Support\IdempotencyOutcome;
 use App\Support\Tx;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
@@ -51,6 +52,26 @@ class IdempotencyLeaseTest extends IdempotencyTestCase
             ->where('tbl_name', 'idempotency_keys')
             ->where('type', 'index')
             ->pluck('sql');
+        // Fail the final CREATE INDEX after the table has been renamed, copied and dropped.
+        DB::statement('DROP INDEX idempotency_keys_expires_at_index');
+        DB::statement('CREATE TABLE idempotency_keys_expires_at_index (fixture INTEGER)');
+        $before = DB::table('idempotency_keys')->orderBy('id')->get()->toJson();
+        $migration = require $upgrade;
+        try {
+            $migration->up();
+            self::fail('Expected the final index creation to fail.');
+        } catch (QueryException $error) {
+            self::assertStringContainsString(
+                'already a table named idempotency_keys_expires_at_index',
+                $error->getMessage(),
+            );
+        }
+        self::assertSame($m1Schema, DB::scalar("SELECT sql FROM sqlite_master WHERE name = 'idempotency_keys'"));
+        self::assertSame($before, DB::table('idempotency_keys')->orderBy('id')->get()->toJson());
+        self::assertNull(DB::scalar("SELECT name FROM sqlite_master WHERE name = 'idempotency_keys_m1'"));
+        DB::statement('DROP TABLE idempotency_keys_expires_at_index');
+        DB::statement('CREATE INDEX idempotency_keys_expires_at_index ON idempotency_keys (expires_at)');
+
         $this->artisan('migrate', [
             '--path' => [$upgrade],
             '--realpath' => true,

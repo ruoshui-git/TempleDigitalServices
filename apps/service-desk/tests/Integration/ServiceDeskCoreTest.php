@@ -4,8 +4,10 @@ namespace Tests\Integration;
 
 use App\Enums\StaffRole;
 use App\Models\User;
+use App\Models\Workstation;
 use App\ServiceDesk\Devices;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
@@ -143,6 +145,48 @@ final class ServiceDeskCoreTest extends FileBackedSqliteTestCase
         $this->postJson(self::ORIGIN . '/kiosk/pair', ['code' => $aged])->assertUnprocessable();
     }
 
+    public function test_pairing_and_rotation_audit_events_commit_with_the_device_credentials(): void
+    {
+        $station = Workstation::query()->where('public_id', self::STATION)->firstOrFail();
+        [$paired, $initialToken] = Devices::pair(Devices::issue($station)['code']);
+        $rotation = Devices::issue($paired)['code'];
+        DB::unprepared(<<<'SQL'
+            CREATE TRIGGER prevent_rotation_audit BEFORE INSERT ON audit_events
+            WHEN NEW.action = 'workstation.credential_rotated'
+            BEGIN SELECT RAISE(ABORT, 'fixture audit failure'); END;
+            SQL);
+
+        try {
+            Devices::pair($rotation);
+            self::fail('Rotation unexpectedly succeeded without its audit event.');
+        } catch (QueryException $error) {
+            self::assertStringContainsString('fixture audit failure', $error->getMessage());
+        }
+        self::assertDatabaseHas('workstation_pairings', [
+            'code_hash' => hash('sha256', $rotation),
+            'consumed_at' => null,
+        ]);
+        self::assertSame($paired->id, Devices::resolve($initialToken)->id);
+        self::assertDatabaseCount('audit_events', 1);
+
+        DB::statement('DROP TRIGGER prevent_rotation_audit');
+        [, $replacement] = Devices::pair($rotation);
+        self::assertSame($paired->id, Devices::resolve($replacement)->id);
+        self::assertDatabaseCount('audit_events', 3);
+        $events = DB::table('audit_events')->orderBy('id')->get();
+        self::assertSame(
+            ['workstation.paired', 'workstation.paired', 'workstation.credential_rotated'],
+            $events->pluck('action')->all(),
+        );
+        foreach ($events as $event) {
+            self::assertSame('kiosk', $event->actor_type);
+            self::assertSame(self::STATION, $event->actor_id);
+            self::assertSame(self::STATION, $event->subject_public_id);
+            self::assertSame('{"generation":0}', $event->changes);
+            self::assertNull($event->reason);
+        }
+    }
+
     public function test_staff_scope_revision_conflicts_and_intervention_for_session_transitions(): void
     {
         $employee = User::factory()->create();
@@ -181,7 +225,7 @@ final class ServiceDeskCoreTest extends FileBackedSqliteTestCase
         $id = $opened['session']['public_id'];
         $session = self::ORIGIN . '/console/sessions/' . $id;
         self::assertSame(['kiosk', 'session', 'registration', 'draft', 'response', 'event_seq'], array_keys($opened));
-        self::assertSame(['generation', 'revision', 'screen', 'draft_seq'], array_keys($opened['kiosk']));
+        self::assertSame(['generation', 'revision', 'screen', 'draft_seq', 'answered'], array_keys($opened['kiosk']));
         self::assertNull($opened['registration']);
         self::assertNull($opened['response']);
         self::assertSame(1, $opened['event_seq']);
@@ -406,6 +450,7 @@ final class ServiceDeskCoreTest extends FileBackedSqliteTestCase
             ->getJson(self::ORIGIN . '/kiosk/state')
             ->assertJsonPath('draft_seq', 3)
             ->assertJsonPath('revision', 2)
+            ->assertJsonPath('answered', false)
             ->assertJsonMissingPath('draft');
 
         $this
@@ -425,7 +470,8 @@ final class ServiceDeskCoreTest extends FileBackedSqliteTestCase
         $accepted = $this
             ->postJson($path . '/response', $input, $headers)
             ->assertOk()
-            ->assertJsonPath('revision', 3);
+            ->assertJsonPath('revision', 3)
+            ->assertJsonPath('answered', true);
         $this
             ->postJson($path . '/response', $input, $headers)
             ->assertOk()

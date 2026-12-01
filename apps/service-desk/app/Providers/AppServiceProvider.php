@@ -24,6 +24,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->configureDefaults();
         Gate::define('dashboard', [StaffPolicy::class, 'dashboard']);
+        Gate::define('audit', [StaffPolicy::class, 'audit']);
         Gate::define('diagnostics', [StaffPolicy::class, 'diagnostics']);
         Gate::define('employee', [StaffPolicy::class, 'employee']);
     }

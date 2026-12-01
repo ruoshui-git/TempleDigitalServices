@@ -17,6 +17,7 @@ import type { KioskInput, KioskState } from '@/lib/desk';
 
 const { t, locale } = useI18n();
 const state = shallowRef<KioskState | null>(null);
+const workstation = ref<string | null>(null);
 const status = ref<'checking' | 'unpaired' | 'ready' | 'blank'>('checking');
 const pairingCode = ref('');
 const name = ref('');
@@ -70,12 +71,22 @@ function resetInput() {
 function clearState() {
     resetInput();
     etag = null;
+    workstation.value = null;
     state.value = null;
+    history.replaceState(null, '', '/kiosk');
 }
 
-function accept(next: KioskState) {
+function workstationFrom(tag: string | null) {
+    return /^W\/"([0-7][0-9A-HJKMNP-TV-Z]{25})\.\d+\.\d+"$/.exec(
+        tag ?? '',
+    )?.[1];
+}
+
+function accept(next: KioskState, identity = workstation.value): boolean {
     const previous = state.value;
+    const changedWorkstation = identity !== workstation.value;
     if (
+        !changedWorkstation &&
         previous &&
         (next.generation < previous.generation ||
             (next.generation === previous.generation &&
@@ -83,28 +94,31 @@ function accept(next: KioskState) {
                 'revision' in next &&
                 next.revision < previous.revision))
     )
-        return;
+        return false;
 
-    if (
-        next.generation !== previous?.generation ||
-        next.screen.screen_id !== previous.screen.screen_id
+    const changedGeneration =
+        previous && next.generation !== previous.generation;
+    const changedScreen = next.screen.screen_id !== previous?.screen.screen_id;
+    if (changedWorkstation || changedGeneration) clearState();
+    else if (changedScreen) resetInput();
+
+    workstation.value = identity;
+    if ('answered' in next && next.answered) {
+        if (!saved.value) resetInput();
+        saved.value = true;
+    } else if (
+        (changedWorkstation || changedGeneration || changedScreen) &&
+        next.screen.type === 'info_request' &&
+        next.screen.origin === 'manual'
     ) {
-        resetInput();
-        if (
-            next.screen.type === 'info_request' &&
-            next.screen.origin === 'manual'
-        ) {
-            name.value = next.screen.payload.prefill.name ?? '';
-            phone.value = next.screen.payload.prefill.phone ?? '';
-        }
-        if (previous && 'revision' in previous && !('revision' in next)) {
-            history.replaceState(null, '', '/kiosk');
-        }
+        name.value = next.screen.payload.prefill.name ?? '';
+        phone.value = next.screen.payload.prefill.phone ?? '';
     }
 
     if ('draft_seq' in next) draftSeq = Math.max(next.draft_seq, draftSeq);
     state.value = next;
     status.value = 'ready';
+    return true;
 }
 
 function unpaired() {
@@ -123,9 +137,19 @@ const poll = createDeskPoll(async (signal) => {
         const next: KioskState | null =
             response.status === 304 ? null : await response.json();
         if (signal.aborted || version !== epoch) return;
+        const tag = response.headers.get('ETag');
+        if (next) {
+            const identity = workstationFrom(tag);
+            if (!identity) {
+                clearState();
+                throw new Error('Invalid kiosk state ETag');
+            }
+            if (!accept(next, identity)) return;
+            etag = tag;
+        } else if (!state.value || tag !== etag) {
+            return;
+        }
         lastSuccess = performance.now();
-        if (next) accept(next);
-        etag = response.headers.get('ETag');
     } catch (error) {
         if (
             version !== epoch ||
@@ -139,6 +163,12 @@ const poll = createDeskPoll(async (signal) => {
         throw error;
     }
 });
+
+function suspend() {
+    poll.pause();
+    clearState();
+    status.value = 'checking';
+}
 
 function revalidate() {
     clearState();
@@ -160,9 +190,16 @@ async function pair() {
         });
         const next: KioskState = await response.json();
         if (version !== epoch) return;
+        const tag = response.headers.get('ETag');
+        const identity = workstationFrom(tag);
+        if (!identity) {
+            revalidate();
+            return;
+        }
         pairingCode.value = '';
         lastSuccess = performance.now();
-        accept(next);
+        accept(next, identity);
+        etag = tag;
         poll.restart();
     } catch (error) {
         if (version === epoch) message.value = errorText(error);
@@ -184,7 +221,14 @@ function handleWriteError(error: unknown) {
             return;
         }
         const previous = state.value?.screen.screen_id;
-        if (error.detail?.snapshot) accept(error.detail.snapshot as KioskState);
+        if (error.detail?.snapshot) {
+            const next = error.detail.snapshot as KioskState;
+            if (next.screen.screen_id !== previous) {
+                revalidate();
+                return;
+            }
+            accept(next);
+        }
         if (
             error.detail?.code === 'E-STALE-SCREEN' &&
             previous === state.value?.screen.screen_id
@@ -287,9 +331,6 @@ async function answer(
                 );
                 const next: KioskState = await response.json();
                 if (version !== epoch) return;
-                name.value = '';
-                phone.value = '';
-                saved.value = true;
                 etag = null;
                 accept(next);
                 poll.restart();
@@ -322,6 +363,7 @@ function toggleLocale() {
 
 onMounted(() => {
     window.addEventListener('pageshow', revalidate);
+    window.addEventListener('pagehide', suspend);
     document.addEventListener('visibilitychange', revalidate);
     heartbeat = setInterval(() => {
         if (
@@ -338,6 +380,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
     window.removeEventListener('pageshow', revalidate);
+    window.removeEventListener('pagehide', suspend);
     document.removeEventListener('visibilitychange', revalidate);
     clearInterval(heartbeat);
     poll.pause();
@@ -407,7 +450,7 @@ onBeforeUnmount(() => {
             </form>
             <div
                 v-else-if="screen && state"
-                :key="`${state.generation}:${screen.screen_id}`"
+                :key="`${workstation}:${state.generation}:${screen.screen_id}`"
                 class="w-full text-center"
             >
                 <h1 v-if="saved">{{ t('desk.responseSaved') }}</h1>

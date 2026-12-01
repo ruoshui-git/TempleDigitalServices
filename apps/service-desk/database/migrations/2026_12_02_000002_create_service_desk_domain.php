@@ -1,5 +1,6 @@
 <?php
 
+use App\Support\Tx;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 
@@ -7,7 +8,7 @@ return new class extends Migration {
     public function up(): void
     {
         // Preserve the frozen SQLite checks, foreign keys and partial indexes verbatim.
-        DB::unprepared(<<<'SQL'
+        Tx::write(static fn() => DB::unprepared(<<<'SQL'
             CREATE TABLE workstations (
                 id INTEGER PRIMARY KEY,
                 public_id TEXT NOT NULL UNIQUE CHECK (length(public_id) = 26),
@@ -39,10 +40,10 @@ return new class extends Migration {
                 status TEXT NOT NULL CHECK (status IN ('active', 'ended')),
                 revision INTEGER NOT NULL CHECK (revision >= 1),
                 screen TEXT NOT NULL CHECK (json_valid(screen)),
-                draft TEXT CHECK (json_valid(draft)),
+                draft TEXT CHECK (draft IS NULL OR json_valid(draft)),
                 draft_seq INTEGER NOT NULL DEFAULT 0 CHECK (draft_seq >= 0),
-                response TEXT CHECK (json_valid(response)),
-                last_response TEXT CHECK (json_valid(last_response)),
+                response TEXT CHECK (response IS NULL OR json_valid(response)),
+                last_response TEXT CHECK (last_response IS NULL OR json_valid(last_response)),
                 started_at TEXT NOT NULL,
                 ended_at TEXT,
                 end_reason TEXT,
@@ -74,7 +75,7 @@ return new class extends Migration {
                 )),
                 revision INTEGER NOT NULL CHECK (revision >= 1),
                 paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
-                paused_payload TEXT CHECK (json_valid(paused_payload)),
+                paused_payload TEXT CHECK (paused_payload IS NULL OR json_valid(paused_payload)),
                 previous_registration_id INTEGER REFERENCES registrations(id) ON DELETE RESTRICT,
                 current_submission_version INTEGER,
                 current_document_version INTEGER,
@@ -109,7 +110,7 @@ return new class extends Migration {
                 reviewed_pages INTEGER NOT NULL CHECK (reviewed_pages > 0),
                 signed_pdf_path TEXT UNIQUE,
                 signed_sha256 TEXT CHECK (length(signed_sha256) = 64),
-                certificate TEXT CHECK (json_valid(certificate)),
+                certificate TEXT CHECK (certificate IS NULL OR json_valid(certificate)),
                 prepared_at TEXT NOT NULL,
                 CHECK ((status IN ('signed', 'signed_superseded')) = (signed_pdf_path IS NOT NULL)),
                 CHECK ((signed_pdf_path IS NULL) = (signed_sha256 IS NULL)),
@@ -155,12 +156,12 @@ return new class extends Migration {
                 CHECK ((mime = 'application/pdf' AND pages IS NOT NULL AND pages > 0)
                     OR (mime <> 'application/pdf' AND pages IS NULL))
             );
-            SQL);
+            SQL));
     }
 
     public function down(): void
     {
-        DB::unprepared(<<<'SQL'
+        Tx::write(static fn() => DB::unprepared(<<<'SQL'
             UPDATE workstations SET active_session_id = NULL;
             UPDATE registrations SET current_submission_version = NULL, current_document_version = NULL;
             UPDATE registrations SET previous_registration_id = NULL;
@@ -175,6 +176,6 @@ return new class extends Migration {
             DROP TABLE workstations;
             DROP TABLE external_apps;
             DROP TABLE manual_assets;
-            SQL);
+            SQL));
     }
 };

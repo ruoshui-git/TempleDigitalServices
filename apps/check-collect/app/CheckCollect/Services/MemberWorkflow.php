@@ -175,9 +175,19 @@ final class MemberWorkflow
     /** @return array<string, mixed> */
     public function draft(#[SensitiveParameter] string $token, string $id, Locale $locale): array
     {
-        [, $check, $version] = self::editing($token, $id, $locale);
+        [$grantId, $draft] = Tx::read(static function () use ($token, $id, $locale): array {
+            [$grant, $check, $version] = self::editing($token, $id, $locale);
 
-        return CheckView::draft($check, $version->version, $locale);
+            return [$grant->id, CheckView::draft($check, $version->version, $locale)];
+        });
+
+        // Consult a fresh snapshot before disclosing the result of the original read.
+        [$grant] = Tx::read(static fn() => self::editing($token, $id, $locale));
+        if ($grant->id !== $grantId) {
+            ContractError::Scope->fail();
+        }
+
+        return $draft;
     }
 
     /** @return array<string, mixed> */

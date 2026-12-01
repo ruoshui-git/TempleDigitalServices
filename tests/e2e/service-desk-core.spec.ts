@@ -1,6 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { KioskState } from "../../docs/project/contracts/contracts";
+import type { KioskState, ManualAssetRef, Present, SessionState, Workstation } from "../../docs/project/contracts/contracts";
 import { serviceDesk } from "./origins";
+
+test.use({
+  channel: "chromium",
+  launchOptions: {
+    ignoreDefaultArgs: ["--disable-back-forward-cache"],
+  },
+});
 
 async function csrf(page: Page) {
   const token = await page.locator('meta[name="csrf-token"]').getAttribute("content");
@@ -155,5 +162,177 @@ test("pairs a visitor kiosk and isolates each live service session", async ({
     expect(violations).toEqual([]);
   } finally {
     await visitorContext.close();
+  }
+});
+
+async function expectVisitorCleared(kiosk: Page, value: string) {
+  await expect.poll(() => kiosk.evaluate((sample) => ({
+    dom: document.body.textContent.includes(sample) ||
+      Array.from(document.querySelectorAll("input")).some((input) => input.value.includes(sample)),
+    local: JSON.stringify(localStorage).includes(sample),
+    session: JSON.stringify(sessionStorage).includes(sample),
+    history: history.state,
+  }), value)).toEqual({ dom: false, local: false, session: false, history: null });
+}
+
+test("clears visitor inputs and the PDF after reset, lower-generation re-pairing and bfcache restore", async ({
+  browser,
+  page: consolePage,
+}) => {
+  test.setTimeout(55_000);
+  const visitor = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    await visitor.addInitScript(() => {
+      window.addEventListener("pageshow", (event) => {
+        document.documentElement.dataset.restoredFromCache = String(event.persisted);
+        if (event.persisted) {
+          document.documentElement.dataset.restoredWithoutDocument = String(!document.querySelector("canvas"));
+        }
+      });
+    });
+    const kiosk = await visitor.newPage();
+    const devtools = await visitor.newCDPSession(kiosk);
+    const cacheMisses: unknown[] = [];
+    await devtools.send("Page.enable");
+    devtools.on("Page.backForwardCacheNotUsed", (event) => cacheMisses.push(event.notRestoredExplanations));
+    await logIn(consolePage, "admin");
+    const headers = { "X-CSRF-TOKEN": await csrf(consolePage), Accept: "application/json" };
+    const post = async <T>(path: string, data?: object): Promise<T> => {
+      const result = await consolePage.request.post(`${serviceDesk}/console/${path}`, { headers, data });
+      expect(result.ok(), path).toBe(true);
+      return result.json();
+    };
+    const first = await post<Workstation>("workstations", { name: "Fictional visitor station" });
+    const second = await post<Workstation>("workstations", { name: "Fictional alternate station" });
+    await consolePage.reload();
+    const shellData = await consolePage.locator('script[data-page="app"]').textContent();
+    if (!shellData) throw new Error("Missing workstation console props");
+    const assets: ManualAssetRef[] = JSON.parse(shellData).props.manual_assets;
+    const pdf = assets.find((asset) => asset.mime === "application/pdf");
+    if (!pdf) throw new Error("Missing seeded demonstration PDF");
+
+    await kiosk.goto(`${serviceDesk}/kiosk`);
+    const kioskHeaders = { "X-CSRF-TOKEN": await csrf(kiosk) };
+    const pair = async (station: Workstation) => {
+      const { code } = await post<{ code: string }>(`workstations/${station.public_id}/pairings`);
+      const response = await kiosk.request.post(`${serviceDesk}/kiosk/pair`, {
+        data: { code },
+        headers: kioskHeaders,
+      });
+      expect(response.ok()).toBe(true);
+      return response.json() as Promise<KioskState>;
+    };
+    await pair(first);
+    // The unpaired kiosk polls only when it becomes visible again.
+    await kiosk.reload();
+    await expect(kiosk.getByRole("heading", { name: "欢迎光临" })).toBeVisible();
+
+    const start = (station: Workstation, generation: number) =>
+      post<SessionState>(`workstations/${station.public_id}/sessions`, { expected_generation: generation });
+    const present = (current: SessionState, screen: Omit<Present, "expected_revision" | "reason">) =>
+      post<SessionState>(`sessions/${current.session.public_id}/screen`, {
+        expected_revision: current.kiosk.revision,
+        reason: null,
+        ...screen,
+      });
+    const reset = (station: Workstation, current: SessionState) =>
+      post(`workstations/${station.public_id}/reset`, {
+        expected_generation: current.kiosk.generation,
+        expected_revision: current.kiosk.revision,
+        reason: "Fictional visitor isolation test",
+      });
+
+    const enterVisitor = async (current: SessionState, value: string) => {
+      const info = await present(current, {
+        type: "info_request",
+        payload: { heading: { zh: "演示资料登记", en: "Sample intake" }, prefill: { name: null, phone: null } },
+      });
+      const name = kiosk.locator("#visitor-name");
+      await expect(name).toBeVisible();
+      await name.fill(value);
+      const draft = kiosk.waitForResponse((response) =>
+        response.request().method() === "PUT" && response.url().endsWith("/draft") && response.ok());
+      await kiosk.locator("#visitor-phone").fill("555-0100");
+      await draft;
+      await expect(name).toHaveValue(value);
+      const [answered] = await Promise.all([
+        kiosk.waitForResponse((response) => response.url().endsWith("/response") && response.ok()),
+        kiosk.locator("form").getByRole("button", { name: "提交信息" }).click(),
+      ]);
+      await expect(kiosk.getByRole("heading", { name: "已收到您的答复" })).toBeVisible();
+      return { ...info, kiosk: await answered.json() } as SessionState;
+    };
+    const showDocument = async (current: SessionState, value: string) => {
+      const state = await present(current, {
+        type: "document",
+        payload: { document_public_id: pdf.document_public_id, title: { zh: value, en: value } },
+      });
+      await expect(kiosk.getByRole("heading", { name: value })).toBeVisible();
+      await expect(kiosk.getByLabel("文件第 1 页")).toBeVisible();
+      await kiosk.evaluate((input) => history.replaceState({ visitor: input }, ""), value);
+      return state;
+    };
+
+    const beforeReset = "Fictional Visitor Reset 2401";
+    const firstSession = await start(first, 0);
+    const answered = await enterVisitor(firstSession, beforeReset);
+    await kiosk.reload();
+    await expect(kiosk.getByRole("heading", { name: "已收到您的答复" })).toBeVisible();
+    const firstDocument = await showDocument(answered, beforeReset);
+    await reset(first, firstDocument);
+    await expect(kiosk.getByRole("heading", { name: "欢迎光临" })).toBeVisible();
+    await expect(kiosk.locator("canvas")).toHaveCount(0);
+    await expectVisitorCleared(kiosk, beforeReset);
+
+    const beforePair = "Fictional Visitor Re-pair 2402";
+    const old = await showDocument(await enterVisitor(await start(first, 2), beforePair), beforePair);
+    const alternate = await present(await start(second, 0), {
+      type: "text",
+      payload: { heading: { zh: "备用服务台", en: "Alternate service desk" }, body: { zh: "新的会话", en: "New session" } },
+    });
+    const newPoll = kiosk.waitForResponse((response) =>
+      response.url().endsWith("/kiosk/state") && response.status() === 200 &&
+      response.headers().etag?.startsWith(`W/"${second.public_id}.`));
+    const paired = await pair(second);
+    expect(paired.generation).toBeLessThan(old.kiosk.generation);
+    await newPoll;
+    await expect(kiosk.getByRole("heading", { name: "备用服务台" })).toBeVisible({ timeout: 700 });
+    await expect(kiosk.locator("canvas")).toHaveCount(0);
+    await expectVisitorCleared(kiosk, beforePair);
+    await kiosk.waitForResponse((response) =>
+      response.url().endsWith("/kiosk/state") && response.status() === 304 &&
+      response.headers().etag?.startsWith(`W/"${second.public_id}.`));
+    await expectVisitorCleared(kiosk, beforePair);
+    const oldFile = `${serviceDesk}/kiosk/documents/${pdf.document_public_id}/files/reviewed_pdf?generation=${old.kiosk.generation}`;
+    expect((await kiosk.request.get(oldFile)).status()).toBe(404);
+
+    // Give only the fictional test shell an eligible main response. Chromium can otherwise
+    // evict a no-store document when Laravel refreshes the HttpOnly session cookie.
+    await kiosk.route(`${serviceDesk}/kiosk`, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        headers: { ...response.headers(), "cache-control": "private, max-age=0" },
+      });
+    }, { times: 1 });
+    await kiosk.reload();
+    await expect(kiosk.getByRole("heading", { name: "备用服务台" })).toBeVisible();
+    const beforeNavigation = "Fictional Visitor History 2403";
+    const cached = await showDocument(await enterVisitor(alternate, beforeNavigation), beforeNavigation);
+    await kiosk.goto(`${serviceDesk}/up`);
+    await reset(second, cached);
+    await kiosk.goBack({ waitUntil: "commit" });
+    await expect(kiosk.locator("html"), JSON.stringify(cacheMisses)).toHaveAttribute("data-restored-from-cache", "true");
+    await expect(kiosk.locator("html")).toHaveAttribute("data-restored-without-document", "true");
+    await expect(kiosk.getByRole("heading", { name: "欢迎光临" })).toBeVisible();
+    await expectVisitorCleared(kiosk, beforeNavigation);
+    await expect(kiosk.locator("canvas")).toHaveCount(0);
+    await kiosk.goForward({ waitUntil: "commit" });
+    await expect(kiosk).toHaveURL(`${serviceDesk}/up`);
+    await kiosk.goBack({ waitUntil: "commit" });
+    await expect(kiosk.getByRole("heading", { name: "欢迎光临" })).toBeVisible();
+    await expectVisitorCleared(kiosk, beforeNavigation);
+  } finally {
+    await visitor.close();
   }
 });

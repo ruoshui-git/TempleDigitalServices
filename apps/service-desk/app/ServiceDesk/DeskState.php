@@ -117,6 +117,7 @@ final class DeskState
             'revision' => $session->revision,
             'screen' => $wire,
             'draft_seq' => $session->draft_seq,
+            'answered' => $session->response !== null,
         ];
     }
 

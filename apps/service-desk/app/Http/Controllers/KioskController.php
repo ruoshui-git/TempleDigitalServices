@@ -8,9 +8,9 @@ use App\ServiceDesk\DeskJson;
 use App\ServiceDesk\Devices;
 use App\ServiceDesk\KioskFiles;
 use App\ServiceDesk\KioskProtocol;
+use App\ServiceDesk\PairingAttempts;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\RateLimiter;
 use Symfony\Component\HttpFoundation\Response;
 
 final class KioskController
@@ -22,11 +22,10 @@ final class KioskController
 
     public function pair(Request $request): JsonResponse
     {
-        $bucket = 'sd-pair:' . hash('sha256', (string) $request->ip());
-        // Increment first so simultaneous requests cannot all pass the same check.
-        if (RateLimiter::hit($bucket, 60) > 5) {
+        $retryAfter = PairingAttempts::record((string) $request->ip());
+        if ($retryAfter !== null) {
             $response = new DeskError('E-RATE')->render();
-            $response->headers->set('Retry-After', (string) max(1, RateLimiter::availableIn($bucket)));
+            $response->headers->set('Retry-After', (string) $retryAfter);
 
             return $response;
         }
@@ -38,7 +37,8 @@ final class KioskController
         }
 
         [$station, $token, $cookie] = Devices::pair($code);
-        $response = response()->json(KioskProtocol::snapshot($token, $station));
+        $state = KioskProtocol::snapshot($token, $station);
+        $response = self::snapshotResponse($station->public_id, $state);
         $response->headers->setCookie($cookie);
 
         return $response;
@@ -48,14 +48,18 @@ final class KioskController
     {
         $station = Devices::heartbeat($request, Devices::fromRequest($request));
         $state = KioskProtocol::snapshot($request->cookie(Devices::COOKIE), $station);
-        $response = response()->json($state);
-        $response->setEtag(
-            $station->public_id . '.' . $state['generation'] . '.' . ($state['revision'] ?? 0),
-            weak: true,
-        );
+        $response = self::snapshotResponse($station->public_id, $state);
         $response->isNotModified($request);
 
         return $response;
+    }
+
+    /** @param array<string, mixed> $state */
+    private static function snapshotResponse(string $workstationId, array $state): JsonResponse
+    {
+        return response()
+            ->json($state)
+            ->setEtag($workstationId . '.' . $state['generation'] . '.' . ($state['revision'] ?? 0), weak: true);
     }
 
     public function draft(Request $request, string $screenId): JsonResponse

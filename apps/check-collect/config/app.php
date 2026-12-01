@@ -66,6 +66,8 @@ return [
 
     'timezone' => 'UTC',
 
+    'display_timezone' => env('APP_DISPLAY_TZ', 'UTC'),
+
     /*
      |--------------------------------------------------------------------------
      | Application Locale Configuration

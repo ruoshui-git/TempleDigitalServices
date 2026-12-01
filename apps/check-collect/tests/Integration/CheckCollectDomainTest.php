@@ -31,6 +31,7 @@ use App\Models\User;
 use App\Policies\CheckCollectPolicy;
 use App\Support\IdempotencyException;
 use App\Support\Locale;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -545,6 +546,72 @@ it('checks both batch revisions and atomically detaches an accepted check on dis
     ));
 });
 
+it('withholds member data when another connection replaces the grant lineage or exact photo', function (
+    string $resource,
+): void {
+    [, $collector, , $location, $purpose] = ccSetup();
+    [$member, $token, $draft] = ccDraft($location, $purpose);
+    $id = $draft['public_id'];
+    $photo = $member->photo($token, $id, Locale::English, 2, PhotoSide::Front, ccImage());
+    $review = $member->review($token, $id, Locale::English, $photo['revision']);
+    $member->submit($token, $id, Locale::English, ccKey(), ccSignature($photo['revision'], $review['review_digest']));
+    $checks = new CheckTransitions();
+    $check = $checks->transition($collector, $id, $photo['revision'] + 1, [
+        'action' => 'require_correction',
+        'reason' => 'Fictional correction',
+        'fields' => ['member_name', 'front'],
+    ]);
+    $first = $member->issue($collector, $id, $check->revision, GrantKind::Correction, 'Fictional first link');
+    $old = $member->redeem(substr($first['url'], strlen('/s/c/')))->token();
+    $next = $member->issue($collector, $id, $first['revision'], GrantKind::Correction, 'Fictional newer link');
+
+    $access = new FileAccess();
+    expect($member->draft($old, $id, Locale::English)['values']['member_name'])->toBe('Fictional member');
+    $original = $access->memberPhoto($old, $id, PhotoSide::Front, Locale::English);
+    expect($original->path)
+        ->toBeNull()
+        ->and($original->bytes)
+        ->not
+        ->toBeNull()
+        ->and($original->sha256)
+        ->toBe(hash('sha256', $original->bytes));
+
+    config(['database.connections.contender' => config('database.connections.sqlite')]);
+    expect(DB::connection('contender')->getPdo())->not->toBe(DB::connection('sqlite')->getPdo());
+    $new = null;
+    DB::listen(static function (QueryExecuted $query) use ($member, $id, $next, $old, $resource, &$new): void {
+        if ($new !== null || $query->connectionName !== 'sqlite' || !str_contains($query->sql, '"member_grants"')) {
+            return;
+        }
+        DB::setDefaultConnection('contender');
+        try {
+            $new = $resource === 'photo replaced under the same grant'
+                ? $old
+                : $member->redeem(substr($next['url'], strlen('/s/c/')))->token();
+            $edited = $member->edit($new, $id, Locale::English, $next['revision'], [
+                'member_name' => 'Fictional newer visitor',
+            ]);
+            $member->photo($new, $id, Locale::English, $edited['revision'], PhotoSide::Front, ccImage(sample: 1));
+        } finally {
+            DB::setDefaultConnection('sqlite');
+        }
+    });
+
+    try {
+        ccDenied(ContractError::Scope, static fn() => $resource === 'draft'
+            ? $member->draft($old, $id, Locale::English)
+            : $access->memberPhoto($old, $id, PhotoSide::Front, Locale::English));
+        expect($new)
+            ->toBeString()
+            ->and($member->draft($new, $id, Locale::English)['values']['member_name'])
+            ->toBe('Fictional newer visitor')
+            ->and($access->memberPhoto($new, $id, PhotoSide::Front, Locale::English)->sha256)
+            ->not->toBe($original->sha256);
+    } finally {
+        DB::purge('contender');
+    }
+})->with(['draft', 'photo', 'photo replaced under the same grant']);
+
 it('prepares, reopens and submits immutable bytes while enforcing direct and manifest file policy', function (): void {
     [$admin, $collector, $secretary, $location, $purpose] = ccSetup(photos: true);
     $checks = new CheckTransitions();
@@ -559,8 +626,14 @@ it('prepares, reopens and submits immutable bytes while enforcing direct and man
     ccDenied(ContractError::Transition, static fn() => $stop->prepare($collector, $id, 1, ccKey(), ccRender(...)));
     $batches->add($collector, $id, 1, $check->public_id, 1);
     $batches->add($collector, $id, 2, $second->public_id, 1);
-    $prepared = $stop->prepare($collector, $id, 3, ccKey(), ccRender(...));
-    expect($prepared['status'])->toBe('prepared')->and($prepared['reports'][0]['report_revision'])->toBe(1);
+    $firstKey = ccKey();
+    $prepared = $stop->prepare($collector, $id, 3, $firstKey, ccRender(...));
+    expect($prepared['batch']['status'])
+        ->toBe('prepared')
+        ->and($prepared['prepared_report']['report_revision'])
+        ->toBe(1)
+        ->and($prepared['prepared_report']['invalidated_at'])
+        ->toBeNull();
     ccDenied(ContractError::BatchFrozen, static fn() => $batches->edit($collector, $id, 4, BatchInput::from([
         'title' => 'Fictional frozen batch',
         'report_heading' => 'Fictional report',
@@ -573,7 +646,21 @@ it('prepares, reopens and submits immutable bytes while enforcing direct and man
     ccDenied(ContractError::Scope, static fn() => CheckCollectPolicy::batch($secretary, $id));
     ccDenied(ContractError::Scope, static fn() => new FileAccess()->pdf($secretary, $id, 1));
     $batches->reopen($collector, $id, 4, 'Fictional paper invalidation');
-    $prepared = $stop->prepare($collector, $id, 5, ccKey(), ccRender(...));
+    $preparedAgain = $stop->prepare($collector, $id, 5, ccKey(), ccRender(...));
+    $replayed = $stop->prepare($collector, $id, 3, $firstKey, static function (): never {
+        throw new RuntimeException('Replay must use the original publication.');
+    });
+    expect($preparedAgain['prepared_report']['report_revision'])
+        ->toBe(2)
+        ->and($replayed['batch'])
+        ->toBe($preparedAgain['batch'])
+        ->and($replayed['prepared_report'])
+        ->toBe([
+            ...$prepared['prepared_report'],
+            'invalidated_at' => CheckCollectPolicy::report($collector, $id, 1)->invalidated_at,
+        ])
+        ->and($replayed['prepared_report']['invalidated_at'])
+        ->not->toBeNull();
     $original = CheckCollectPolicy::report($collector, $id, 2);
     new Catalog()->purpose(
         $admin,
@@ -768,7 +855,7 @@ it('rolls back a losing report candidate and removes only its unreferenced PDF',
     ));
     expect($current->snapshot['batch']['title'])->toBe('Fictional intervening title');
     $prepared = $publication->prepare($collector, $batch->public_id, 3, ccKey(), ccRender(...));
-    expect($prepared['reports'])->toHaveCount(1)->and(Storage::disk('local')->allFiles())->toHaveCount(1);
+    expect($prepared['batch']['reports'])->toHaveCount(1)->and(Storage::disk('local')->allFiles())->toHaveCount(1);
 });
 
 it('purges only expired drafts and keeps shared paths, young orphans, and live lease attempts', function (): void {

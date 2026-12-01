@@ -5,9 +5,7 @@ namespace App\ServiceDesk;
 use App\Models\ServiceSession;
 use App\Models\User;
 use App\Models\Workstation;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
-use LogicException;
+use App\Support\AuditLogger;
 
 final class DeskAudit
 {
@@ -19,53 +17,64 @@ final class DeskAudit
         bool $intervention = false,
     ): void {
         self::record(
-            $actor,
+            strtoupper($actor->public_id),
             $station,
             $action,
             [
                 'generation' => $station->session_generation,
             ],
-            $intervention,
+            $intervention ? 'admin_intervention' : null,
         );
     }
 
     public static function presentation(User $actor, ServiceSession $session): void
     {
         self::record(
-            $actor,
+            strtoupper($actor->public_id),
             $session,
             'screen.presented',
             [
                 'generation' => $session->generation,
                 'revision' => $session->revision,
             ],
-            $actor->id !== $session->employee_id,
+            $actor->id !== $session->employee_id ? 'admin_intervention' : null,
+        );
+    }
+
+    /** @param 'workstation.paired'|'workstation.credential_rotated' $action */
+    public static function pairing(Workstation $station, string $action): void
+    {
+        self::record(
+            $station->public_id,
+            $station,
+            $action,
+            ['generation' => $station->session_generation],
+            null,
+            actorType: 'kiosk',
         );
     }
 
     /** @param array<string, int> $changes */
+    // Keep the allowlisted fields distinct from the actor and subject identifiers.
+    // @mago-expect lint:excessive-parameter-list
     private static function record(
-        User $actor,
+        string $actorId,
         Workstation|ServiceSession $subject,
         string $action,
         array $changes,
-        bool $intervention,
+        ?string $reasonCode,
+        string $actorType = 'staff',
     ): void {
-        // Service Desk-specific actions use the existing append-only audit table.
-        if (DB::transactionLevel() === 0) {
-            throw new LogicException('Audit writes require the mutation transaction.');
-        }
-
-        DB::table('audit_events')->insert([
-            'actor_type' => 'staff',
-            'actor_id' => strtoupper($actor->public_id),
-            'subject_type' => $subject instanceof Workstation ? 'workstation' : 'session',
-            'subject_public_id' => $subject->public_id,
-            'action' => $action,
-            'changes' => json_encode($changes, JSON_THROW_ON_ERROR),
-            'reason' => $intervention ? 'admin_intervention' : null,
-            'request_id' => (string) Str::ulid(),
-            'created_at' => DeskState::now(),
-        ]);
+        AuditLogger::record(
+            [
+                'actor_type' => $actorType,
+                'actor_id' => $actorId,
+                'subject_type' => $subject instanceof Workstation ? 'workstation' : 'session',
+                'subject_public_id' => $subject->public_id,
+                'action' => $action,
+            ],
+            $changes,
+            $reasonCode,
+        );
     }
 }

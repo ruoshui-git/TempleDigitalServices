@@ -86,11 +86,16 @@ final class Devices
             $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
             $expires = $now->addDays(365);
             $station = Workstation::query()->findOrFail($pairing->workstation_id);
+            $rotated = $station->device_token_hash !== null;
             $station->device_token_hash = hash('sha256', $token);
             $station->paired_at = $timestamp;
             $station->device_expires_at = $expires->format('Y-m-d H:i:s');
             $station->last_seen_at = $timestamp;
             $station->save();
+            DeskAudit::pairing($station, 'workstation.paired');
+            if ($rotated) {
+                DeskAudit::pairing($station, 'workstation.credential_rotated');
+            }
 
             return [
                 $station,

@@ -4,6 +4,7 @@ use App\Enums\StaffRole;
 use App\Models\User;
 use Database\Seeders\DemoSeeder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Inertia\DevTools\DevTools;
 
@@ -20,15 +21,46 @@ it('restricts staff routes by role', function (?StaffRole $role): void {
         default => 403,
     });
 
+    $this->get('/admin/audit')->assertStatus(match ($role) {
+        null => 302,
+        StaffRole::Admin => 200,
+        default => 403,
+    });
+    if ($role === StaffRole::Admin) {
+        $this->post('/admin/audit')->assertMethodNotAllowed();
+    }
+
     if ($role === StaffRole::Admin) {
         $diagnostics
             ->assertJsonPath('checks.peer_cookie_distinct', true)
             ->assertJsonPath('checks.csp_on', true)
+            ->assertJsonPath('sqlite', DB::scalar('SELECT sqlite_version()'))
+            ->assertJsonPath('checks.sqlite_supported', true)
             ->assertJsonPath('migrations.pending', 0)
             ->assertJsonStructure(['version', 'php', 'extensions', 'frankenphp', 'checks', 'recent_errors']);
         expect($diagnostics->getContent())->not->toContain((string) config('app.key'));
     }
 })->with(static fn() => [null, ...StaffRole::cases()]);
+
+it('reports an SQLite runtime below 3.45 as unsupported', function (): void {
+    $this->actingAs(User::factory()->create(['role' => StaffRole::Admin]));
+    DB::connection()
+        ->getPdo()
+        ->sqliteCreateFunction('sqlite_version', static fn(): string => '3.44.9', 0);
+    try {
+        $this
+            ->getJson('/admin/diagnostics')
+            ->assertOk()
+            ->assertJsonPath('sqlite', '3.44.9')
+            ->assertJsonPath('checks.sqlite_supported', false);
+    } finally {
+        // Restore the real version for other tests sharing the in-memory connection.
+        $version = SQLite3::version()['versionString'];
+        DB::connection()
+            ->getPdo()
+            ->sqliteCreateFunction('sqlite_version', static fn(): string => $version, 0);
+    }
+});
 
 it('issues only its host-only secure session cookie with a 120 minute expiry', function (): void {
     $response = $this->get('https://localhost/login')->assertOk();
