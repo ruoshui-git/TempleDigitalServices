@@ -24,9 +24,15 @@ it('keeps fictional sensitive request and failure data out of JSON logs', functi
     Route::post('/log-validation', static fn(Request $request) => $request->validate(['signature' => 'integer']));
     Route::post('/log-zip', static function (Request $request): void {
         $zip = new ZipArchive();
-        $zip->open(sys_get_temp_dir() . '/' . $request->input('directory') . '/fictional.zip', ZipArchive::CREATE);
+        $directory = $request->input('directory');
+        // libzip can report a missing destination at open or at close.
+        if ($zip->open(sys_get_temp_dir() . '/' . $directory . '/fictional.zip', ZipArchive::CREATE) !== true) {
+            throw new RuntimeException('ZipArchive::open failed for ' . $directory);
+        }
         $zip->addFromString('fictional.txt', 'fictional ZIP payload');
-        $zip->close();
+        if (!$zip->close()) {
+            throw new RuntimeException('ZipArchive::close failed for ' . $directory);
+        }
     });
 
     try {

@@ -1,0 +1,111 @@
+#Requires -Version 7.4
+[CmdletBinding(SupportsShouldProcess)]
+param(
+    [string]$DataRoot,
+    [ValidateRange(1024, 65524)][int]$PortBase = 8110,
+    [switch]$LoopbackOnly,
+    [switch]$NoOpen,
+    [switch]$ConfigureFirewall
+)
+
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/TdsDemo.psm1') -Force -DisableNameChecking
+$paths = Get-TdsPaths $DataRoot
+$ports = Get-TdsPorts $PortBase
+$network = @(Get-TdsNetwork -LoopbackOnly:$LoopbackOnly)
+$addresses = @('127.0.0.1') + @($network | Select-Object -ExpandProperty Address -Unique)
+$plan = @(Get-TdsFirewallPlan $network $ports $paths.FrankenPhp $PortBase)
+$links = Get-TdsLauncherLinks $network $ports
+
+if ($WhatIfPreference) {
+    Write-Host "Data root: $($paths.Home)"
+    Write-Host "CA file: $($paths.CA)"
+    Write-Host "Bind addresses: $($addresses -join ', ')"
+    foreach ($app in $paths.Apps) {
+        Write-Host "$app HTTP $($ports[$app].Http), HTTPS $($ports[$app].Https)"
+    }
+    foreach ($entry in $plan) {
+        Write-Host "Firewall: $($entry.Interface) $($entry.RemoteAddress) -> $($entry.LocalAddress) TCP $($entry.LocalPort -join ', ')"
+    }
+    foreach ($label in $links.Keys) { Write-Host "$label  $($links[$label])" }
+    return
+}
+
+if (!(Test-Path -LiteralPath $paths.FrankenPhp -PathType Leaf)) {
+    throw 'FrankenPHP is missing. Run Install-Runtime.ps1 first.'
+}
+if ($ConfigureFirewall) {
+    if ($LoopbackOnly) { throw '-ConfigureFirewall requires LAN bind addresses.' }
+    if (!$plan.Count) { throw 'No Wi-Fi or Hyper-V Default Switch IPv4 addresses were detected.' }
+    if ($PSCmdlet.ShouldProcess('Windows Firewall', 'Apply scoped demo inbound rules')) {
+        Set-TdsFirewallRules $plan $PortBase
+        Write-Host 'Applied the scoped demo firewall rules. Start the demo from your normal PowerShell window.'
+    }
+    return
+}
+if (!$PSCmdlet.ShouldProcess($paths.Home, 'Start both demo apps')) { return }
+
+$lifecycle = Enter-TdsLock $paths
+try {
+    Assert-TdsStopped $paths
+    foreach ($path in $paths.Php, $paths.Ini, $paths.CA) {
+        if (!(Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "Missing $path. Run Install-Runtime.ps1 first."
+        }
+    }
+    $chrome = Get-TdsChrome
+    $memory = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory * 1KB
+    if ($memory -lt 3GB) { Write-Warning 'Less than 3 GB of RAM is free.' }
+    elseif ($memory -lt 5GB) { Write-Warning 'Less than 5 GB of RAM is free. Allow 5 GB when also using the kiosk VM.' }
+    $wanted = @($ports.Values | ForEach-Object { $_.Http; $_.Https })
+    $occupied = @(Get-NetTCPConnection -State Listen | Where-Object LocalPort -In $wanted)
+    if ($occupied.Count) { throw "Demo ports already in use: $(($occupied.LocalPort | Sort-Object -Unique) -join ', ')." }
+
+    if ($plan | Where-Object { !(Test-TdsFirewallRule $_) }) {
+        Write-Warning 'Scoped firewall rules are missing or differ from the current network. Run Start-Demo.ps1 -ConfigureFirewall from an elevated PowerShell window with the same -DataRoot and -PortBase.'
+    }
+    foreach ($app in $paths.Apps) {
+        $source = Get-TdsAppPath $paths $app
+        if (!(Test-Path -LiteralPath (Join-Path $source 'public/build/manifest.json') -PathType Leaf) -or
+            (Test-Path -LiteralPath (Join-Path $source 'public/hot'))) {
+            throw "Build $app with Install-Runtime.ps1 and stop its Vite hot server first."
+        }
+        $data = Assert-TdsDataDirectory $paths (Join-Path $paths.Data $app)
+        foreach ($file in '.env', 'demo.sqlite') {
+            $required = Join-Path $data $file
+            Assert-TdsNoReparsePoints $required
+            if (!(Test-Path -LiteralPath $required -PathType Leaf)) {
+                throw "$app has no $file. Run Install-Runtime.ps1 first."
+            }
+        }
+    }
+
+    Assert-TdsNoReparsePoints $paths.Logs
+    New-Item -ItemType Directory -Force -Path $paths.Logs | Out-Null
+    try {
+        foreach ($app in $paths.Apps) {
+            $appPorts = $ports[$app]
+            $config = New-TdsCaddyfile $paths $app $appPorts $addresses
+            $environment = Get-TdsAppEnvironment $paths (Join-Path $paths.Data $app)
+            $environment.APP_URL = "https://127.0.0.1:$($appPorts.Https)"
+            $environment.LARAVEL_PDF_CHROME_BINARY = $chrome.Replace('\', '/')
+            if ($app -eq 'check-collect') {
+                $environment.TDS_MEMBER_ORIGINS = (@(Get-TdsOrigins $addresses 'http' $appPorts.Http) +
+                    @(Get-TdsOrigins $addresses 'https' $appPorts.Https)) -join ','
+            }
+            Start-TdsServer $paths $app $config $environment
+        }
+        foreach ($app in $paths.Apps) {
+            Wait-TdsHealth $paths $app "https://127.0.0.1:$($ports[$app].Https)"
+        }
+        $launcher = Write-TdsLauncher $paths $links
+    } catch {
+        Stop-TdsServers $paths
+        throw
+    }
+    foreach ($label in $links.Keys) { Write-Host "$label  $($links[$label])" }
+    Write-Host "Demo launcher: $launcher"
+    if (!$NoOpen) { Invoke-Item -LiteralPath $launcher }
+} finally {
+    $lifecycle.Dispose()
+}

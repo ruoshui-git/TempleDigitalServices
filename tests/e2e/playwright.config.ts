@@ -8,19 +8,23 @@ export default defineConfig({
   testDir: ".",
   fullyParallel: false,
   workers: 1,
-  outputDir: "../../artifacts/smoke-c/playwright",
+  outputDir: process.env.TDS_SMOKE_ARTIFACTS
+    ? `${process.env.TDS_SMOKE_ARTIFACTS}/playwright`
+    : "../../artifacts/smoke-c/playwright",
   use: {
     browserName: "chromium",
     ignoreHTTPSErrors: true,
   },
-  webServer: {
-    command: "../../tools/dev/dev.sh --smoke",
-    url: `${serviceDesk}/up`,
-    ignoreHTTPSErrors: true,
-    timeout: 60_000,
-    reuseExistingServer: false,
-    gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
-    stdout: "pipe",
-    stderr: "pipe",
-  },
+  webServer: process.env.TDS_WINDOWS_SMOKE_PORT_BASE
+    ? undefined
+    : {
+        command: "../../tools/dev/dev.sh --smoke",
+        url: `${serviceDesk}/up`,
+        ignoreHTTPSErrors: true,
+        timeout: 60_000,
+        reuseExistingServer: false,
+        gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
 });

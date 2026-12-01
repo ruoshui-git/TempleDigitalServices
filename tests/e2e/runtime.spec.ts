@@ -1,10 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
-import { fileURLToPath } from "node:url";
+import { sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkCollect, memberHttp, serviceDesk } from "./origins";
 
-const smokeEvidence = new URL("../../artifacts/smoke-c/", import.meta.url);
+const smokeEvidence = process.env.TDS_SMOKE_ARTIFACTS
+  ? pathToFileURL(process.env.TDS_SMOKE_ARTIFACTS + sep)
+  : new URL("../../artifacts/smoke-c/", import.meta.url);
 
 async function postWithInertia(
   page: Page,
@@ -107,7 +110,7 @@ test("isolates staff sessions and CSRF on a shared browser under enforced CSP", 
     cc,
     checkCollect,
     "collector@cc.example.test",
-    password,
+    process.env.TDS_CC_DEMO_PASSWORD ?? password,
     "check-collect",
   );
   expect(sdToken !== ccToken).toBe(true);
@@ -124,7 +127,7 @@ test("isolates staff sessions and CSRF on a shared browser under enforced CSP", 
     await expect(page).toHaveURL(`${origin}/dashboard`);
   }
   await confirmPassword(sd, serviceDesk, password);
-  await confirmPassword(cc, checkCollect, password);
+  await confirmPassword(cc, checkCollect, process.env.TDS_CC_DEMO_PASSWORD ?? password);
 
   const cookies = await context.cookies([serviceDesk, checkCollect]);
   const names = cookies.map(({ name }) => name);
