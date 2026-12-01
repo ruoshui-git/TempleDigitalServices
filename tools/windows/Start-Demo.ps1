@@ -116,6 +116,7 @@ try {
 
     Assert-TdsNoReparsePoints $paths.Logs
     New-Item -ItemType Directory -Force -Path $paths.Logs | Out-Null
+    $servers = @()
     try {
         foreach ($app in $paths.Apps) {
             $appPorts = $ports[$app]
@@ -133,7 +134,14 @@ try {
                     @($env:TDS_KIOSK_FRAME_ORIGINS -split ',' | Where-Object { $_ })) -join ','
             }
             $environment.LARAVEL_PDF_CHROME_BINARY = $chrome.Replace('\', '/')
-            Start-TdsServer $paths $app $config $environment
+            # Compile while both apps are stopped. Concurrent Blade cache replacement
+            # can fail on Windows when another request has the destination open.
+            Invoke-TdsNative $paths.Php @((Join-Path $PSScriptRoot 'lib/cache-views.php'), $app) $environment (
+                Get-TdsAppPath $paths $app)
+            $servers += @{ App = $app; Config = $config; Environment = $environment }
+        }
+        foreach ($server in $servers) {
+            Start-TdsServer $paths $server.App $server.Config $server.Environment
         }
         foreach ($app in $paths.Apps) {
             Wait-TdsHealth $paths $app "https://127.0.0.1:$($ports[$app].Https)"
