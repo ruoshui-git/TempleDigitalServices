@@ -44,4 +44,4 @@ WSL hosts unrelated live workloads. Concurrency is limited instead (≤ 3 heavy 
 ## D-009 — WSL development profile applied (2026-12-01)
 - **Change:** owner-authorized. `.wslconfig` memory 14 GB → **10 GB**, `processors=12` added. Other settings preserved. Backup: `%USERPROFILE%\.wslconfig.bak-2026-12-01-before-tds`.
 - **Verified:** the guest shows 12 CPUs and 9.7 GiB. The ERPNext containers restarted automatically.
-- **Incident:** the first `wsl --shutdown` raced with T3's automatic WSL relaunch and produced `Wsl/Service/E_UNEXPECTED`. A second shutdown/start succeeded. See `ENVIRONMENT.md`.
+- **Incidents:** the first restart attempt failed with `Wsl/Service/E_UNEXPECTED`; a second shutdown/start succeeded. T3 does not restart its WSL backend by itself, so the owner restarts it manually. See `ENVIRONMENT.md`.

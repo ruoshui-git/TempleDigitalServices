@@ -89,6 +89,18 @@ Not attempted: a third delegation level, and stopping WSL (see below).
   - *Integration/final testing*: `memory=7GB`, `processors=8` — frees room for a 2.5–3 GB Hyper-V kiosk VM, Veyon and Windows browsers.
   - Restoration: the original file content is recorded in the WSL2 table above; restore it verbatim, then `wsl --shutdown`.
 
-## WSL stop/restart resilience
+## WSL stop/restart resilience (tested 2026-12-01, owner-authorized)
 
-Not tested by stopping WSL: it hosts the live ERPNext stack and other active agent sessions. Non-disruptive evidence: the root agent, T3 desktop server, Windows repo clone and coordination docs all live on native Windows; only WSL-side delegates and the WSL clone depend on WSL. A controlled `wsl --shutdown` test can be run later with owner approval when no WSL work is active.
+Procedure: back up `.wslconfig` → apply the dev profile → `wsl --shutdown` (03:51:42 UTC) → observe → restart.
+
+| Check | Result |
+|---|---|
+| Root agent (Windows) keeps working while WSL is down | ✅ Root kept running tools, editing files and using git throughout |
+| WSL restarts with the new limits | ✅ `nproc` = 12, MemTotal ≈ 10 GB (9.7 GiB) |
+| ERPNext Docker stack recovers | ✅ All 6 containers came back automatically |
+| First restart | ⚠️ `wsl -l` showed *Running* within seconds of shutdown. The next `wsl.exe` call hung, then failed with `Wsl/Service/E_UNEXPECTED`. A second `wsl --shutdown` followed by a normal start worked. |
+| T3 WSL backend (`server-child-wsl_Ubuntu`) and its relay tunnel | ❌ **Not restarted automatically.** The child log stops at 03:51:42 "backend child process failure". The link reports `unreachable` and calls fail with "did not answer at …t3coderelay.com". It needs the owner to restart the WSL backend from the T3 desktop app. |
+
+Lessons for future restarts:
+- Expect to restart the T3 WSL backend by hand afterwards, and verify with `t3_environment_read` on env `<T3_WSL_ENV_ID>…`, not with `pgrep -f`. The pgrep probe gave a false positive by matching its own `bash -c` command line.
+- Don't restart WSL while WSL delegates are active.
