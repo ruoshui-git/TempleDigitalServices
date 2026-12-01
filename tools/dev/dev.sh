@@ -19,6 +19,32 @@ case "${1:-}" in
     *) echo "Usage: $0 [--smoke]" >&2; exit 2 ;;
 esac
 
+member_http="http://127.0.0.1:$((block + 3))"
+check_https="https://127.0.0.1:$((block + 2))"
+default_member_origin=$check_https
+if [[ "$mode" == smoke ]]; then
+    default_member_origin=$member_http
+fi
+member_origin=${TDS_MEMBER_ORIGIN:-$default_member_origin}
+member_origins=${TDS_MEMBER_ORIGINS:-$member_http,$check_https}
+if [[ "$member_origin" != "$member_http" && "$member_origin" != "$check_https" ]]; then
+    echo 'TDS_MEMBER_ORIGIN must exactly match a Check Collect loopback listener origin.' >&2
+    exit 2
+fi
+IFS=, read -r -a origins <<< "$member_origins"
+member_origin_allowed=false
+for origin in "${origins[@]}"; do
+    read -r origin extra <<< "$origin"
+    if [[ "$origin" == "$member_origin" && -z "$extra" ]]; then
+        member_origin_allowed=true
+        break
+    fi
+done
+if [[ "$member_origin_allowed" != true ]]; then
+    echo 'TDS_MEMBER_ORIGIN must be included in TDS_MEMBER_ORIGINS.' >&2
+    exit 2
+fi
+
 binary="$root/runtime-data/downloads/frankenphp"
 if [[ ! -x "$binary" ]]; then
     "$root/tools/dev/fetch-assets.sh" linux
@@ -80,7 +106,7 @@ start() {
         fi
         if [[ -n "$http_port" ]]; then
             export TDS_HTTP_SITES="http://$TDS_BIND_ADDRESSES:$http_port"
-            export TDS_MEMBER_ORIGINS="${TDS_MEMBER_ORIGINS:-$TDS_HTTP_SITES,$TDS_HTTPS_ORIGIN}"
+            export TDS_MEMBER_ORIGIN="$member_origin" TDS_MEMBER_ORIGINS="$member_origins"
             export PHP_INI_SCAN_DIR="$PWD/config"
         fi
         if [[ "$mode" == smoke ]]; then
@@ -94,24 +120,47 @@ start() {
             php artisan migrate --force --no-ansi
             php artisan db:seed --class=DemoSeeder --force --no-ansi
         fi
+        if [[ "$name" == check-collect ]]; then
+            slug_command=(artisan tds:demo-member-slug --no-ansi)
+            if [[ "$mode" == dev ]]; then
+                slug_command+=(--allow-missing)
+            fi
+            slug=$(php "${slug_command[@]}")
+            if [[ "$slug" =~ ^[a-z2-7]{10}$ ]]; then
+                printf '%s/s/%s\n' "$member_origin" "$slug" >"$run_dir/check-collect.member-url"
+            elif [[ -n "$slug" || "$mode" == smoke ]]; then
+                echo 'Check Collect did not return a valid active collection location slug.' >&2
+                exit 1
+            fi
+        fi
         exec "$binary" run --config "$root/infra/caddy/$name.Caddyfile" --adapter caddyfile
     ) >"$run_dir/$name.log" 2>&1 &
     pids+=("$!")
 }
 
+wait_for_health() {
+    local name=$1 origin=$2 pid=$3 deadline=$((SECONDS + 45))
+    until curl --insecure --silent --fail --max-time 1 "$origin/up" >/dev/null; do
+        if ((SECONDS >= deadline)) || ! kill -0 "$pid" 2>/dev/null; then
+            echo "$name did not become ready. Runtime logs: $run_dir" >&2
+            exit 1
+        fi
+        sleep 0.25
+    done
+}
+
 start service-desk "$((block + 1))"
 # Wait for the first site to initialize the shared TLS authority before another process reads it.
-deadline=$((SECONDS + 45))
-until curl --insecure --silent --fail --max-time 1 "https://127.0.0.1:$((block + 1))/up" >/dev/null; do
-    if ((SECONDS >= deadline)) || ! kill -0 "${pids[0]}" 2>/dev/null; then
-        echo "Service Desk did not become ready. Runtime logs: $run_dir" >&2
-        exit 1
-    fi
-    sleep 0.25
-done
+wait_for_health 'Service Desk' "https://127.0.0.1:$((block + 1))" "${pids[0]}"
 start check-collect "$((block + 2))" "$((block + 3))"
+wait_for_health 'Check Collect' "$check_https" "${pids[1]}"
 printf 'Service Desk: https://127.0.0.1:%d\n' "$((block + 1))"
-printf 'Check Collect: https://127.0.0.1:%d · member HTTP: http://127.0.0.1:%d/s/\n' "$((block + 2))" "$((block + 3))"
+printf 'Check Collect: %s\n' "$check_https"
+if [[ -f "$run_dir/check-collect.member-url" ]]; then
+    printf 'Member submission: %s\n' "$(<"$run_dir/check-collect.member-url")"
+else
+    printf 'Member submission requires an active collection location. Seed the local demo data or create a location as an admin.\n'
+fi
 printf 'Mock external form: https://127.0.0.1:%d/mock-form\n' "$((block + 4))"
 printf 'Runtime logs: %s\n' "$run_dir"
 wait -n "${pids[@]}"

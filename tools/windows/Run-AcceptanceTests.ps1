@@ -55,11 +55,14 @@ try {
 
         & (Join-Path $scripts 'Reset-DemoData.ps1') -DataRoot $runtimeRoot
         $stopped = $false
-        & (Join-Path $scripts 'Start-Demo.ps1') -DataRoot $runtimeRoot -PortBase $PortBase -LoopbackOnly -NoOpen
+        $memberOrigin = "http://127.0.0.1:$($PortBase + 10)"
+        & (Join-Path $scripts 'Start-Demo.ps1') -DataRoot $runtimeRoot -PortBase $PortBase -LoopbackOnly -NoOpen -MemberOrigin $memberOrigin
         $e2e = Join-Path $checkout 'tests/e2e'
         $browser = @{
             TDS_WINDOWS_SMOKE_PORT_BASE = [string]$PortBase
             TDS_SMOKE_ARTIFACTS = $ArtifactDirectory
+            TDS_SMOKE_LAUNCHER = Join-Path $paths.Home 'demo-launcher.html'
+            TDS_MEMBER_ORIGIN = $memberOrigin
             TDS_DEMO_PASSWORD = Get-SmokePassword $paths 'service-desk'
             TDS_CC_DEMO_PASSWORD = Get-SmokePassword $paths 'check-collect'
             TDS_MEMBER_E2E_PHP = $paths.Php
