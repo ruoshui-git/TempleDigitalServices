@@ -6,7 +6,7 @@ _Authoritative snapshot for recovery. Update after every milestone and before ri
 
 ## Current milestone
 
-**M2/M3 phase A in progress** (task 4.1): idempotency v1 lease redesign, then the Check Collect domain and the Service Desk core in parallel. Root review checkpoint before the UI slices. Host: firewall applied; **CA trust awaits the owner (Windows confirmation dialog)**.
+**M2/M3 phase A in progress** (task 4.1): idempotency v1 lease redesign, then the Check Collect domain and the Service Desk core in parallel. Root review checkpoint before the UI slices. Host: firewall applied (D-014); local CA trusted and verified.
 
 ## Completed
 
