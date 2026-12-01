@@ -64,3 +64,25 @@ Root assessment: every RR is accepted. Several "partial" ratings ask for impleme
 - Demo Launcher UI dropped: **adopted in modified form**, as a static HTML file written by `Start-Demo.ps1`, not an app route.
 
 **Further review:** none at the architecture level. The next independent review covers M1's `CONTRACTS.md` and code.
+
+## Review 3.3 — Independent contract review of CONTRACTS.md draft + R1–R12 (`c023db6`)
+
+Reviewer: codex_ws2 / gpt-6.2-sol (high), task `delegate-task:b3a8619e`, 2026-12-01. Verdict: **Not ready to freeze**. Verified: 3/3 canonical-JSON vectors recomputed; all 27 triggers compile (SQLite 3.39.4); 9/14 behavior probes as intended, with the remaining 5 covered by CR-04, CR-05 and CR-08.
+
+Root disposition: **all 13 accepted as proposed.** Each "proposed fix" became a root decision and was handed to the CONTRACTS v1 task (3.5) for precise specification and executable verification.
+
+| ID | Sev | Finding (short) | Disposition |
+|---|---|---|---|
+| CR-01 | High | `/s/receipt` and `/s/fix` missing; could fall through to `/s/{slug}` | Accepted → v1 |
+| CR-02 | High | Grant/version binding; lost-response replay after credential rotation | Accepted → v1 |
+| CR-03 | High | Idempotency lease lacks deadline and fencing; cached 409 snapshots | Accepted → v1 (amends the M1 idempotency table) |
+| CR-04 | High | Image/evidence ownership via separate FKs can mismatch versions | Accepted → v1 (composite FKs) |
+| CR-05 | High | Report moved or inserted after submit; handover insert unguarded | Accepted → v1 |
+| CR-06 | High | Amendment ordering/base revision; mutable `report_revision` vs immutability | Accepted → v1 |
+| CR-07 | High | Custody/status divergence on return; successor grant stranding; mutation rules | Accepted → v1 (single mutation matrix) |
+| CR-08 | High | Schema ownership and constraints tentative; purge blocked by restrictive pointers | Accepted → v1 (full DDL) |
+| CR-09 | High | Acknowledgment/manifest DTO and fingerprint bytes undefined | Accepted → v1 |
+| CR-10 | High | SD payloads untyped; transitions to actions; pause/resume; reset effects | Accepted → v1 |
+| CR-11 | High | Reset route/policy; kiosk stale-screen and file-grant rules; error-code table | Accepted → v1 |
+| CR-12 | High | External return-request route; live ChMeetings URL must stay env-only | Accepted → v1 |
+| CR-13 | Medium | Remove user-management writes; audit route; session detail DTO | Accepted → v1 |
