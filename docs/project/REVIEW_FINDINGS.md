@@ -86,3 +86,19 @@ Root disposition: **all 13 accepted as proposed.** Each "proposed fix" became a 
 | CR-11 | High | Reset route/policy; kiosk stale-screen and file-grant rules; error-code table | Accepted → v1 |
 | CR-12 | High | External return-request route; live ChMeetings URL must stay env-only | Accepted → v1 |
 | CR-13 | Medium | Remove user-management writes; audit route; session detail DTO | Accepted → v1 |
+
+## Review 3.2 — Independent code review of M1a (`c023db6`)
+
+Reviewer: codex_personal / gpt-6.2-sol (high), task `delegate-task:8dc70d2e`, 2026-12-01. Verdict: **Merge with fixes**. The reviewer independently reproduced check.sh, Pest (SD 72 / CC 73), Playwright 2/2 and the PDF smokes (0 px difference).
+
+| ID | Sev | Finding (short) | Disposition |
+|---|---|---|---|
+| M1R-01 | High | `Tx::write` retry wraps the transaction call including after-commit callbacks; a COMMIT failure can leave PDO in a transaction | Accepted → fix task 3.6 |
+| M1R-02 | High | Pending reservation lock = 24 h replay TTL (no 120 s takeover) | Accepted → **deferred** to the CONTRACTS v1 lease redesign (CR-03), implemented as the first M2 step; idempotency is not used by any feature yet |
+| M1R-03 | Medium | Stored idempotency response lacks status/shape/size cap; missing `E-IDEMP-PENDING` | Accepted → deferred with M1R-02 (same redesign) |
+| M1R-04 | Medium | Integer range and Idempotency-Key syntax not enforced per R6 | Accepted → fix task 3.6 |
+| M1R-05 | Medium | `recursive_triggers` not enabled | Accepted → fix task 3.6 |
+| M1R-06 | Medium | Audit codes are regex-validated free text | Accepted → fix task 3.6 (enums/allowlists) |
+| M1R-07 | Medium | CC HTTP listener relies on Caddy matching only; path-variant tests missing | Accepted → fix task 3.6 (Laravel-level HTTPS enforcement + path-variant tests) |
+| M1R-08 | Low | Login test doesn't assert session ID rotation; placeholder tests | Accepted → fix task 3.6 |
+| M1R-09 | Low | Locale toggle language names hard-coded | Accepted → fix task 3.6 |
