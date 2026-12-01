@@ -47,3 +47,9 @@ phase0-smoke/
 
 # Host-specific notes (never published)
 *.local.md
+
+# Tool-generated local agent configs with absolute paths (D-012)
+.mcp.json
+**/.mcp.json
+.codex/
+**/.codex/
