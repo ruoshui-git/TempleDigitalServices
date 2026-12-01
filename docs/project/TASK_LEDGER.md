@@ -8,4 +8,4 @@
 | 1.3 | Research: Veyon, Linux kiosk, Hyper-V | Windows | codex_ws4 / gpt-6.2-sol (high) | `delegate-task:df3a0b89` | `docs/research/03-kiosk-veyon-hyperv.md` | Done |
 | 1.4 | Spike: Windows-native runtime (FrankenPHP, PDF, XLSX) + ChMeetings iframe | Windows | codex_ws1 / gpt-6.2-sol (high) | `delegate-task:67360fb4` | `C:\Users\Ruoshui\tds-spikes\windows-runtime` (outside git) | Running |
 | 1.5 | Spike: WSL sudo-free dev toolchain (php.new, starter kit, Nuxt UI, Boost, PDF) | WSL | codex_ws2 / gpt-6.2-sol (high) | `remote-delegate:5cc86980`, WSL thread `mcp:launch:3ac41695` | `/home/ruoshui/tds-spikes/wsl-toolchain` (outside git) | Running |
-| 1.6 | Research: production ownership & security model | Windows | codex_personal / gpt-6.2-sol (high) | `delegate-task:6bb1eaa8` | report only | Running |
+| 1.6 | Research: production ownership & security model | Windows | codex_personal / gpt-6.2-sol (high) | `delegate-task:6bb1eaa8` | `docs/research/04-production-security.md` | Done |
