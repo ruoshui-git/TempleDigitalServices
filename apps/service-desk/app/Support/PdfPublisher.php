@@ -92,10 +92,18 @@ final class PdfPublisher
         $disk = Storage::disk('local');
         $absoluteDirectory = $disk->path($directory);
         $staging = $disk->path($directory . '/pending.pdf');
+        $attemptDirectory = dirname($absoluteDirectory);
+        File::ensureDirectoryExists(dirname($attemptDirectory), 0o700);
+        if (!File::makeDirectory($attemptDirectory, 0o700, force: true)) {
+            throw new RuntimeException('Could not create a private PDF attempt directory.');
+        }
 
+        $lock = null;
+        $marker = $absoluteDirectory . '/' . PdfAttemptLock::FILE;
         $published = false;
         try {
             File::ensureDirectoryExists($absoluteDirectory, 0o700);
+            $lock = PdfAttemptLock::acquire($marker);
             $render($staging);
 
             if (!is_file($staging) || file_get_contents($staging, length: 5) !== '%PDF-') {
@@ -119,8 +127,12 @@ final class PdfPublisher
                 $published = $keepArtifact === null || $keepArtifact($result);
             });
         } finally {
+            if ($lock !== null) {
+                fclose($lock);
+                File::delete($marker);
+            }
             if (!$published) {
-                File::deleteDirectory(dirname($absoluteDirectory));
+                File::deleteDirectory($attemptDirectory);
             }
         }
     }

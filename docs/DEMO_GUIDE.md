@@ -56,6 +56,20 @@ For a VM rehearsal, verify that the kiosk browser starts after reboot and that t
 
 ## Reset and troubleshooting
 
+After an interrupted Service Desk render or signing request, an operator can remove unreferenced agreement files and temporary render HTML whose last modification was at least 24 hours ago. The purge preserves in-flight publications, reviewed and signed agreements, and the signatures and certificates linked to them. The command reports a file count and can be rerun safely. Run it on demand using the database and private storage of the same Service Desk instance.
+
+For the Windows demo, run from the repository root. If you installed with a custom `-DataRoot`, pass that same root to `Get-TdsPaths`.
+
+```powershell
+Import-Module .\tools\windows\lib\TdsDemo.psm1 -Force -DisableNameChecking
+$paths = Get-TdsPaths
+$data = Assert-TdsDataDirectory $paths 'service-desk'
+$source = Get-TdsAppPath $paths 'service-desk'
+Invoke-TdsNative $paths.Php @('artisan', 'tds:purge-agreement-artifacts', '--no-ansi') (Get-TdsAppEnvironment $paths $data) $source
+```
+
+For a persistent WSL checkout with the instance configured in the app’s `.env`, run `php artisan tds:purge-agreement-artifacts` from `apps/service-desk`.
+
 On the Windows demo host, reset only the fictional demo root. Reset stops both apps, recreates the SQLite database and private storage of the selected app or apps, and reruns their seeders. Start again and refresh the launcher. Pair the Service Desk kiosk again after a Service Desk reset.
 
 ```powershell

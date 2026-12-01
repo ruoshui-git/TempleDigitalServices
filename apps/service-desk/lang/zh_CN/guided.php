@@ -1,6 +1,11 @@
 <?php
 
 return [
+    'artifact_purge' => [
+        'description' => '清理遗留满 24 小时的协议文件',
+        'removed' => '已清理未被引用的协议文件，共 :count 个',
+        'failed' => '协议文件清理未完成。请检查数据库访问权限及私有存储权限后重试。',
+    ],
     'agreement' => '登记协议',
     'agreement_purpose' => '本人确认下列信息准确无误，并同意寺院服务台使用这些信息办理本次登记。',
     'agreement_contact' => '是否同意接收寺院活动联络由本人自愿选择，结果如下。',
