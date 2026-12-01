@@ -71,6 +71,7 @@ CREATE TABLE registrations (
     current_document_version INTEGER,
     created_at TEXT NOT NULL,
     ended_at TEXT,
+    cancel_reason TEXT CHECK (length(cancel_reason) <= 500),
     CHECK ((paused = 1) = (paused_payload IS NOT NULL)),
     CHECK (paused = 0 OR state IN ('collecting', 'correction_requested', 'awaiting_confirmation', 'document_review', 'awaiting_signature')),
     CHECK ((state IN ('completed', 'cancelled')) = (ended_at IS NOT NULL)),
@@ -133,6 +134,9 @@ CREATE TABLE external_apps (
     mode TEXT NOT NULL CHECK (mode IN ('iframe', 'top_level')),
     status TEXT NOT NULL CHECK (status IN ('active', 'blocked')),
     note TEXT,
+    public_id TEXT NOT NULL UNIQUE CHECK (length(public_id) = 26
+        AND substr(public_id, 1, 1) GLOB '[0-7]'
+        AND public_id NOT GLOB '*[^0-9A-HJKMNP-TV-Z]*'),
     CHECK (key <> 'chmeetings-test' OR (url IS NULL AND origin IS NULL AND mode = 'iframe')),
     CHECK ((url IS NULL) = (origin IS NULL))
 );

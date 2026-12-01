@@ -99,7 +99,6 @@
         "responseSaved": "已收到您的答复",
         "networkError": "连接中断。请检查网络后重试。",
         "fileUnavailable": "此文件不可用，请向员工寻求帮助。",
-        "pdfPage": "文件第 {number} 页",
         "signatureNotice": "访客签名中——请勿使用 Veyon 远程控制",
         "screens": {
             "welcome": "欢迎光临",
@@ -115,7 +114,7 @@
         "connection": {
             "checking": "正在连接…",
             "unpaired": "需要重新配对",
-            "blank": "正在等待连接"
+            "blank": "正在重新连接，请稍候。"
         },
         "actions": {
             "submit_info": "已提交信息",
@@ -130,6 +129,9 @@
             "reset": "访客屏将返回欢迎画面，正在办理的业务会话将结束。",
             "revoke": "访客屏需要新的配对码才能连接。",
             "takeover": "当前业务会话将结束，新的会话将由您办理。"
-        }
+        },
+        "documentLoadError": "无法显示文件，请员工重新展示。（E-DOC-LOAD）",
+        "loadingPdf": "正在加载文件…",
+        "pdfRegion": "文件阅读区"
     }
 }

@@ -3,11 +3,15 @@
 namespace App\Http\Controllers;
 
 use App\Http\Middleware\DeskStaff;
+use App\Models\User;
+use App\ServiceDesk\DeskError;
 use App\ServiceDesk\DeskInput;
 use App\ServiceDesk\DeskJson;
 use App\ServiceDesk\DeskState;
+use App\ServiceDesk\ManualAssetGrant;
 use App\ServiceDesk\PresentationInput;
 use App\ServiceDesk\Presentations;
+use App\ServiceDesk\PrivateFileResponse;
 use App\ServiceDesk\SessionInput;
 use App\ServiceDesk\Sessions;
 use Illuminate\Http\JsonResponse;
@@ -53,6 +57,28 @@ final class DeskSessionController
         $response->isNotModified($request);
 
         return $response;
+    }
+
+    public function asset(Request $request, string $id, string $slot): Response
+    {
+        $actor = $request->user();
+        if (!$actor instanceof User || !$actor->hasVerifiedEmail()) {
+            throw new DeskError('E-SCOPE');
+        }
+        $session = Sessions::session($actor, $id);
+        $grant = ManualAssetGrant::resolve($session->screen, $slot);
+
+        return PrivateFileResponse::serve($request, $grant['document_public_id'], $grant, static function () use (
+            $actor,
+            $id,
+            $slot,
+            $grant,
+        ): void {
+            $fresh = Sessions::session($actor, $id);
+            if (ManualAssetGrant::resolve($fresh->screen, $slot) !== $grant) {
+                throw new DeskError('E-SCOPE');
+            }
+        });
     }
 
     public function draft(Request $request, string $id): JsonResponse

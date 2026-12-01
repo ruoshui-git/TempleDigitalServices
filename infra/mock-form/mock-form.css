@@ -2,7 +2,7 @@ body {
     margin: 0;
     background: var(--tds-bg);
     color: var(--tds-text);
-    font: 1rem / 1.5 var(--tds-font-sans);
+    font: var(--tds-body-size) / var(--tds-body-leading) var(--tds-font-sans);
 }
 
 main {
@@ -13,8 +13,7 @@ main {
 
 h1 {
     margin: 0 0 0.5rem;
-    font-size: 1.5rem;
-    line-height: 1.35;
+    font-size: var(--tds-h1-size);
 }
 
 fieldset {
@@ -29,15 +28,20 @@ label {
     display: flex;
     gap: 0.5rem;
     align-items: center;
-    min-height: 2.75rem;
+    min-height: var(--tds-target);
 }
 
 input {
+    inline-size: var(--tds-target);
+    block-size: var(--tds-target);
+    margin: 0;
+    font: inherit;
     accent-color: var(--tds-primary);
 }
 
 button {
-    min-height: 2.75rem;
+    min-inline-size: var(--tds-target);
+    min-height: var(--tds-target);
     padding: 0.5rem 1rem;
     border: 1px solid var(--tds-border);
     border-radius: var(--tds-radius-control);

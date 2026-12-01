@@ -2,9 +2,11 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasDeskPublicId;
 use Illuminate\Database\Eloquent\Model;
 
 /**
+ * @property string $public_id
  * @property string $key
  * @property string $name_zh
  * @property string $name_en
@@ -16,6 +18,8 @@ use Illuminate\Database\Eloquent\Model;
  */
 final class ExternalApp extends Model
 {
+    use HasDeskPublicId;
+
     protected $primaryKey = 'key';
 
     protected $keyType = 'string';

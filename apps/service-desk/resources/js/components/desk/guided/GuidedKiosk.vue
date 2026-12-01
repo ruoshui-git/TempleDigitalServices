@@ -2,13 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { SignaturePad } from '@tds/design';
-import AgreementReview from './AgreementReview.vue';
+import DocumentReader from '../DocumentReader.vue';
 import RegistrationFieldsView from './RegistrationFieldsView.vue';
 import RegistrationForm from './RegistrationForm.vue';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
-import { DeskRequestError, deskRequest } from '@/lib/desk';
+import { DeskRequestError, deskRequest, kioskDocumentUrl } from '@/lib/desk';
 import { postGuided } from '@/lib/guided';
 import type { KioskActive, KioskInput } from '@/lib/desk';
 import type {
@@ -240,14 +240,10 @@ onBeforeUnmount(() => {
         <template v-else-if="screen.type === 'confirmation'">
             <RegistrationFieldsView :values="screen.payload.values" />
             <div class="flex flex-wrap gap-3">
+                <Button :disabled="busy" @click="confirm('confirm')">{{
+                    t('guided.confirmValues')
+                }}</Button>
                 <Button
-                    class="min-h-11"
-                    :disabled="busy"
-                    @click="confirm('confirm')"
-                    >{{ t('guided.confirmValues') }}</Button
-                >
-                <Button
-                    class="min-h-11"
                     variant="outline"
                     :disabled="busy"
                     @click="confirm('request_correction')"
@@ -256,9 +252,12 @@ onBeforeUnmount(() => {
             </div>
         </template>
         <template v-else-if="screen.type === 'document'">
-            <AgreementReview
+            <DocumentReader
                 :document="screen.payload.document"
-                :generation="state.generation"
+                :url="
+                    kioskDocumentUrl(screen.payload.document, state.generation)
+                "
+                guided
                 @reached-last-page="lastPage = $event"
             />
             <p
@@ -267,7 +266,6 @@ onBeforeUnmount(() => {
                 {{ t('guided.reviewInstruction') }}
             </p>
             <Button
-                class="min-h-11"
                 :disabled="busy || lastPage !== screen.payload.document.pages"
                 @click="acknowledge"
                 >{{ t('guided.acknowledge') }}</Button
@@ -288,10 +286,13 @@ onBeforeUnmount(() => {
                     )
                 }}
             </Button>
-            <AgreementReview
+            <DocumentReader
                 v-if="showAgreement"
                 :document="screen.payload.document"
-                :generation="state.generation"
+                :url="
+                    kioskDocumentUrl(screen.payload.document, state.generation)
+                "
+                guided
             />
             <fieldset :disabled="busy" class="space-y-4">
                 <p v-if="!intent">
@@ -301,7 +302,7 @@ onBeforeUnmount(() => {
                             : screen.payload.intent.zh
                     }}
                 </p>
-                <div class="flex min-h-11 items-center gap-3">
+                <div class="flex items-center gap-3">
                     <Checkbox id="guided-signing-intent" v-model="intent" />
                     <Label
                         for="guided-signing-intent"
@@ -309,6 +310,7 @@ onBeforeUnmount(() => {
                         >{{ t('guided.intentChecked') }}</Label
                     >
                 </div>
+                <p>{{ t('guided.signingHelp') }}</p>
                 <SignaturePad
                     v-if="intent"
                     :intent="

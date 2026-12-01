@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link, router, usePage } from '@inertiajs/vue3';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import HistoryPagination from '@/components/desk/HistoryPagination.vue';
 import { Badge } from '@/components/ui/badge';
@@ -8,9 +8,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { deskTime } from '@/lib/deskPage';
-import type { Page, SessionSummary } from '@/lib/desk';
+import type { SessionHistoryPage } from '@/lib/desk';
 
-const props = defineProps<Page<SessionSummary>>();
+const props = defineProps<SessionHistoryPage>();
+const workstationNames = computed(
+    () =>
+        new Map(props.workstations.map((item) => [item.public_id, item.name])),
+);
 const { t, locale } = useI18n();
 const query = new URLSearchParams(usePage().url.split('?')[1]);
 const workstation = ref(query.get('filter[workstation_id]') ?? '');
@@ -28,7 +32,7 @@ function filter() {
         per_page: String(props.per_page),
     });
     if (workstation.value)
-        params.set('filter[workstation_id]', workstation.value.trim());
+        params.set('filter[workstation_id]', workstation.value);
     if (status.value) params.set('filter[status]', status.value);
     if (from.value)
         params.set('filter[started_from]', `${from.value} 00:00:00`);
@@ -50,14 +54,22 @@ function filter() {
         >
             <div class="space-y-1">
                 <Label for="history-workstation">{{
-                    t('history.workstationId')
+                    t('desk.workstation')
                 }}</Label>
-                <Input
+                <select
                     id="history-workstation"
                     v-model="workstation"
-                    maxlength="26"
-                    pattern="[0-7][0-9A-HJKMNP-TV-Z]{25}"
-                />
+                    :class="selectClass"
+                >
+                    <option value="">{{ t('history.all') }}</option>
+                    <option
+                        v-for="item in workstations"
+                        :key="item.public_id"
+                        :value="item.public_id"
+                    >
+                        {{ item.name }}
+                    </option>
+                </select>
             </div>
             <div class="space-y-1">
                 <Label for="history-status">{{
@@ -130,7 +142,7 @@ function filter() {
                             {{ t('history.sessionId') }}
                         </th>
                         <th scope="col" class="p-3 text-start">
-                            {{ t('history.workstationId') }}
+                            {{ t('desk.workstation') }}
                         </th>
                         <th v-if="admin" scope="col" class="p-3 text-start">
                             {{ t('history.employeeId') }}
@@ -155,8 +167,10 @@ function filter() {
                                 >{{ item.public_id }}</Link
                             >
                         </th>
-                        <td class="p-3 font-mono">
-                            {{ item.workstation_public_id }}
+                        <td class="p-3">
+                            {{
+                                workstationNames.get(item.workstation_public_id)
+                            }}
                         </td>
                         <td v-if="admin" class="p-3 font-mono">
                             {{ item.employee_public_id }}

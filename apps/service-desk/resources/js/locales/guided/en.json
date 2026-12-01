@@ -90,5 +90,7 @@
     "formConsent": {
         "registration": "I agree to the use of these details to process my registration",
         "contact": "I agree to be contacted about temple activities"
-    }
+    },
+    "addCorrectionNote": "Add correction note",
+    "signingHelp": "Need help signing? Ask an employee."
 }

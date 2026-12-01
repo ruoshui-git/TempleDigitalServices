@@ -41,13 +41,16 @@ final class GuidedRegistrationController
         $input = DeskJson::read($request);
         $extra = match ($input->action ?? null) {
             'approve', 'present_document', 'complete' => [],
-            'request_correction', 'correct_signed' => ['note'],
+            'request_correction', 'add_correction_note', 'correct_signed' => ['note'],
             'cancel' => ['cancel_reason'],
             default => DeskInput::invalid('action'),
         };
         self::revisionInput($input, ['action', ...$extra]);
         foreach ($extra as $field) {
             $input->{$field} = DeskInput::text($input->{$field}, $field, 500, multiline: true);
+            if (preg_match('/^[\p{Z}\s]*$/u', $input->{$field}) === 1) {
+                DeskInput::invalid($field);
+            }
         }
 
         return response()->json(GuidedRegistration::transition($actor, $id, $input));

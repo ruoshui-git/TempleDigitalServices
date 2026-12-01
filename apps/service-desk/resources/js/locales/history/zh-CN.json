@@ -9,7 +9,6 @@
     "noSessions": "没有符合筛选条件的会话。",
     "noEvents": "没有符合筛选条件的事件。",
     "sessionId": "会话编号",
-    "workstationId": "工作站编号",
     "employeeId": "员工编号",
     "sessionStatus": "会话状态",
     "started": "开始时间",
@@ -17,7 +16,8 @@
     "endReason": "结束原因",
     "endReasons": {
         "ended": "会话已结束",
-        "reset": "已重置工作站"
+        "reset": "已重置工作站",
+        "takeover": "接管会话"
     },
     "from": "开始日期自（UTC）",
     "to": "开始日期至（UTC）",
@@ -95,7 +95,8 @@
     "events": {
         "session": {
             "started": "会话已开始",
-            "ended": "会话已结束"
+            "ended": "会话已结束",
+            "takeover": "接管会话"
         },
         "workstation": {
             "reset": "工作站已重置"
@@ -114,5 +115,6 @@
             "return_requested": "访客已请求返回",
             "completed": "已记录演示表单完成"
         }
-    }
+    },
+    "reason": "原因"
 }

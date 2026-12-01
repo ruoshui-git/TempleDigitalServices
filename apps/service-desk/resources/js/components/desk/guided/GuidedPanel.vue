@@ -40,10 +40,11 @@ const note = ref('');
 const cancelReason = ref('');
 const cancelling = ref(false);
 watch(
-    () => [
-        registration.value?.public_id,
-        phase.value,
-        registration.value?.paused,
+    [
+        () => registration.value?.public_id,
+        () => registration.value?.submission_version,
+        () => registration.value?.paused,
+        phase,
     ],
     () => {
         note.value = '';
@@ -59,6 +60,16 @@ const canRequestCorrection = computed(
         phase.value === 'under_review' ||
         phase.value === 'awaiting_confirmation',
 );
+const correctionAction = computed(() => {
+    if (phase.value === 'signed') return 'correct_signed';
+    if (canRequestCorrection.value) return 'request_correction';
+    if (
+        phase.value === 'correction_requested' &&
+        !registration.value?.review_note
+    )
+        return 'add_correction_note';
+    return null;
+});
 const document = computed(() => registration.value?.document);
 
 function base() {
@@ -101,7 +112,11 @@ function transition(action: RegistrationAction['action']) {
     const body = registrationBase();
     if (!body || !registration.value) return;
     let data: RegistrationAction;
-    if (action === 'request_correction' || action === 'correct_signed') {
+    if (
+        action === 'request_correction' ||
+        action === 'add_correction_note' ||
+        action === 'correct_signed'
+    ) {
         if (!note.value.trim()) return;
         data = { ...body, action, note: note.value.trim() };
     } else if (action === 'cancel') {
@@ -225,15 +240,9 @@ function prepare() {
                         >{{ t('guided.complete') }}</Button
                     >
                     <form
-                        v-if="canRequestCorrection || phase === 'signed'"
+                        v-if="correctionAction"
                         class="space-y-2"
-                        @submit.prevent="
-                            transition(
-                                phase === 'signed'
-                                    ? 'correct_signed'
-                                    : 'request_correction',
-                            )
-                        "
+                        @submit.prevent="transition(correctionAction)"
                     >
                         <Label for="guided-staff-note"
                             >{{ t('guided.correctionNote') }} *</Label
@@ -253,9 +262,13 @@ function prepare() {
                         >
                             {{
                                 t(
-                                    phase === 'signed'
-                                        ? 'guided.correctSigned'
-                                        : 'guided.requestCorrection',
+                                    {
+                                        correct_signed: 'guided.correctSigned',
+                                        request_correction:
+                                            'guided.requestCorrection',
+                                        add_correction_note:
+                                            'guided.addCorrectionNote',
+                                    }[correctionAction],
                                 )
                             }}
                         </Button>

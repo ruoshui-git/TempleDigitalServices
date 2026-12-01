@@ -99,7 +99,6 @@
         "responseSaved": "Response received",
         "networkError": "Connection interrupted. Check the network and try again.",
         "fileUnavailable": "This file is unavailable. Please ask the employee for assistance.",
-        "pdfPage": "Document page {number}",
         "signatureNotice": "Visitor is signing. Please do not use Veyon remote control.",
         "screens": {
             "welcome": "Welcome",
@@ -115,7 +114,7 @@
         "connection": {
             "checking": "Connecting…",
             "unpaired": "Pairing required",
-            "blank": "Waiting for a connection"
+            "blank": "Reconnecting. Please wait."
         },
         "actions": {
             "submit_info": "Information submitted",
@@ -130,6 +129,9 @@
             "reset": "The visitor kiosk will return to welcome. Any active service session will close.",
             "revoke": "The visitor kiosk will need a new pairing code to connect.",
             "takeover": "The current service session will close and a new one will start under your account."
-        }
+        },
+        "documentLoadError": "The document could not be displayed. Ask the employee to show it again. (E-DOC-LOAD)",
+        "loadingPdf": "Loading document…",
+        "pdfRegion": "Document viewer"
     }
 }

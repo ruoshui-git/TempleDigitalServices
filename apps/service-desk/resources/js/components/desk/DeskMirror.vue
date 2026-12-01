@@ -6,13 +6,24 @@ import KioskFile from './KioskFile.vue';
 import RegistrationFieldsView from './guided/RegistrationFieldsView.vue';
 import ScreenContent from './ScreenContent.vue';
 
-const props = defineProps<{ view: Extract<ViewScreen, { mode: 'mirror' }> }>();
+const props = defineProps<{
+    view: Extract<ViewScreen, { mode: 'mirror' }>;
+    sessionId: string;
+}>();
 const { t } = useI18n();
 const document = computed(() => {
     const { screen } = props.view;
     return screen.type === 'document' || screen.type === 'signature'
         ? screen.payload.document
         : null;
+});
+const fileUrl = computed(() => {
+    const asset = document.value;
+    if (!asset) return '';
+    if (props.view.screen.origin === 'guided')
+        return `/console/documents/${asset.document_public_id}/files/reviewed_pdf`;
+    const slot = asset.mime === 'application/pdf' ? 'reviewed_pdf' : 'image';
+    return `/console/sessions/${props.sessionId}/assets/${slot}`;
 });
 const values = computed(() => {
     const { screen, draft, response } = props.view;
@@ -29,10 +40,7 @@ const values = computed(() => {
 </script>
 
 <template>
-    <div
-        class="rounded-[var(--tds-radius-panel)] border bg-background p-6"
-        @click.capture.prevent
-    >
+    <div class="rounded-[var(--tds-radius-panel)] border bg-background p-6">
         <ScreenContent :screen="view.screen" heading-tag="h3">
             <template v-if="view.screen.type === 'external_app'">
                 <p>{{ t('external.phase.' + view.screen.payload.phase) }}</p>
@@ -61,11 +69,11 @@ const values = computed(() => {
                 </p>
             </div>
             <KioskFile
-                v-if="document && view.screen.origin === 'guided'"
-                :key="document.document_public_id"
+                v-if="document"
+                :key="view.screen.screen_id"
                 :asset="document"
                 :title="t('desk.screens.document')"
-                staff-reviewed
+                :url="fileUrl"
             />
             <section v-if="values" class="space-y-2">
                 <h4 v-if="view.response || view.draft">

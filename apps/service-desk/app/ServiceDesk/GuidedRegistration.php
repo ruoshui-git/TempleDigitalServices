@@ -105,9 +105,14 @@ final class GuidedRegistration
                     $registration,
                     $input->note,
                 ),
+                'add_correction_note' => GuidedRegistrationActions::addCorrectionNote(
+                    $registration,
+                    $session,
+                    $input->note,
+                ),
                 'present_document' => GuidedRegistrationActions::presentDocument($registration),
                 'complete' => GuidedRegistrationActions::complete($registration),
-                'cancel' => GuidedRegistrationActions::cancel($registration),
+                'cancel' => GuidedRegistrationActions::cancel($registration, $input->cancel_reason),
                 default => DeskInput::invalid('action'),
             };
             GuidedProgress::finish($actor, $session, $registration, $screen);

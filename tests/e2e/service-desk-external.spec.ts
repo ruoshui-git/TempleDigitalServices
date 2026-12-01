@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Frame, type Page } from "@playwright/test";
 import axe from "axe-core";
@@ -7,7 +7,7 @@ import { serviceDesk } from "./origins";
 
 const base = Number(process.env.TDS_WINDOWS_SMOKE_PORT_BASE ?? process.env.TDS_DEV_PORT_BLOCK ?? 8300);
 const mock = `https://127.0.0.1:${base + (process.env.TDS_WINDOWS_SMOKE_PORT_BASE ? 2 : 4)}`;
-const evidence = fileURLToPath(new URL("../../artifacts/phase-b/sd-external-history-mirror/", import.meta.url));
+const evidence = fileURLToPath(new URL("../../artifacts/phase-b-fixes/service-desk/", import.meta.url));
 
 test.use({ channel: "chromium", viewport: { width: 1280, height: 800 } });
 
@@ -55,7 +55,11 @@ async function scan(target: Page | Frame, label: string) {
 
 async function shot(page: Page, name: string) {
   await mkdir(evidence, { recursive: true });
-  await page.screenshot({ path: `${evidence}${name}.png`, animations: "disabled" });
+  await page.screenshot({
+    path: `${evidence}${name}.png`,
+    animations: "disabled",
+    mask: [page.getByTestId("desk-pair-code")],
+  });
 }
 
 async function requestKiosk(page: Page, action: string, state: KioskActive) {
@@ -67,7 +71,7 @@ async function requestKiosk(page: Page, action: string, state: KioskActive) {
   });
 }
 
-test("isolates the iframe, keeps return state after reload, and mirrors draft and history", async ({ browser, page: staff }) => {
+test("isolates the iframe, keeps return state after reload, and mirrors draft and history", async ({ browser, page: staff }, testInfo) => {
   test.setTimeout(90_000);
   const visitor = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
   try {
@@ -112,6 +116,29 @@ test("isolates the iframe, keeps return state after reload, and mirrors draft an
     await scan(staff, "Chinese console with external mirror");
     await scan(kiosk, "Chinese kiosk with sandboxed frame");
     await scan(formFrame, "Chinese mock form");
+    const dimensions = await formFrame.locator("main p:visible, main label, main input, main button").evaluateAll((nodes) =>
+      nodes.map((node) => ({
+        name: node.textContent?.trim() || (node as HTMLInputElement).value,
+        width: node.getBoundingClientRect().width,
+        height: node.getBoundingClientRect().height,
+        font: Number.parseFloat(getComputedStyle(node).fontSize),
+        target: node.matches("button, input, label"),
+      })),
+    );
+    for (const { name, width, height, font, target } of dimensions) {
+      expect(font, name).toBeGreaterThanOrEqual(24);
+      if (target) {
+        expect(width, name).toBeGreaterThanOrEqual(64);
+        expect(height, name).toBeGreaterThanOrEqual(64);
+      }
+    }
+    await mkdir(evidence, { recursive: true });
+    const measurements = `${evidence}mock-target-measurements.json`;
+    await writeFile(measurements, JSON.stringify(dimensions, null, 2));
+    await testInfo.attach("owned mock form target and text measurements", {
+      path: measurements, contentType: "application/json",
+    });
+    await iframe.screenshot({ path: `${evidence}zh-CN-mock-form.png` });
     await staff.getByText("Veyon 远程协助").click();
     await expect(staff.getByText("Start application", { exact: true })).toBeVisible();
     await expect(staff.getByText("启动应用程序", { exact: true })).toBeVisible();
@@ -159,7 +186,13 @@ test("isolates the iframe, keeps return state after reload, and mirrors draft an
     expect(duplicateBody).not.toHaveProperty("url");
     await kiosk.getByRole("button", { name: "请求返回服务台" }).click();
     await expect(staff.getByText("访客已请求返回。")).toBeVisible();
+    await expect(kiosk.getByText("您已请求返回服务台，请稍候。", { exact: true })).toBeVisible();
     await shot(kiosk, "zh-CN-kiosk-return-pending");
+    await scan(kiosk, "Chinese return requested");
+    await kiosk.getByRole("button", { name: "English" }).click();
+    await expect(kiosk.getByText("You’ve requested to return to Service Desk. Please wait.", { exact: true })).toBeVisible();
+    await scan(kiosk, "English return requested");
+    await kiosk.getByRole("button", { name: "简体中文" }).click();
 
     await chooseScreen(staff, "信息填写");
     await staff.locator("#desk-heading-zh").fill("演示访客信息");
@@ -184,19 +217,37 @@ test("isolates the iframe, keeps return state after reload, and mirrors draft an
     await expect(staff.getByRole("link", { name: "会话历史" })).toBeVisible();
     await staff.getByRole("link", { name: "会话历史" }).click();
     await expect(staff.getByRole("heading", { name: "会话历史" })).toBeVisible();
+    const filter = staff.getByRole("combobox", { name: "工作站", exact: true });
+    await expect(filter.getByRole("option", { name: "虚构窗口 · Fixture A" })).toBeAttached();
+    await filter.selectOption({ label: "虚构窗口 · Fixture A" });
+    await staff.getByRole("button", { name: "应用筛选" }).click();
+    await expect(staff).toHaveURL(/workstation_id/);
+    await expect(staff.getByRole("cell", { name: "虚构窗口 · Fixture A", exact: true })).toHaveCount(1);
     await scan(staff, "Chinese history list");
     await shot(staff, "zh-CN-history-list");
     await staff.getByTestId("locale-toggle").click();
     await expect(staff.getByRole("heading", { name: "Session history" })).toBeVisible();
+    await expect(staff.getByRole("combobox", { name: "Workstation", exact: true })).toBeVisible();
     await scan(staff, "English history list");
     await staff.getByTestId("locale-toggle").click();
     await expect(staff.getByRole("heading", { name: "会话历史" })).toBeVisible();
-    await staff.locator("tbody th a").first().click();
+    const row = staff.locator("tbody th a").first();
+    const detail = await row.getAttribute("href");
+    const stateResponse = await staff.request.get(`${serviceDesk}${detail}/state`);
+    const { session } = await stateResponse.json();
+    const token = await staff.locator('meta[name="csrf-token"]').getAttribute("content");
+    const end = await staff.request.post(`${serviceDesk}${detail}/end`, {
+      headers: { "X-CSRF-TOKEN": token ?? "" },
+      data: { expected_revision: session.revision, reason: "演示会话已结束。" },
+    });
+    expect(end.ok()).toBe(true);
+    await row.click();
     await expect(staff.getByRole("heading", { name: "会话时间线" })).toBeVisible();
     await expect(staff.getByRole("heading", { name: "已打开外部表单" })).toBeVisible();
     await expect(staff.getByRole("heading", { name: "访客已请求返回" })).toBeVisible();
     await expect(staff.getByRole("heading", { name: "已记录演示表单完成" })).toBeVisible();
     await expect(staff.getByRole("heading", { name: "协议文件" })).toBeVisible();
+    await expect(staff.getByText("原因 · 演示会话已结束。", { exact: true })).toBeVisible();
     await scan(staff, "Chinese history details");
     await shot(staff, "zh-CN-history-detail");
     await staff.getByTestId("locale-toggle").click();
@@ -239,6 +290,9 @@ test("admin can configure the mock's full-page mode and return to the paired kio
     await expect(kiosk.getByText("表单已打开。请联系员工返回服务台。")).toBeVisible();
     await expect(kiosk.getByTestId("external-frame")).toHaveCount(0);
     await expect(kiosk.getByRole("button", { name: "打开表单" })).toHaveCount(0);
+    await staff.goto(`${serviceDesk}/admin/audit?filter%5Bsubject_type%5D=external_app`);
+    await expect(staff.getByRole("cell", { name: "external_app.update", exact: true })).toBeVisible();
+    await shot(staff, "zh-CN-external-app-audit");
   } finally {
     await visitor.close();
   }

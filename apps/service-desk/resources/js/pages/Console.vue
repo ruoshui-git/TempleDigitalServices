@@ -83,6 +83,7 @@ const choices = [
     'completion',
 ] as const;
 const type = ref<(typeof choices)[number]>('text');
+
 const headingZh = ref('');
 const headingEn = ref('');
 const bodyZh = ref('');
@@ -275,7 +276,13 @@ onMounted(() => {
     poll.restart();
     void loadExternalApps();
 });
+function setPaletteOpen(open: boolean) {
+    // The select list is teleported outside the Inertia application.
+    document.getElementById('app')?.toggleAttribute('inert', open);
+}
+
 onBeforeUnmount(() => {
+    setPaletteOpen(false);
     poll.pause();
     draftPoll.pause();
     externalListRequest.abort();
@@ -618,7 +625,11 @@ function finish() {
                         <Label for="desk-screen-type">{{
                             t('desk.screenType')
                         }}</Label>
-                        <Select v-model="type" :disabled="busy">
+                        <Select
+                            v-model="type"
+                            :disabled="busy"
+                            @update:open="setPaletteOpen"
+                        >
                             <SelectTrigger id="desk-screen-type"
                                 ><SelectValue
                             /></SelectTrigger>
@@ -833,7 +844,11 @@ function finish() {
                 aria-live="polite"
             >
                 <h2>{{ t('desk.mirror') }}</h2>
-                <DeskMirror v-if="mirror" :view="mirror" />
+                <DeskMirror
+                    v-if="mirror && state"
+                    :view="mirror"
+                    :session-id="state.session.public_id"
+                />
                 <p
                     v-else
                     class="rounded-[var(--tds-radius-panel)] border bg-background p-6"

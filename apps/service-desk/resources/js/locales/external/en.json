@@ -37,5 +37,6 @@
     "mode": {
         "iframe": "Embedded form",
         "top_level": "Full-page form"
-    }
+    },
+    "visitorReturnRequested": "You’ve requested to return to Service Desk. Please wait."
 }

@@ -8,6 +8,7 @@ use App\ServiceDesk\Devices;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Integration\FileBackedSqliteTestCase;
 
 final class ExternalHistoryTest extends FileBackedSqliteTestCase
@@ -193,7 +194,21 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
             ->assertConflict()
             ->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED');
         $this->patchJson($path . '/sample-app', ['view_only' => true])->assertUnprocessable();
-        $this->patchJson($path . '/sample-app', ['status' => 'blocked'])->assertStatus(303);
+        $appId = DB::table('external_apps')->where('key', 'sample-app')->value('public_id');
+        self::assertTrue(Str::isUlid($appId));
+        $this->patchJson($path . '/sample-app', [
+            'status' => 'blocked',
+            'note' => 'Fictional private configuration note',
+        ])->assertStatus(303);
+        self::assertSame($appId, DB::table('external_apps')->where('key', 'sample-app')->value('public_id'));
+        $audit = DB::table('audit_events')->orderBy('id')->get();
+        self::assertSame(['external_app.create', 'external_app.update'], $audit->pluck('action')->all());
+        foreach ($audit as $event) {
+            self::assertSame('external_app', $event->subject_type);
+            self::assertSame($appId, $event->subject_public_id);
+            self::assertSame('{}', $event->changes);
+            self::assertNull($event->reason);
+        }
 
         $this->appRow('chmeetings-test', null, null, 'blocked');
         $live = $path . '/chmeetings-test';
@@ -267,7 +282,8 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
             static fn(Assert $page) => $page
                 ->component('History/Index')
                 ->where('total', 1)
-                ->where('items.0.public_id', $foreign),
+                ->where('items.0.public_id', $foreign)
+                ->where('workstations.0.name', 'Fictional counter'),
         );
         $this->getJson($path . '/' . $id . '?sort=unknown')->assertNotFound();
         $this->getJson($path . '/' . $id . '/draft')->assertNotFound();
@@ -308,6 +324,64 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
         $this->get(self::ROOT . '/dashboard')->assertInertia(static fn(Assert $page) => $page->component('Console'));
     }
 
+    #[TestWith(['end', 'session.ended', 'ended'])]
+    #[TestWith(['reset', 'workstation.reset', 'reset'])]
+    #[TestWith(['takeover', 'session.takeover', 'takeover'])]
+    public function test_closure_reasons_are_readable_only_in_authorized_timeline_and_keep_audit_codes(
+        string $action,
+        string $event,
+        string $closure,
+    ): void {
+        $employee = User::factory()->create();
+        $admin = User::factory()->create(['role' => StaffRole::Admin]);
+        $this->actingAs($employee)->withCredentials();
+        $id = $this->start(self::STATION, pair: true);
+        $session = self::ROOT . '/console/sessions/' . $id;
+        $url = $action === 'end'
+            ? $session . '/end'
+            : self::ROOT . '/console/workstations/' . self::STATION . '/' . $action;
+        $query = '?filter[type]=' . $event;
+        $reason = 'Sample intervention for protected history';
+        $expected = $action === 'end'
+            ? ['expected_revision' => 1]
+            : ['expected_generation' => 1, 'expected_revision' => 1];
+        $this
+            ->actingAs($admin)
+            ->postJson($url, $expected + ['reason' => str_repeat('样', 501)])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('reason');
+        $this->postJson($url, $expected + ['reason' => null])->assertUnprocessable();
+        $this->postJson($url, $expected + ['reason' => $reason])->assertStatus($action === 'takeover' ? 201 : 200);
+        $this
+            ->getJson($session . '/state')
+            ->assertOk()
+            ->assertJsonPath('session.end_reason', $closure)
+            ->assertDontSee($reason);
+        foreach ([$admin, $employee] as $staff) {
+            $this
+                ->actingAs($staff)
+                ->get($session . $query)
+                ->assertInertia(
+                    static fn(Assert $p) => $p
+                        ->where('timeline.total', 1)
+                        ->where('timeline.items.0.data.reason', $reason)
+                        ->where('timeline.items.0.data.reason_code', 'admin_intervention'),
+                );
+        }
+        $this
+            ->actingAs(User::factory()->create())
+            ->getJson($session . $query)
+            ->assertNotFound()
+            ->assertDontSee($reason);
+        $this
+            ->getJson(self::ROOT . '/kiosk/state')
+            ->assertOk()
+            ->assertDontSee($reason);
+        $auditAction = $action === 'end' ? 'session.end' : $event;
+        self::assertDatabaseHas('audit_events', ['action' => $auditAction, 'reason' => 'admin_intervention']);
+        self::assertStringNotContainsString($reason, DB::table('audit_events')->get()->toJson());
+    }
+
     private function start(string $station, bool $pair = false): string
     {
         $row = [
@@ -346,6 +420,7 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
     {
         DB::table('external_apps')->insert([
             'key' => $key,
+            'public_id' => strtoupper((string) Str::ulid()),
             'name_zh' => '虚构表单',
             'name_en' => 'Fictional form',
             'url' => $url,

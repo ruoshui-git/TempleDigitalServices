@@ -21,6 +21,7 @@ import {
     deskActionKey,
     DeskRequestError,
     deskRequest,
+    kioskDocumentUrl,
 } from '@/lib/desk';
 import type {
     ExternalLaunch,
@@ -473,7 +474,7 @@ onBeforeUnmount(() => {
         product-english="Service Desk"
     >
         <template #status>
-            <span v-if="status !== 'ready'">{{
+            <span v-if="status === 'unpaired' || status === 'checking'">{{
                 t('desk.connection.' + status)
             }}</span>
             <Button
@@ -490,11 +491,11 @@ onBeforeUnmount(() => {
 
         <div
             v-if="status === 'blank'"
-            class="fixed inset-0 z-50 bg-background"
+            class="fixed inset-0 z-50 grid place-items-center bg-background p-6 text-center"
             data-testid="heartbeat-blank"
             role="status"
         >
-            <span class="sr-only">{{ t('desk.connection.blank') }}</span>
+            <p>{{ t('desk.connection.blank') }}</p>
         </div>
         <div
             v-else
@@ -554,7 +555,7 @@ onBeforeUnmount(() => {
                     <KioskFile
                         v-if="file"
                         :asset="file"
-                        :generation="state.generation"
+                        :url="kioskDocumentUrl(file, state.generation)"
                         :title="t('desk.screens.document')"
                     />
                     <form

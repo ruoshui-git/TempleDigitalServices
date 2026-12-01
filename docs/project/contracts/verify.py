@@ -375,7 +375,18 @@ def service_desk(db):
         VALUES (?,1,'collecting',1,?)"""
     sql(db, insert_registration, (uid(1), TS))
     sql(db, insert_registration, (uid(2), TS), error="UNIQUE constraint failed")
-    sql(db, """INSERT INTO external_apps VALUES ('chmeetings-test','演示','Sample',NULL,NULL,'iframe','blocked',NULL)""")
+    sql(db, "UPDATE registrations SET cancel_reason=? WHERE public_id=?", ("样" * 500, uid(1)))
+    sql(db, "UPDATE registrations SET cancel_reason=? WHERE public_id=?", ("样" * 501, uid(1)),
+        error="CHECK constraint failed")
+    sql(db, "UPDATE registrations SET cancel_reason=NULL WHERE public_id=?", (uid(1),))
+    insert_external = """INSERT INTO external_apps (key,name_zh,name_en,mode,status,public_id)
+        VALUES (?,'演示','Sample','iframe','blocked',?)"""
+    sql(db, insert_external, ("chmeetings-test", uid(1)))
+    sql(db, insert_external, ("sample", uid(1)), error="UNIQUE constraint failed")
+    sql(db, insert_external, ("sample", None), error="NOT NULL constraint failed")
+    sql(db, insert_external, ("sample", "8" + uid(1)[1:]), error="CHECK constraint failed")
+    sql(db, insert_external, ("sample", uid(1)[:-1] + "I"), error="CHECK constraint failed")
+    sql(db, insert_external, ("sample", uid(2)))
     sql(db, """UPDATE external_apps SET url='https://example.invalid/',origin='https://example.invalid'""",
         error="CHECK constraint failed")
 

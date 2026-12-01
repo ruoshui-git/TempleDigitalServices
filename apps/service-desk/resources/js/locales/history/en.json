@@ -9,7 +9,6 @@
     "noSessions": "No sessions match these filters.",
     "noEvents": "No events match these filters.",
     "sessionId": "Session ID",
-    "workstationId": "Workstation ID",
     "employeeId": "Employee ID",
     "sessionStatus": "Session status",
     "started": "Started",
@@ -17,7 +16,8 @@
     "endReason": "End reason",
     "endReasons": {
         "ended": "Session ended",
-        "reset": "Workstation reset"
+        "reset": "Workstation reset",
+        "takeover": "Session taken over"
     },
     "from": "Started from (UTC)",
     "to": "Started through (UTC)",
@@ -95,7 +95,8 @@
     "events": {
         "session": {
             "started": "Session started",
-            "ended": "Session ended"
+            "ended": "Session ended",
+            "takeover": "Session taken over"
         },
         "workstation": {
             "reset": "Workstation reset"
@@ -114,5 +115,6 @@
             "return_requested": "Visitor requested return",
             "completed": "Mock form completion recorded"
         }
-    }
+    },
+    "reason": "Reason"
 }

@@ -4,6 +4,7 @@ use App\Models\User;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Tests\Integration\FileBackedSqliteTestCase;
 
 uses(FileBackedSqliteTestCase::class);
@@ -63,4 +64,45 @@ it('rolls back failed domain migration steps and succeeds on retry', function ()
     DB::statement('ALTER TABLE session_events_fixture RENAME TO session_events');
     $migration->down();
     expect(Schema::hasTable('workstations'))->toBeFalse()->and(Schema::hasTable('signatures'))->toBeFalse();
+});
+
+it('backfills unique public ULIDs for v1.2 external apps without changing configuration', function (): void {
+    $migration = require database_path('migrations/2026_12_02_000004_add_phase_b_service_desk_contracts.php');
+    $migration->down();
+    expect(Schema::hasColumn('registrations', 'cancel_reason'))->toBeFalse();
+    $fixture = [
+        'key' => 'sample-app',
+        'name_zh' => '演示',
+        'name_en' => 'Sample',
+        'url' => 'https://example.test/mock',
+        'origin' => 'https://example.test',
+        'mode' => 'top_level',
+        'status' => 'active',
+        'note' => 'Sample note',
+    ];
+    $live = [
+        ...$fixture,
+        'key' => 'chmeetings-test',
+        'mode' => 'iframe',
+        'status' => 'blocked',
+        'url' => null,
+        'origin' => null,
+    ];
+    DB::table('external_apps')->insert([$fixture, $live]);
+
+    $migration->up();
+    $ids = [];
+    foreach ([$fixture, $live] as $expected) {
+        $actual = (array) DB::table('external_apps')->where('key', $expected['key'])->first();
+        $ids[] = $actual['public_id'];
+        expect(array_diff_assoc($expected, $actual))->toBeEmpty();
+    }
+    expect($ids)->toHaveCount(2)->and(array_unique($ids))->toHaveCount(2);
+    foreach ($ids as $id) {
+        expect(Str::isUlid($id))->toBeTrue()->and($id)->toBe(strtoupper($id));
+    }
+    expect(Schema::hasColumn('registrations', 'cancel_reason'))
+        ->toBeTrue()
+        ->and(DB::select('PRAGMA foreign_key_check'))
+        ->toBe([]);
 });

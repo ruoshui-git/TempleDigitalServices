@@ -27,16 +27,16 @@ final class ExternalSettingsController
 
     public function create(Request $request): RedirectResponse
     {
-        DeskStaff::admin($request);
+        $actor = DeskStaff::admin($request);
 
-        return self::save($request, static fn() => ExternalSettings::create(DeskJson::read($request)));
+        return self::save($request, static fn() => ExternalSettings::create($actor, DeskJson::read($request)));
     }
 
     public function edit(Request $request, string $key): RedirectResponse
     {
-        DeskStaff::admin($request);
+        $actor = DeskStaff::admin($request);
 
-        return self::save($request, static fn() => ExternalSettings::edit($key, DeskJson::read($request)));
+        return self::save($request, static fn() => ExternalSettings::edit($actor, $key, DeskJson::read($request)));
     }
 
     /** @param Closure(): void $write */

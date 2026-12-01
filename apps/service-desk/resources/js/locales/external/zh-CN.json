@@ -37,5 +37,6 @@
     "mode": {
         "iframe": "嵌入显示",
         "top_level": "整页显示"
-    }
+    },
+    "visitorReturnRequested": "您已请求返回服务台，请稍候。"
 }

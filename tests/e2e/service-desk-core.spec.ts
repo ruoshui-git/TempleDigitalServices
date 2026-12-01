@@ -1,4 +1,7 @@
+import { mkdir } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import axe from "axe-core";
 import type { KioskState, ManualAssetRef, Present, SessionState, Workstation } from "../../docs/project/contracts/contracts";
 import { serviceDesk } from "./origins";
 
@@ -8,6 +11,27 @@ test.use({
     ignoreDefaultArgs: ["--disable-back-forward-cache"],
   },
 });
+
+const evidence = fileURLToPath(new URL("../../artifacts/phase-b-fixes/service-desk/", import.meta.url));
+
+async function screenshot(page: Page, name: string) {
+  await mkdir(evidence, { recursive: true });
+  await page.screenshot({
+    path: `${evidence}${name}.png`,
+    animations: "disabled",
+    mask: [page.getByTestId("desk-pair-code")],
+  });
+}
+
+async function audit(page: Page) {
+  await page.evaluate(axe.source);
+  const violations = await page.evaluate(async () =>
+    (await window.axe.run()).violations
+      .filter(({ impact }) => impact === "serious" || impact === "critical")
+      .map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) })),
+  );
+  expect(violations).toEqual([]);
+}
 
 async function csrf(page: Page) {
   const token = await page.locator('meta[name="csrf-token"]').getAttribute("content");
@@ -40,7 +64,7 @@ test("pairs a visitor kiosk and isolates each live service session", async ({
   browser,
   page: consolePage,
 }, testInfo) => {
-  test.setTimeout(55_000);
+  test.setTimeout(90_000);
   const visitorContext = await browser.newContext({ ignoreHTTPSErrors: true });
   try {
     const kiosk = await visitorContext.newPage();
@@ -125,7 +149,17 @@ test("pairs a visitor kiosk and isolates each live service session", async ({
     expect(stale.status()).toBe(409);
     expect(await stale.json()).toEqual({ error: { code: "E-STALE-SCREEN", message: expect.any(String), snapshot: text } });
 
-    await consolePage.getByLabel("画面类型").click();
+    const palette = consolePage.getByLabel("画面类型");
+    await palette.press("Enter");
+    await expect(consolePage.locator("#app")).toHaveAttribute("inert", "");
+    await expect(consolePage.getByRole("option", { name: "文件", exact: true })).toBeVisible();
+    await expect(consolePage.getByRole("link", { name: "会话历史" })).toHaveCount(0);
+    await audit(consolePage);
+    await screenshot(consolePage, "zh-CN-console-screen-palette");
+    await consolePage.keyboard.press("Escape");
+    await expect(palette).toBeFocused();
+    await expect(consolePage.locator("#app")).not.toHaveAttribute("inert", "");
+    await palette.click();
     await consolePage.getByRole("option", { name: "文件", exact: true }).click();
     await consolePage.getByLabel("已批准的文件").click();
     const option = consolePage.getByRole("option", { name: /application\/pdf/ });
@@ -133,12 +167,58 @@ test("pairs a visitor kiosk and isolates each live service session", async ({
     expect(documentId).toBeTruthy();
     await option.click();
     await consolePage.getByRole("button", { name: "显示画面" }).click();
-    await expect(kiosk.getByLabel("文件第 1 页")).toBeVisible();
+    await expect(kiosk.getByTestId("document-pdf-page")).toBeVisible();
     const file = `${serviceDesk}/kiosk/documents/${documentId}/files/reviewed_pdf?generation=${text.generation}`;
     const granted = await kiosk.request.get(file, { headers: { Range: "bytes=0-3" } });
     expect(granted.status()).toBe(206);
     expect(await granted.text()).toBe("%PDF");
     await kiosk.screenshot({ path: testInfo.outputPath("kiosk-document.png") });
+    const manualViewer = kiosk.getByRole("region", { name: "文件阅读区" });
+    await expect(manualViewer.getByText("SAMPLE - Visitor information", { exact: false })).toBeAttached();
+    await screenshot(kiosk, "zh-CN-kiosk-manual-pdf");
+    await manualViewer.press("End");
+    await expect(manualViewer).toBeFocused();
+    await expect.poll(() => manualViewer.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+    const mirror = consolePage.getByRole("region", { name: "文件阅读区" });
+    await expect(mirror.getByTestId("document-pdf-page")).toBeVisible();
+    await expect(mirror.getByText("SAMPLE - Visitor information", { exact: false })).toBeAttached();
+    await expect(consolePage.locator("iframe, embed, object")).toHaveCount(0);
+    await screenshot(consolePage, "zh-CN-console-manual-pdf");
+    await audit(kiosk);
+    await audit(consolePage);
+    await kiosk.getByRole("button", { name: "English" }).click();
+    await expect(kiosk.getByRole("region", { name: "Document viewer" })).toBeVisible();
+    await audit(kiosk);
+    await consolePage.getByTestId("locale-toggle").click();
+    const englishPalette = consolePage.getByLabel("Screen type");
+    await englishPalette.press("Enter");
+    await expect(consolePage.getByRole("option", { name: "Document", exact: true })).toBeVisible();
+    await audit(consolePage);
+    await consolePage.keyboard.press("Escape");
+    await expect(englishPalette).toBeFocused();
+    await expect(consolePage.getByRole("region", { name: "Document viewer" })).toBeVisible();
+    await audit(consolePage);
+    await consolePage.getByTestId("locale-toggle").click();
+    await kiosk.getByRole("button", { name: "简体中文" }).click();
+
+    await kiosk.route("**/kiosk/documents/*/files/reviewed_pdf?*", (route) => route.fulfill({ status: 404 }));
+    await consolePage.getByLabel("画面类型").click();
+    await consolePage.getByRole("option", { name: "文件", exact: true }).click();
+    await consolePage.getByLabel("已批准的文件").click();
+    await consolePage.getByRole("option", { name: /application\/pdf/ }).click();
+    await consolePage.locator("#desk-heading-zh").fill("演示文件");
+    await consolePage.locator("#desk-heading-en").fill("Sample document");
+    await consolePage.getByRole("button", { name: "显示画面" }).click();
+    await expect(kiosk.getByRole("alert")).toHaveText("无法显示文件，请员工重新展示。（E-DOC-LOAD）");
+    await audit(kiosk);
+    await screenshot(kiosk, "zh-CN-kiosk-manual-pdf-error");
+    await kiosk.getByRole("button", { name: "English" }).click();
+    await expect(kiosk.getByRole("alert")).toHaveText("The document could not be displayed. Ask the employee to show it again. (E-DOC-LOAD)");
+    await audit(kiosk);
+    await kiosk.getByRole("button", { name: "简体中文" }).click();
+    await kiosk.unroute("**/kiosk/documents/*/files/reviewed_pdf?*");
+    await consolePage.getByRole("button", { name: "显示画面" }).click();
+    await expect(kiosk.getByTestId("document-pdf-page")).toBeVisible();
 
     await consolePage.getByRole("button", { name: "结束会话" }).click();
     await consolePage.getByRole("alertdialog").getByRole("button", { name: "确认" }).click();
@@ -150,16 +230,28 @@ test("pairs a visitor kiosk and isolates each live service session", async ({
     await consolePage.getByRole("button", { name: "开始会话" }).click();
     await consolePage.getByLabel("画面类型").click();
     await consolePage.getByRole("option", { name: "文字说明" }).click();
+    await consolePage.locator("#desk-heading-zh").fill("演示办理说明");
+    await consolePage.locator("#desk-heading-en").fill("Sample service instructions");
+    await consolePage.locator("#desk-body-zh").fill("请听从员工指引。");
+    await consolePage.locator("#desk-body-en").fill("Please follow the employee's directions.");
     await consolePage.getByRole("button", { name: "显示画面" }).click();
     const heading = kiosk.getByRole("heading", { name: "演示办理说明" });
     await expect(heading).toBeVisible();
     const started = Date.now();
     await kiosk.route("**/kiosk/state", (route) => route.abort("internetdisconnected"));
-    await expect(kiosk.getByTestId("heartbeat-blank")).toBeVisible({ timeout: 12_000 });
+    const reconnecting = kiosk.getByTestId("heartbeat-blank");
+    await expect(reconnecting).toHaveText("正在重新连接，请稍候。", { timeout: 12_000 });
     expect(Date.now() - started).toBeGreaterThan(8_500);
     await expect(heading).toHaveCount(0);
+    await audit(kiosk);
+    await screenshot(kiosk, "zh-CN-kiosk-reconnecting");
     await kiosk.unroute("**/kiosk/state");
     await expect(heading).toBeVisible({ timeout: 6_000 });
+    await kiosk.getByRole("button", { name: "English" }).click();
+    await kiosk.route("**/kiosk/state", (route) => route.abort("internetdisconnected"));
+    await expect(reconnecting).toHaveText("Reconnecting. Please wait.", { timeout: 12_000 });
+    await audit(kiosk);
+    await kiosk.unroute("**/kiosk/state");
     expect(violations).toEqual([]);
   } finally {
     await visitorContext.close();
@@ -269,7 +361,7 @@ test("clears visitor inputs and the PDF after reset, lower-generation re-pairing
         payload: { document_public_id: pdf.document_public_id, title: { zh: value, en: value } },
       });
       await expect(kiosk.getByRole("heading", { name: value })).toBeVisible();
-      await expect(kiosk.getByLabel("文件第 1 页")).toBeVisible();
+      await expect(kiosk.getByTestId("document-pdf-page")).toBeVisible();
       await kiosk.evaluate((input) => history.replaceState({ visitor: input }, ""), value);
       return state;
     };
