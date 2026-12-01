@@ -206,8 +206,8 @@ test("DEMO-1 rehearses the seeded Service Desk from external form to registratio
 
       await expect(heading(kiosk, "请阅读您的登记协议")).toBeVisible();
       const confirm = button(kiosk, "我已阅读协议");
-      await expect(confirm).toBeDisabled();
       for (let page = 1; page < document.pages; page += 1) {
+        await expect(confirm).toBeDisabled();
         await button(kiosk, "下一页").click();
       }
       await expect(kiosk.getByTestId("document-pdf-page")).toBeVisible();
