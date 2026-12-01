@@ -375,6 +375,11 @@ export type BatchDetail = BatchRow & {
     "edit" | "add" | "remove" | "move" | "prepare" | "reopen" | "submit" | "amend" | "handover"
   >;
 };
+/** v1.2 (D-016): batch.prepare result. `prepared_report` is the report revision allocated by THIS preparation; an idempotent replay returns the same revision (with `invalidated_at` set if the batch was reopened since), never a later re-preparation. `batch` is the current detail. */
+export type BatchPrepared = {
+  batch: BatchDetail;
+  prepared_report: ReportSummary;
+};
 export type ReportView = {
   manifest: Manifest;
   report: ReportSummary;

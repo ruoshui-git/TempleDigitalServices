@@ -1,4 +1,4 @@
-# CONTRACTS v1.1 — FROZEN (root sign-off 2026-12-01; v1.1 amendments D-015)
+# CONTRACTS v1.2 — FROZEN (root sign-off 2026-12-01; v1.1 D-015, v1.2 D-016)
 
 Implementation contract for M2 Check Collect (CC) and M3 Service Desk (SD). Architecture v0.3 §12 governs earlier architecture sections. The root resolutions and accepted CR decisions are incorporated below. Changes after sign-off require root approval.
 
@@ -148,7 +148,7 @@ Staff image multipart carries `image`, decimal `expected_revision` and optional 
 | POST /collector/batches/{id}/checks | W, C/A | AddCheck → J BatchDetail | — | STALE-REVISION, BATCH-FROZEN, TRANSITION |
 | DELETE /collector/batches/{id}/checks/{checkId} | W, C/A | RemoveCheck (JSON) → J BatchDetail | — | STALE-REVISION, BATCH-FROZEN, TRANSITION |
 | POST /collector/batches/{id}/checks/{checkId}/move | W, C/A | MoveCheck → J {source: BatchDetail, destination: BatchDetail} | — | STALE-REVISION, BATCH-FROZEN, TRANSITION |
-| POST /collector/batches/{id}/prepare | W, C/A | Expected → J BatchDetail | batch.prepare | STALE-REVISION, TRANSITION, IDEMP-PENDING, IDEMP-MISMATCH |
+| POST /collector/batches/{id}/prepare | W, C/A | Expected → J BatchPrepared (v1.2) | batch.prepare | STALE-REVISION, TRANSITION, IDEMP-PENDING, IDEMP-MISMATCH |
 | POST /collector/batches/{id}/reopen | W, C/A | Expected & Reason → J BatchDetail | — | STALE-REVISION, TRANSITION |
 | POST /collector/batches/{id}/submit | W, C/A | InitialSubmit → J ReportView | batch.submit | STALE-REVISION, REPORT-REVISION, TRANSITION, IDEMP-PENDING, IDEMP-MISMATCH |
 | POST /collector/batches/{id}/reports/{revision}/handover | W, C only | HandoverInput → 201 J ReportView | batch.handover | REPORT-REVISION, TRANSITION, IDEMP-PENDING, IDEMP-MISMATCH |

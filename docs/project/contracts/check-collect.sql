@@ -173,7 +173,7 @@ CREATE TABLE check_events (
     seq INTEGER NOT NULL CHECK (seq >= 1),
     audit_event_id INTEGER NOT NULL UNIQUE REFERENCES audit_events(id) ON DELETE RESTRICT,
     reason TEXT,
-    affected_fields TEXT CHECK (json_valid(affected_fields)),
+    affected_fields TEXT CHECK (affected_fields IS NULL OR json_valid(affected_fields)),
     PRIMARY KEY (check_id, seq)
 );
 
