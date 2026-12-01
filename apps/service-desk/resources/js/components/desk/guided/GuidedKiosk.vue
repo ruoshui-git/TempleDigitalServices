@@ -266,7 +266,9 @@ onBeforeUnmount(() => {
                 {{ t('guided.reviewInstruction') }}
             </p>
             <Button
-                :disabled="busy || lastPage !== screen.payload.document.pages"
+                :disabled="lastPage !== screen.payload.document.pages"
+                :aria-disabled="busy || undefined"
+                class="aria-disabled:opacity-50"
                 @click="acknowledge"
                 >{{ t('guided.acknowledge') }}</Button
             >

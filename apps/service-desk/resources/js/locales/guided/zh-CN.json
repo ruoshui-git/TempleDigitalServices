@@ -15,7 +15,7 @@
     "presentAgreement": "向访客展示协议",
     "reviewAgreement": "请阅读您的登记协议",
     "acknowledge": "我已阅读协议",
-    "reviewInstruction": "请滚动至最后一页的底部，再继续办理。",
+    "reviewInstruction": "请阅读至最后一页，然后选择“我已阅读协议”。",
     "page": "第 {number} 页 / 共 {total} 页",
     "previousPage": "上一页",
     "nextPage": "下一页",

@@ -26,7 +26,11 @@ final readonly class MemberDraftController
         MemberHttp::emptyBody($request);
         $result = $this->workflow->start($slug, MemberRequest::locale($request));
 
-        return response()->json($result['draft'], 201)->withCookie(MemberHttp::cookie($request, $result['credential']));
+        return MemberHttp::draftResponse(
+            $result['draft'],
+            $result['credential']->expiresAt,
+            201,
+        )->withCookie(MemberHttp::cookie($request, $result['credential']));
     }
 
     public function replacement(Request $request, string $id): JsonResponse
@@ -35,16 +39,18 @@ final readonly class MemberDraftController
         MemberHttp::emptyBody($request);
         $result = $this->workflow->startReplacement($token, $id, MemberRequest::locale($request));
 
-        return response()->json($result['draft'], 201)->withCookie(MemberHttp::cookie($request, $result['credential']));
+        return MemberHttp::draftResponse(
+            $result['draft'],
+            $result['credential']->expiresAt,
+            201,
+        )->withCookie(MemberHttp::cookie($request, $result['credential']));
     }
 
     public function show(Request $request, string $id): JsonResponse
     {
-        return response()->json($this->workflow->draft(
-            MemberHttp::token($request),
-            $id,
-            MemberRequest::locale($request),
-        ));
+        $result = $this->workflow->draft(MemberHttp::token($request), $id, MemberRequest::locale($request));
+
+        return MemberHttp::draftResponse($result['draft'], $result['expires_at']);
     }
 
     public function edit(Request $request, string $id): JsonResponse

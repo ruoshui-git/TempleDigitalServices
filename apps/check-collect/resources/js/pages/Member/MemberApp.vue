@@ -14,13 +14,19 @@ import { Spinner } from '@/components/ui/spinner';
 import { registrationReference } from '@/lib/registration-reference';
 import MemberNotice from './MemberNotice.vue';
 import MemberWizard from './MemberWizard.vue';
-import { draftPath, MemberError, memberJson, redeemLink } from './memberApi';
-import type { MemberDraft, MemberPage } from './memberApi';
+import {
+    draftPath,
+    MemberError,
+    openMemberDraft,
+    redeemLink,
+} from './memberApi';
+import type { MemberDraft, MemberPage, OpenedDraft } from './memberApi';
 
 const props = defineProps<{ page: MemberPage }>();
 const { t, locale } = useI18n();
 const main = useTemplateRef('main');
 const draft = shallowRef<MemberDraft>();
+const draftExpiresAt = ref<number | null>(null);
 const editing = ref(false);
 const busy = ref(false);
 const errorCode = ref('');
@@ -46,12 +52,13 @@ watch(editing, async () => {
     window.scrollTo(0, 0);
 });
 
-function resume(value: MemberDraft) {
-    draft.value = value;
+function resume(opened: OpenedDraft) {
+    draft.value = opened.draft;
+    draftExpiresAt.value = opened.expiresAt;
     editing.value = true;
     if (page.screen === 'landing')
         history.replaceState(
-            { memberDraft: value.public_id },
+            { memberDraft: opened.draft.public_id },
             '',
             location.href,
         );
@@ -78,18 +85,12 @@ function openDraft() {
             return;
         }
         if (page.screen === 'landing') {
-            resume(
-                await memberJson<MemberDraft>(
-                    `/s/${page.slug}/drafts`,
-                    'POST',
-                    {},
-                ),
-            );
+            resume(await openMemberDraft(`/s/${page.slug}/drafts`, 'POST'));
         } else if (page.screen === 'fix') {
             resume(
                 page.kind === 'replacement'
-                    ? await memberJson<MemberDraft>(page.start_url, 'POST', {})
-                    : await memberJson<MemberDraft>(page.draft_url, 'GET'),
+                    ? await openMemberDraft(page.start_url, 'POST')
+                    : await openMemberDraft(page.draft_url, 'GET'),
             );
         }
     });
@@ -113,7 +114,7 @@ onMounted(() => {
         ) {
             void action(async () => {
                 try {
-                    resume(await memberJson<MemberDraft>(draftPath(id), 'GET'));
+                    resume(await openMemberDraft(draftPath(id), 'GET'));
                 } catch (error) {
                     if (
                         error instanceof MemberError &&
@@ -167,6 +168,8 @@ onMounted(() => {
             <MemberWizard
                 v-if="editing && draft"
                 :initial-draft="draft"
+                :expires-at="draftExpiresAt"
+                :collector-link="page.screen === 'fix'"
                 :correction="
                     page.screen === 'fix' && page.kind === 'correction'
                 "

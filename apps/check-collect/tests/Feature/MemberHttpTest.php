@@ -25,6 +25,7 @@ use Tests\Integration\FileBackedSqliteTestCase;
 final class MemberHttpTest extends FileBackedSqliteTestCase
 {
     private const string ORIGIN = 'https://localhost';
+    private const string DRAFT_EXPIRY = 'X-TDS-Draft-Expires-At';
     private const array WRITE = ['HTTP_ORIGIN' => self::ORIGIN, 'HTTP_X_TDS_CLIENT' => '1'];
 
     private Location $location;
@@ -113,12 +114,13 @@ final class MemberHttpTest extends FileBackedSqliteTestCase
         self::assertTrue($cookie->isHttpOnly());
         self::assertFalse($cookie->isSecure());
         self::assertCount(1, $started->headers->getCookies());
-        $this
-            ->requestJson('GET', '/s/drafts/' . $started->json('public_id'), token: $cookie->getValue(), headers: [
-                'HTTP_ACCEPT_LANGUAGE' => 'en',
-            ])
-            ->assertOk()
-            ->assertJsonPath('locale', 'en');
+        $expiry = gmdate(DATE_ATOM, $cookie->getExpiresTime());
+        $started->assertHeader(self::DRAFT_EXPIRY, $expiry);
+        $draftPath = '/s/drafts/' . $started->json('public_id');
+        $this->requestJson('GET', $draftPath, token: $cookie->getValue(), headers: [
+            'HTTP_ACCEPT_LANGUAGE' => 'en',
+        ])->assertOk()->assertHeader(self::DRAFT_EXPIRY, $expiry)->assertJsonPath('locale', 'en');
+        $this->requestJson('GET', $draftPath)->assertNotFound()->assertHeaderMissing(self::DRAFT_EXPIRY);
     }
 
     public function test_demo_http_keeps_staff_login_on_https(): void
@@ -137,7 +139,11 @@ final class MemberHttpTest extends FileBackedSqliteTestCase
         $this->withoutMiddleware(ValidatePostSize::class);
         [$path, $token] = $this->start();
         [$otherPath, $otherToken] = $this->start();
-        $this->requestJson('GET', $path, token: $otherToken)->assertNotFound()->assertJsonPath('error.code', 'E-SCOPE');
+        $this
+            ->requestJson('GET', $path, token: $otherToken)
+            ->assertNotFound()
+            ->assertHeaderMissing(self::DRAFT_EXPIRY)
+            ->assertJsonPath('error.code', 'E-SCOPE');
         $this->requestJson('PATCH', $otherPath, '{}', $token)->assertNotFound();
         $this
             ->requestJson('POST', $path . '/review', ['expected_revision' => 1], $token)
@@ -346,7 +352,12 @@ final class MemberHttpTest extends FileBackedSqliteTestCase
                 'draft_url' => $path,
                 'affected_fields' => ['amount'],
             ]);
-        $draft = $this->requestJson('GET', $path, token: $cookie)->assertOk()->assertJsonPath('check_version', 2);
+        $correctionGrant = MemberGrant::query()->where('token_hash', hash('sha256', $cookie))->sole();
+        $draft = $this
+            ->requestJson('GET', $path, token: $cookie)
+            ->assertOk()
+            ->assertHeader(self::DRAFT_EXPIRY, str_replace(' ', 'T', $correctionGrant->expires_at) . '+00:00')
+            ->assertJsonPath('check_version', 2);
         $edit = $this->requestJson(
             'PATCH',
             $path,
@@ -402,7 +413,10 @@ final class MemberHttpTest extends FileBackedSqliteTestCase
         $this->requestJson('GET', '/s/fix', token: $replacementToken)->assertNotFound();
         $this->requestJson('GET', '/s/fix', token: basename($link))->assertNotFound();
 
-        $successorToken = $result->getCookie(MemberHttp::COOKIE, false)->getValue();
+        $successorCookie = $result->getCookie(MemberHttp::COOKIE, false);
+        $successorToken = $successorCookie->getValue();
+        $expiry = gmdate(DATE_ATOM, $successorCookie->getExpiresTime());
+        $result->assertHeader(self::DRAFT_EXPIRY, $expiry);
         self::assertNotSame($replacementToken, $successorToken);
         $this->assertDatabaseHas('member_grants', [
             'token_hash' => hash('sha256', $successorToken),
@@ -418,7 +432,10 @@ final class MemberHttpTest extends FileBackedSqliteTestCase
                 'kind' => 'replacement_resume',
                 'draft_url' => $successorPath,
             ]);
-        $this->requestJson('GET', $successorPath, token: $successorToken)->assertOk();
+        $this
+            ->requestJson('GET', $successorPath, token: $successorToken)
+            ->assertOk()
+            ->assertHeader(self::DRAFT_EXPIRY, $expiry);
         $this->requestJson('GET', $path, token: $successorToken)->assertNotFound();
         $this->travel(25)->hours();
         $this->requestJson('GET', '/s/fix', token: $successorToken)->assertNotFound();
@@ -459,7 +476,7 @@ final class MemberHttpTest extends FileBackedSqliteTestCase
             'REMOTE_ADDR' => '192.0.2.25',
         ])->assertTooManyRequests()->assertJsonPath('error.code', 'E-RATE');
         $this->travel(25)->hours();
-        $this->requestJson('GET', $draft, token: $token)->assertNotFound();
+        $this->requestJson('GET', $draft, token: $token)->assertNotFound()->assertHeaderMissing(self::DRAFT_EXPIRY);
     }
 
     /** @return array{string, string} */

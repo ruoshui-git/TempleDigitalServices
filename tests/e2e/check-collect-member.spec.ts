@@ -10,6 +10,7 @@ const evidence = fileURLToPath(new URL("../../artifacts/phase-b-fixes/check-coll
 const fixtures = fileURLToPath(new URL("../../artifacts/phase-b/cc-member/fixtures/", import.meta.url));
 const write = { Origin: memberHttp, "X-TDS-Client": "1", Accept: "application/json" };
 const cookieName = "tds_cc_member";
+const draftExpiryHeader = "x-tds-draft-expires-at";
 let fixtureEnv: NodeJS.ProcessEnv;
 let landing: string;
 
@@ -389,11 +390,18 @@ for (const { name, language } of [
       await page.reload();
       await step(page, labels.link);
       const redemption = responseFor(page, "POST", "/c/redeem");
+      const correctionDraft = responseFor(page, "GET", `/drafts/${draft.public_id}`);
       await page.getByRole("button", { name: labels.next }).click();
       expect((await redemption).status()).toBe(303);
       await expect(page).toHaveURL(`${memberHttp}/s/fix`);
       await step(page, labels.details);
       await expect(page.getByText(labels.correction, { exact: true })).toBeVisible();
+      const correctionExpiry = Date.parse((await (await correctionDraft).headerValue(draftExpiryHeader)) ?? "");
+      await page.clock.setFixedTime(new Date(correctionExpiry - 10 * 60 * 1000));
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await expect(page.getByRole("status").filter({ hasText: language === "en" ? "ask your collector for a new link" : "请联系收集员获取新链接" })).toBeVisible();
+      await page.clock.setFixedTime(new Date());
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
       await axe(page, `${name} correction`);
       if (language === "zh") await evidencePhoto(page, "iphone14-zh-correction");
       await page.getByRole("link", { name: labels.correctionAmount }).click();
@@ -460,6 +468,39 @@ for (const { name, language } of [
     }
   });
 }
+
+test("a resumed draft warns before expiry and offers QR recovery without moving focus", async ({ page }) => {
+  await page.clock.install();
+  await page.goto(landing);
+  const started = responseFor(page, "POST", "/drafts");
+  await page.getByRole("button", { name: copy.zh.start }).click();
+  const draft = await started;
+  expect(draft.status()).toBe(201);
+  const expiry = Date.parse((await draft.headerValue(draftExpiryHeader)) ?? "");
+  expect(expiry).toBeGreaterThan(Date.now());
+  const id = (await draft.json()).public_id;
+
+  await page.clock.fastForward(expiry - Date.now() - 16 * 60 * 1000);
+  const resumed = responseFor(page, "GET", `/drafts/${id}`);
+  await page.reload();
+  expect(Date.parse((await (await resumed).headerValue(draftExpiryHeader)) ?? "")).toBe(expiry);
+  await step(page, copy.zh.details);
+  const notice = page.getByRole("status").filter({ hasText: "重新扫描登记二维码" });
+  await expect(notice).toHaveCount(0);
+  const name = page.locator("#member_name");
+  await name.fill("Fictional member");
+
+  await page.clock.fastForward(2 * 60 * 1000);
+  await expect(notice).toContainText("您的草稿将于");
+  await expect(name).toBeFocused();
+  await page.getByRole("button", { name: "Switch to English" }).click();
+  const englishNotice = page.getByRole("status").filter({ hasText: "scan the registration QR code" });
+  await expect(englishNotice).toContainText("Your draft will expire at");
+  await axe(page, "draft expiry warning");
+  await page.clock.fastForward(15 * 60 * 1000);
+  await expect(englishNotice).toContainText("Your draft has expired.");
+  await expect(name).toHaveValue("Fictional member");
+});
 
 test("1280 × 800 desktop QR landing uses the Chinese member layout", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });

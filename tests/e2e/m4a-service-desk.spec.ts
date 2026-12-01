@@ -211,8 +211,15 @@ test("DEMO-1 rehearses the seeded Service Desk from external form to registratio
         await button(kiosk, "下一页").click();
       }
       await expect(kiosk.getByTestId("document-pdf-page")).toBeVisible();
-      await kiosk.getByRole("region", { name: "登记协议文件" }).press("End");
+      await expect(kiosk.getByRole("region", { name: "登记协议文件" }))
+        .toHaveAccessibleDescription(`第 ${document.pages} 页 / 共 ${document.pages} 页`);
       await expect(confirm).toBeEnabled();
+      if (document.pages > 1) {
+        await button(kiosk, "上一页").click();
+        await expect(confirm).toBeDisabled();
+        await button(kiosk, "下一页").click();
+        await expect(confirm).toBeEnabled();
+      }
       await confirm.click();
 
       await expect(heading(kiosk, "请签署您的登记协议")).toBeVisible();
