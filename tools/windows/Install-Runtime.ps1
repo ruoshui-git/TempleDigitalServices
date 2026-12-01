@@ -56,6 +56,9 @@ try {
         'variables_order=EGPCS'
         'date.timezone=UTC'
         'memory_limit=512M'
+        # Native Windows OPcache can fail when independent runtimes map its
+        # shared opcode handlers at different addresses under ASLR.
+        'opcache.enable=0'
         $extensions | ForEach-Object { "extension=$_" }
     )
     Write-TdsAtomicText $paths.Ini ($ini -join "`n")

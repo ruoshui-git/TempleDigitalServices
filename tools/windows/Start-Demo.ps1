@@ -142,9 +142,9 @@ try {
         }
         foreach ($server in $servers) {
             Start-TdsServer $paths $server.App $server.Config $server.Environment
-        }
-        foreach ($app in $paths.Apps) {
-            Wait-TdsHealth $paths $app "https://127.0.0.1:$($ports[$app].Https)"
+            # The apps share local TLS storage. Let the first site finish
+            # certificate issuance before the second tries to lock the same file.
+            Wait-TdsHealth $paths $server.App "https://127.0.0.1:$($ports[$server.App].Https)"
         }
         $launcher = Write-TdsLauncher $paths $links $network $ports
     } catch {
