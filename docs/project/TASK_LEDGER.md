@@ -38,7 +38,8 @@ Phase B worker integration details from `integration/phase-b`
 
 | Slice | Worker | Delegate task | Branch / revision | Integration |
 |---|---|---|---|---|
-| CC member | codex_ws1 | `delegate-task:ca0bd25c-cdda-4245-84eb-bacbe2b760fa` | Pending | Running |
-| CC collector | codex_ws2 | `delegate-task:2f6014c8-1b76-4e4a-9bf0-2ed7019642bf` | `t3/f0ca05d1` @ `950c03e` | Ready for integration. Worker verified 145 Pest tests, 3 Playwright tests and 16 axe scans. |
+| CC member | codex_ws1 | `delegate-task:ca0bd25c-cdda-4245-84eb-bacbe2b760fa` | `t3/051c99a8` @ `2dce5b3` | Integrated. Worker verified 142 Pest and 6 Playwright tests. Replacement reload contract issue pending. |
+| CC collector | codex_ws2 | `delegate-task:2f6014c8-1b76-4e4a-9bf0-2ed7019642bf` | `t3/f0ca05d1` @ `950c03e` | Integrated. Worker verified 145 Pest tests, 3 Playwright tests and 16 axe scans. |
 | CC batches and secretary | codex_ws3 | `delegate-task:74ec1f41-0bc6-4b5c-bcd9-cb7acbb7b0b7` | Pending | Running |
 | SD guided registration and signing | codex_ws2 | `delegate-task:2e11c03b-0518-4d97-8c4d-7ce912cdba4f` | Pending | Running |
+| SD external apps, history and mirror | codex_ws1 | `delegate-task:f06b7b79-a845-4046-ae12-593b6ec54958` | Pending | Running |

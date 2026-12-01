@@ -72,6 +72,7 @@ start() {
         if [[ -n "$http_port" ]]; then
             export TDS_HTTP_SITES="http://$TDS_BIND_ADDRESSES:$http_port"
             export TDS_MEMBER_ORIGINS="${TDS_MEMBER_ORIGINS:-$TDS_HTTP_SITES,$TDS_HTTPS_ORIGIN}"
+            export PHP_INI_SCAN_DIR="$PWD/config"
         fi
         if [[ "$mode" == smoke ]]; then
             export APP_ENV=local APP_DEBUG=false APP_DEMO=true

@@ -62,9 +62,14 @@ try {
             TDS_SMOKE_ARTIFACTS = $ArtifactDirectory
             TDS_DEMO_PASSWORD = Get-SmokePassword $paths 'service-desk'
             TDS_CC_DEMO_PASSWORD = Get-SmokePassword $paths 'check-collect'
+            TDS_MEMBER_E2E_PHP = $paths.Php
+            TDS_MEMBER_E2E_ENV_PATH = Join-Path $paths.Data 'check-collect'
+            TDS_MEMBER_E2E_DATABASE = Join-Path $paths.Data 'check-collect/demo.sqlite'
+            PHPRC = $paths.Ini
+            PHP_INI_SCAN_DIR = ''
         }
         Invoke-TdsNative 'npm.cmd' @('ci', '--include=dev') @{} $e2e
-        Invoke-TdsNative 'npx.cmd' @('playwright', 'install', 'chromium') @{} $e2e
+        Invoke-TdsNative 'npx.cmd' @('playwright', 'install', 'chromium', 'webkit') @{} $e2e
         try {
             Invoke-TdsNative 'npm.cmd' @('test', '--', '--reporter=list') $browser $e2e
         } catch {

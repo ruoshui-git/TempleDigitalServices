@@ -58,7 +58,7 @@ jobs:
             apps/check-collect/package-lock.json
             tests/e2e/package-lock.json
       - run: tools/dev/setup-wsl.sh
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps chromium webkit
         working-directory: tests/e2e
       - run: npm test
         working-directory: tests/e2e

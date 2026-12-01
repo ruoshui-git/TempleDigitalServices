@@ -105,6 +105,7 @@ try {
             $environment.APP_URL = "https://127.0.0.1:$($appPorts.Https)"
             $environment.LARAVEL_PDF_CHROME_BINARY = $chrome.Replace('\', '/')
             if ($app -eq 'check-collect') {
+                $environment.PHP_INI_SCAN_DIR = Join-Path (Get-TdsAppPath $paths $app) 'config'
                 $environment.TDS_MEMBER_ORIGINS = (@(Get-TdsOrigins $addresses 'http' $appPorts.Http) +
                     @(Get-TdsOrigins $addresses 'https' $appPorts.Https)) -join ','
             }

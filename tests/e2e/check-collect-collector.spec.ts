@@ -38,28 +38,9 @@ async function verifyCsp(page: Page, path: string) {
   expect(csp).toContain(`'nonce-${nonce}'`);
 }
 
-function axePath() {
-  if (process.env.TDS_AXE_SOURCE) return process.env.TDS_AXE_SOURCE;
-  try {
-    return createRequire(import.meta.url).resolve("axe-core/axe.min.js");
-  } catch {
-    return undefined;
-  }
-}
-
-const axeSource = axePath();
-
-test.beforeEach(() => {
-  if (!axeSource) {
-    test.info().annotations.push({
-      type: "axe",
-      description: "Set TDS_AXE_SOURCE to axe.min.js to run accessibility scans with these browser workflows.",
-    });
-  }
-});
+const axeSource = process.env.TDS_AXE_SOURCE ?? createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
 async function scan(page: Page, name: string) {
-  if (!axeSource) return;
   const hasAxe = await page.evaluate(() => "axe" in window);
   if (!hasAxe) {
     const source = await readFile(axeSource, "utf8");
@@ -91,7 +72,7 @@ async function scan(page: Page, name: string) {
 }
 
 async function login(page: Page, role: "admin" | "collector") {
-  const password = process.env.TDS_DEMO_PASSWORD;
+  const password = process.env.TDS_CC_DEMO_PASSWORD ?? process.env.TDS_DEMO_PASSWORD;
   if (!password) throw new Error("Missing disposable test credentials.");
   await verifyCsp(page, "/login");
   await page.locator("#email").fill(`${role}@cc.example.test`);

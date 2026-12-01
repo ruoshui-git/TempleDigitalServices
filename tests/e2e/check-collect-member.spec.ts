@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { devices, expect, test, webkit, type Page, type Response } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkCollect, memberHttp } from "./origins";
@@ -10,13 +11,15 @@ const app = fileURLToPath(new URL("../../apps/check-collect/", import.meta.url))
 const evidence = fileURLToPath(new URL("../../artifacts/phase-b/cc-member/", import.meta.url));
 const write = { Origin: memberHttp, "X-TDS-Client": "1", Accept: "application/json" };
 const cookieName = "tds_cc_member";
-const php = process.env.TDS_MEMBER_E2E_PHP ?? "php";
+const localPhp = join(homedir(), ".config", "herd-lite", "bin", "php");
+const php = process.env.TDS_MEMBER_E2E_PHP ?? (existsSync(localPhp) ? localPhp : "php");
 let database: string;
 let landing: string;
 
 function browserFixture<T>(...arguments_: string[]): T {
   const env = {
     ...process.env,
+    ...(process.env.TDS_MEMBER_E2E_ENV_PATH && { TDS_ENV_PATH: process.env.TDS_MEMBER_E2E_ENV_PATH }),
     APP_ENV: "testing",
     APP_DEBUG: "false",
     DB_CONNECTION: "sqlite",
