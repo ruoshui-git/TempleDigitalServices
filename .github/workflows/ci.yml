@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: Checks (${{ matrix.app }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [service-desk, check-collect]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.5'
+          extensions: sqlite3, pdo_sqlite, intl, gd, zip, mbstring, dom, xml, fileinfo, openssl, curl, sockets, pcntl
+          tools: composer:2.11.3
+          coverage: none
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: apps/${{ matrix.app }}/package-lock.json
+      - run: tools/dev/fetch-assets.sh fonts
+      - name: Install dependencies and build
+        working-directory: apps/${{ matrix.app }}
+        run: |
+          cp .env.example .env
+          composer install --no-interaction --prefer-dist
+          php artisan key:generate --force
+          npm ci
+          npm run build
+      - run: tools/dev/check.sh "${{ matrix.app }}"
+
+  smoke:
+    name: FrankenPHP and browser smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.5'
+          extensions: sqlite3, pdo_sqlite, intl, gd, zip, mbstring, dom, xml, fileinfo, openssl, curl, sockets, pcntl
+          coverage: none
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: |
+            apps/service-desk/package-lock.json
+            apps/check-collect/package-lock.json
+            tests/e2e/package-lock.json
+      - run: tools/dev/setup-wsl.sh
+      - run: npx playwright install --with-deps chromium
+        working-directory: tests/e2e
+      - run: npm test
+        working-directory: tests/e2e

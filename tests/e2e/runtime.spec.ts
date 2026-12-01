@@ -1,0 +1,196 @@
+import { expect, test, type Page } from "@playwright/test";
+import { mkdir } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { checkCollect, memberHttp, serviceDesk } from "./origins";
+
+const smokeEvidence = new URL("../../artifacts/smoke-c/", import.meta.url);
+
+async function postWithInertia(
+  page: Page,
+  origin: string,
+  path: string,
+  submit: () => Promise<void>,
+) {
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (res) => res.url() === `${origin}${path}` && res.request().method() === "POST",
+    ),
+    submit(),
+  ]);
+
+  expect([302, 303]).toContain(response.status());
+  const headers = await response.request().allHeaders();
+  expect(headers["x-inertia"]).toBe("true");
+  expect(Boolean(headers["x-csrf-token"])).toBe(true);
+  expect(Boolean(headers["x-xsrf-token"])).toBe(false);
+
+  return headers["x-csrf-token"];
+}
+
+async function logIn(page: Page, origin: string, email: string, password: string, appName: string) {
+  const login = await page.goto(`${origin}/login`);
+  expect(login?.ok()).toBe(true);
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+  const csp = login?.headers()["content-security-policy"];
+  const nonce = csp?.match(/'nonce-([^']+)'/)?.[1];
+  expect(Boolean(nonce)).toBe(true);
+  expect(csp).toContain("worker-src 'self' blob:");
+  const scriptSrc = csp?.split(";").find((directive) => directive.trim().startsWith("script-src "));
+  expect(scriptSrc).toContain("'nonce-");
+  expect(scriptSrc).not.toContain("'unsafe-inline'");
+  const script = page.locator('script[type="module"][src*="/build/"]').first();
+  expect(await script.evaluate((element: HTMLScriptElement) => Boolean(element.nonce))).toBe(true);
+  expect(
+    await script.evaluate(
+      (element: HTMLScriptElement, expected) => element.nonce === expected,
+      nonce,
+    ),
+  ).toBe(true);
+
+  await expect(page.locator("#email")).toBeVisible();
+  await page.screenshot({ path: fileURLToPath(new URL(`${appName}-login.png`, smokeEvidence)) });
+  await page.locator("#email").fill(email);
+  await page.locator("#password").fill(password);
+  const token = await postWithInertia(page, origin, "/login", () =>
+    page.locator('[data-test="login-button"]').click(),
+  );
+  await expect(page).toHaveURL(`${origin}/dashboard`);
+
+  return token;
+}
+
+async function confirmPassword(page: Page, origin: string, password: string) {
+  await page.goto(`${origin}/settings/security`);
+  await expect(page).toHaveURL(`${origin}/user/confirm-password`);
+  await page.locator("#password").fill(password);
+  await postWithInertia(page, origin, "/user/confirm-password", () =>
+    page.locator('[data-test="confirm-password-button"]').click(),
+  );
+  await expect(page).toHaveURL(`${origin}/settings/security`);
+}
+
+test("isolates staff sessions and CSRF on a shared browser under enforced CSP", async ({
+  context,
+  page: sd,
+}) => {
+  const cc = await context.newPage();
+  const password = process.env.TDS_DEMO_PASSWORD;
+  if (!password) throw new Error("Missing smoke-test password");
+
+  const failures: string[] = [];
+  for (const page of [sd, cc]) {
+    page.on("response", (response) => {
+      if (response.status() === 419) {
+        failures.push(new URL(response.url()).pathname);
+      }
+    });
+    page.on("console", (message) => {
+      if (message.type() === "error" && /content security policy/i.test(message.text())) {
+        failures.push("CSP violation");
+      }
+    });
+  }
+
+  await expect
+    .poll(async () => (await context.request.get(`${checkCollect}/up`)).status())
+    .toBe(200);
+  await mkdir(smokeEvidence, { recursive: true });
+  const sdToken = await logIn(
+    sd,
+    serviceDesk,
+    "employee@sd.example.test",
+    password,
+    "service-desk",
+  );
+  const ccToken = await logIn(
+    cc,
+    checkCollect,
+    "collector@cc.example.test",
+    password,
+    "check-collect",
+  );
+  expect(sdToken !== ccToken).toBe(true);
+
+  for (const [page, origin] of [
+    [sd, serviceDesk],
+    [cc, checkCollect],
+  ] as const) {
+    await postWithInertia(page, origin, "/locale", () => page.getByTestId("locale-toggle").click());
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page).toHaveURL(`${origin}/dashboard`);
+  }
+  await confirmPassword(sd, serviceDesk, password);
+  await confirmPassword(cc, checkCollect, password);
+
+  const cookies = await context.cookies([serviceDesk, checkCollect]);
+  const names = cookies.map(({ name }) => name);
+  expect(names).toContain("__Host-tds_sd");
+  expect(names).toContain("__Host-tds_cc");
+  expect(names).not.toContain("XSRF-TOKEN");
+  for (const name of ["__Host-tds_sd", "__Host-tds_cc"]) {
+    const cookie = cookies.find((entry) => entry.name === name);
+    expect(cookie?.secure).toBe(true);
+    expect(cookie?.httpOnly).toBe(true);
+    expect(cookie?.sameSite).toBe("Lax");
+    expect(cookie?.domain).toBe("127.0.0.1");
+    expect(cookie?.path).toBe("/");
+  }
+
+  for (const [page, origin] of [
+    [sd, serviceDesk],
+    [cc, checkCollect],
+  ] as const) {
+    await page.goto(`${origin}/dashboard`);
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    const result = await page.evaluate(() => {
+      const script = new Blob(['self.postMessage("worker ready")'], { type: "text/javascript" });
+      const url = URL.createObjectURL(script);
+      return new Promise((resolve) => {
+        const worker = new Worker(url);
+        const finish = (value: string) => {
+          clearTimeout(timeout);
+          worker.terminate();
+          URL.revokeObjectURL(url);
+          resolve(value);
+        };
+        const timeout = setTimeout(() => finish("timeout"), 2_000);
+        worker.onmessage = (event) => finish(event.data);
+        worker.onerror = () => finish("error");
+      });
+    });
+    expect(result).toBe("worker ready");
+  }
+  expect(failures).toEqual([]);
+
+  await sd.screenshot({ path: fileURLToPath(new URL("service-desk.png", smokeEvidence)) });
+  await cc.screenshot({ path: fileURLToPath(new URL("check-collect.png", smokeEvidence)) });
+});
+
+test("limits the Check Collect HTTP listener to member pages and built assets", async ({
+  request,
+}) => {
+  const member = await request.get(`${memberHttp}/s/`, { maxRedirects: 0 });
+  expect(member.status()).toBe(200);
+  expect(member.headers()["content-type"]).toContain("text/html");
+  expect(Boolean(member.headers()["set-cookie"]?.includes("__Host-tds_cc"))).toBe(false);
+  const stylesheet = (await member.text()).match(/href="([^"]+\.css)"/)?.[1];
+  expect(Boolean(stylesheet)).toBe(true);
+  const cssUrl = new URL(stylesheet ?? "", memberHttp);
+  expect(cssUrl.origin).toBe(memberHttp);
+  expect((await request.get(cssUrl.href, { maxRedirects: 0 })).status()).toBe(200);
+
+  for (const path of ["/login", "/dashboard", "/up", "/admin/diagnostics"]) {
+    const redirect = await request.get(`${memberHttp}${path}`, { maxRedirects: 0 });
+    expect(redirect.status()).toBe(308);
+    expect(redirect.headers()["location"]).toBe(`${checkCollect}${path}`);
+    expect(Boolean(redirect.headers()["set-cookie"])).toBe(false);
+  }
+
+  const login = await request.get(`${checkCollect}/login`);
+  const assetSource = (await login.text()).match(/<script[^>]+src="([^"]+\.js)"/)?.[1];
+  const assetPath = new URL(assetSource ?? "", checkCollect).pathname;
+  expect(assetPath.startsWith("/build/")).toBe(true);
+  const asset = await request.get(`${memberHttp}${assetPath}`, { maxRedirects: 0 });
+  expect(asset.status()).toBe(200);
+  expect(asset.headers()["content-type"]).toMatch(/javascript/);
+});

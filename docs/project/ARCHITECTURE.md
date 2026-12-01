@@ -420,7 +420,7 @@ Concurrency: ≤ 3 heavy WSL workers; M2 and M3 slices are interleaved within th
   - BEFORE INSERT/UPDATE on `checks.batch_id`, `check_images`, `check_versions` and `evidence` aborts when the **new** row would attach to a submitted batch.
   - `batch_amendments` and `batch_handovers` are insert-only.
 - **Amendments are append-only.** An `amended` report revision is **published** but becomes the secretary's default only after an explicit `batch_handovers` row for that revision (paper re-signed and handed over). Before that it is listed as "待移交的更正版".
-- **Purge order** for expired drafts: idempotency keys → member_grants → images (files) → versions → evidence → check. Only `draft` checks are purged.
+- **Purge order** for expired drafts: idempotency keys → member_grants → images (files) → evidence → versions → check (evidence references versions; corrected by CONTRACTS R11). Only `draft` checks are purged.
 - **Demo reset** recreates the stopped app's SQLite file and storage directory. It never deletes rows, so the audit triggers are unaffected.
 
 ### 12.4 Service Desk protocol rules (RR-08, RR-09, RR-10)

@@ -1,0 +1,24 @@
+<?php
+
+namespace App\Policies;
+
+use App\Enums\StaffRole;
+use App\Models\User;
+
+class StaffPolicy
+{
+    public function dashboard(User $user): bool
+    {
+        return in_array($user->role, StaffRole::cases(), true);
+    }
+
+    public function diagnostics(User $user): bool
+    {
+        return $user->role === StaffRole::Admin;
+    }
+
+    public function employee(User $user): bool
+    {
+        return $user->role === StaffRole::Employee;
+    }
+}

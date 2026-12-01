@@ -1,0 +1,30 @@
+{
+  "frankenphp": {
+    "version": "1.13.6",
+    "php": "8.5.13",
+    "linux-x86_64": {
+      "url": "https://github.com/php/frankenphp/releases/download/v1.13.6/frankenphp-linux-x86_64",
+      "sha256": "f0639ab1cdb0dd8c311c1d37b3278952b3c2b328106e09672b23f344f01d110a"
+    },
+    "windows-x64": {
+      "url": "https://github.com/php/frankenphp/releases/download/v1.13.6/frankenphp-windows-x86_64.zip",
+      "sha256": "076c319a28b37a428b9c757ffa11b98dfc6ede42ec064c61629d279a2a9e5ad9"
+    }
+  },
+  "composer": {
+    "version": "2.11.3",
+    "url": "https://getcomposer.org/download/2.11.3/composer.phar",
+    "sha256": "04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec"
+  },
+  "fonts": {
+    "version": "2.004",
+    "regular": {
+      "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
+      "sha256": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b"
+    },
+    "bold": {
+      "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Bold.otf",
+      "sha256": "b5f0d1a190a7f9b43c310a8850630af12553df32c4c050543f9059732d9b4c0a"
+    }
+  }
+}

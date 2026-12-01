@@ -13,7 +13,7 @@ This is a **public** repository. Two proof-of-concept apps for a Buddhist temple
 If these are ambiguous for your task, **ask in your report instead of guessing**. Two agents guessing differently produce incompatible code.
 
 ## Publication rules (public repo — D-012)
-- Never commit secrets, `.env` files, keys, tokens, real personal or financial data, real check images or signatures, or host-specific values (IPs, host names, T3 IDs, live third-party form URLs). Use placeholders plus `.env.example` / `*.local.md` (git-ignored).
+- Never commit secrets, `.env` files, keys, tokens, real personal or financial data, real check images or signatures, or host-specific values (IPs, host names, T3 *environment and project* IDs, relay endpoints, live third-party form URLs). Delegate task and thread IDs are NOT sensitive: keep them in the ledger and review records for traceability. Use placeholders plus `.env.example` / `*.local.md` (git-ignored).
 - All sample data is fictional. Generated check images carry a visible `SAMPLE · VOID · 演示` overprint and zeroed MICR lines.
 - Tool-generated files with absolute local paths (e.g. Laravel Boost `.mcp.json`, `.codex/config.toml`) are git-ignored.
 
