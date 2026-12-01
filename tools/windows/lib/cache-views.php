@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Console\Kernel;
+use Inertia\View\Components\Head;
 use Symfony\Component\Finder\Finder;
 
 $app = $argv[1] ?? '';
@@ -14,6 +15,10 @@ $source = dirname(__DIR__, 3) . "/apps/{$app}";
 require "{$source}/vendor/autoload.php";
 $application = require "{$source}/bootstrap/app.php";
 $application->make(Kernel::class)->bootstrap();
+
+// The staff shell uses an inline Blade component. Materialize its template so
+// the finder includes it alongside the ordinary views before any requests.
+new Head()->resolveView();
 
 $finder = $application['view']->getFinder();
 $compiler = $application['blade.compiler'];
@@ -32,7 +37,7 @@ foreach ($viewGroups as $namespace => $directories) {
         // finder joins path segments with slashes, producing different cache keys.
         $relative = substr($file->getRelativePathname(), 0, -strlen('.blade.php'));
         $path = $finder->find($prefix . str_replace(['\\', '/'], '.', $relative));
-        if (isset($compiled[$path])) {
+        if ($compiled[$path] ?? false) {
             continue;
         }
 
