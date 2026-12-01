@@ -11,4 +11,4 @@
 | 1.6 | Research: production ownership & security model | Windows | codex_personal / gpt-6.2-sol (high) | `delegate-task:6bb1eaa8` | `docs/research/04-production-security.md` | Done |
 | 1.7 | WSL restart + dev profile (root, owner-authorized) | Windows/WSL | root | — | `ENVIRONMENT.md` resilience section, D-009 | Done; T3 WSL backend restored by root via `tools/dev/t3-wsl-serve.sh` |
 | 2.1 | Independent architecture review v0.1 | Windows | codex_personal / gpt-6.2-sol (xhigh) | `delegate-task:89b38f65` | `REVIEW_FINDINGS.md` (19 findings; resolved in v0.2 `f857c48`) | Done |
-| 2.2 | Re-review architecture v0.2 (AR resolution) | Windows | codex_ws3 / gpt-6.2-sol (high) | `delegate-task:9414c66d` | report only (reviews `f857c48`) | Running |
+| 2.2 | Re-review architecture v0.2 (AR resolution) | Windows | codex_ws3 / gpt-6.2-sol (high) | `delegate-task:9414c66d` | `REVIEW_FINDINGS.md` RR-01..12 → v0.3 §12 | Done |

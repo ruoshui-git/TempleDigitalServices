@@ -1,6 +1,6 @@
-# Architecture — Temple Digital Services POC (v0.2)
+# Architecture — Temple Digital Services POC (v0.3)
 
-_v0.2 resolves review 2.1 (`REVIEW_FINDINGS.md`, AR-01…AR-19). Requirement IDs refer to `MASTER_REQUIREMENTS.md`; decision IDs refer to `DECISIONS.md`; evidence lives in `docs/research/`. This document is the implementation contract: if an implementer finds it ambiguous, they ask instead of guessing._
+_v0.3 adds §12 (binding contracts from re-review 2.2, RR-01…RR-12). **Where §12 conflicts with an earlier section, §12 wins.** v0.2 resolves review 2.1 (`REVIEW_FINDINGS.md`, AR-01…AR-19). Requirement IDs refer to `MASTER_REQUIREMENTS.md`; decision IDs refer to `DECISIONS.md`; evidence lives in `docs/research/`. This document is the implementation contract: if an implementer finds it ambiguous, they ask instead of guessing._
 
 ## 1. System overview
 
@@ -367,3 +367,102 @@ Concurrency: ≤ 3 heavy WSL workers; M2 and M3 slices are interleaved within th
   - receipts: 24 h;
   - kiosk session history and invalidated report revisions: kept (audit) until a demo reset.
   - Production retention is decided by the temple (DOC-2).
+
+## 12. Binding contracts from re-review 2.2 (v0.3; overrides earlier sections)
+
+### 12.1 Transactions and artifacts (RR-01, RR-11, AR-06)
+- Every mutating transaction starts with **`BEGIN IMMEDIATE`** (write lock first). A busy timeout can't rescue a deferred read upgraded to a write. This is wrapped in one helper per app (`Tx::write(fn)`) with ≤ 3 bounded retries on `SQLITE_BUSY`. Foreign keys are enabled per connection (`PRAGMA foreign_keys=ON`).
+- **Artifact publication order:**
+  1. Render to a private temp file.
+  2. Hash it.
+  3. Move it to its **unique final path** (`…/{public_id}/{sha256}.pdf`).
+  4. Write transaction: conditional revision update, plus the artifact reference, the transition, the audit event and the idempotency result, **all in one commit**.
+  5. If step 4 fails, delete the final file.
+- Orphan files with no DB reference are reaped by the purge routine and by `Reset-DemoData`. Concurrent duplicate requests are serialized by the idempotency row, which is inserted first in its own `BEGIN IMMEDIATE`. The loser waits or replays and never renders.
+- **Tests:** a simulated failure between steps 3 and 4 leaves no DB reference. A simulated failure after step 4 leaves a consistent state.
+
+### 12.2 Cookies, CSRF and transport (RR-02, RR-03, RR-04, AR-08, D-010)
+- **Staff session cookies** use the `__Host-` prefix (`__Host-tds_sd`, `__Host-tds_cc`): Secure, host-only, Path=/. HTTP pages can't set or overwrite them.
+- **Kiosk:** `__Host-tds_sd_kiosk`.
+- **Member:** `tds_cc_member` (HttpOnly, SameSite=Strict, Path=/s/, not Secure because it is served over HTTP in the demo).
+- **Staff and kiosk CSRF:** the standard Laravel `web` group (session token). The token goes from the Inertia shared prop or meta tag to the `X-CSRF-TOKEN` header. The `XSRF-TOKEN` cookie is disabled. If Inertia 3 requires it, M1 renames it per app and documents how.
+- **Member routes (`/s/*`)** use a dedicated `member` middleware group with no session:
+  - `Origin` must exactly match a configured allowlist (the CC HTTP origin for the detected IPs plus the HTTPS origin);
+  - header `X-TDS-Client: 1` is required;
+  - JSON or multipart only;
+  - no CORS headers are ever sent.
+- **Correction link redemption:**
+  - `GET /s/c/{token}` is inert. It renders a page with a "继续" button and has `Referrer-Policy: no-referrer`.
+  - `POST /s/c/redeem` (body carries the token; member middleware) atomically redeems it, sets the cookie and returns a redirect to the token-free URL.
+  - Access logs record **route templates**, not raw paths.
+- **Receipt replay:** an idempotent replay of a successful submit is authorized by a `receipt` grant from the same lineage (same check, a grant derived from the submitting grant) and returns only the receipt view.
+- HTTP member mode is declared a **fictional-data demo mode** in `KNOWN_LIMITATIONS`/`PRODUCTION_READINESS`.
+
+### 12.3 Check Collect data rules (RR-05, RR-06, RR-07, AR-01–05)
+- **Photos are version-scoped:** `check_images.check_version`.
+  - Images uploaded during a correction attach to the pending version and become current **only when the version and its evidence are promoted together**.
+  - Required sides come from `locations.front_required/back_required`, snapshotted on the check at creation.
+- **Replacement:**
+  - The collector sets `replacement_required`. The successor is created by quick entry (staff), or by the member through a `replacement` grant (QR), which starts a fresh draft linked through `replaces_check_id`.
+  - The predecessor must end as `returned` (custody returned_to_member) or `cancelled` (never received) before the successor can be **accepted**.
+- **Duplicate flag:** same location, check_number, amount_cents and check_date, among checks that are not `cancelled`. It is advisory, and dismissal records a reason.
+- **Verification changes on a batched check:** allowed only while its batch is open, and they detach it from the batch (like hold).
+- **Batch moves** bump the revision of **both** batches.
+- **Prepare freezes display data into the manifest:**
+  - purpose labels (zh/en), custom purpose, notes;
+  - evidence id + type + review_digest + `payload` (the canonical acknowledgment text);
+  - image and signature slot hashes.
+  - Category renames after prepare don't affect the manifest. Submit compares the stored manifest hash only and **does not recompute from live labels**. Live-row integrity is guaranteed by the freeze and triggers.
+- **Handover metadata** is appended at submit as an immutable `batch_handovers` row: report_revision, submitted_by, submitted_at, the confirmation text, the collector's selected revision.
+- **File authorization for the secretary** is by (report revision, manifest row, slot, sha256). The file is served only if that hash appears in the requested revision's manifest.
+- **Triggers use old and new ownership:**
+  - BEFORE UPDATE/DELETE on `checks`, `check_versions`, `check_images`, `evidence`, `batches` and `batch_reports` aborts when the **old** row belongs to a submitted batch.
+  - BEFORE INSERT/UPDATE on `checks.batch_id`, `check_images`, `check_versions` and `evidence` aborts when the **new** row would attach to a submitted batch.
+  - `batch_amendments` and `batch_handovers` are insert-only.
+- **Amendments are append-only.** An `amended` report revision is **published** but becomes the secretary's default only after an explicit `batch_handovers` row for that revision (paper re-signed and handed over). Before that it is listed as "待移交的更正版".
+- **Purge order** for expired drafts: idempotency keys → member_grants → images (files) → versions → evidence → check. Only `draft` checks are purged.
+- **Demo reset** recreates the stopped app's SQLite file and storage directory. It never deletes rows, so the audit triggers are unaffected.
+
+### 12.4 Service Desk protocol rules (RR-08, RR-09, RR-10)
+- **Pairing:**
+  - `workstation_pairings`(workstation_id, code_hash, expires_at, consumed_at). `POST /kiosk/pair` consumes the code in one `BEGIN IMMEDIATE` transaction (`UPDATE … WHERE consumed_at IS NULL AND expires_at > now`), generates the device token, stores its hash on the workstation (rotating any previous one) and sets the cookie.
+  - Device-token resolution uses a constant-time compare of the SHA-256 hash.
+- **Welcome ETag:** `W/"{workstation_id}.{generation}.0"`. A session end increments `session_generation`, so every client sees a new ETag. Kiosk state and asset responses send `Cache-Control: no-store`.
+- **Drafts:** after a reload the kiosk fetches `draft_seq` with the snapshot and continues from `draft_seq + 1`. Responses and draft writes for any non-current `screen_id` get 409 and are discarded client-side.
+- **Manual interruption of guided steps:**
+  - Presenting a manual screen while the registration is in a kiosk-action state (`collecting`, `awaiting_confirmation`, `document_review`, `awaiting_signature`) sets `registration.paused = true`.
+  - **Resume** re-presents the state's screen with a **fresh `screen_id`**.
+  - Signatures are accepted only from a `signature` screen whose `origin = guided` and whose payload matches the current document. Manual signature screens are not part of the POC.
+- **Confirmation refusal** ("需要修改") moves to `correction_requested` and presents `info_request` prefilled with vN.
+- **Successor link:** `registrations.previous_registration_id` (nullable) when an admin starts a new registration for the same visitor after `completed`.
+- **External apps:**
+  - Launch is single-use per `screen_id`. After a kiosk browser restart the kiosk shows the screen's return-pending state, never an automatic relaunch of a `top_level` URL.
+  - The mock external form is served from a **separate origin** (its own FrankenPHP site block on a distinct port, e.g. `:8112`) so the iframe sandbox gives real isolation.
+  - The Veyon action is named per the Veyon 4.11 UI ("**Start application**" / 启动应用程序). M2 verifies the exact label.
+- **Signed derivative acceptance rule:** each imported page, rasterized at 100 dpi, must be pixel-identical (or under 0.1% differing pixels, to allow for anti-aliasing) to the same page of the reviewed PDF. Extracted text must be identical. The certificate page is appended last.
+
+### 12.5 Runtime and operations (RR-12)
+- **Each FrankenPHP instance:**
+  - Caddy `admin off` (or a distinct loopback admin port).
+  - `auto_https disable_redirects`.
+  - Explicit `bind` per site to loopback plus detected IPs.
+  - A shared, stable CA storage directory under `%LOCALAPPDATA%\TempleDigitalServices\caddy`, so the CA trusted once stays valid.
+  - **Classic (non-worker) mode** for the POC.
+- **M1 Windows smoke:** both apps running together, health checks over trusted HTTPS, data paths with spaces and CJK characters, PDF rendering with a 60 s timeout, page-equivalence checks.
+- **WSL integration profile (7 GB)** applies only if the owner approves Q2(v).
+
+### 12.6 Scope cuts adopted (re-review cut list)
+- **Archive:** one authorized, audited ZIP (private temp storage, streamed, deleted after). AES encryption is deferred (no format chooser, no 7-Zip dependency). The ZIP is protected by authorization and audit (CC-22/24). Portable encryption is listed in `PRODUCTION_READINESS`.
+- **Matching:** stays in the collector table and drawer. The separate matching mode is dropped. Keyboard shortcuts stay as in the design system.
+- **Demo Launcher:** `Start-Demo.ps1` prints the URLs and writes a static `demo-launcher.html` (URLs, accounts, member QR as SVG, pairing instructions) to `%LOCALAPPDATA%`, then opens it. It is not a route in either app.
+
+### 12.7 Contract freeze (M1 deliverable, reviewed before parallel slices)
+`docs/project/CONTRACTS.md` lists:
+- every route (method, path, middleware group, policy, request/response DTO);
+- every migration with its owning slice;
+- trigger SQL;
+- the canonical JSON algorithm with test vectors;
+- the idempotency scopes;
+- the TS types shared by console, kiosk and mirror.
+
+Slices may not change frozen contracts without root approval.

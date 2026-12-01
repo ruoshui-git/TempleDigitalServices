@@ -33,3 +33,34 @@ Reviewer: codex_personal / gpt-6.2-sol (xhigh), task `delegate-task:89b38f65`, 2
 **Missing decisions:** answered in ARCHITECTURE v0.2 §11.
 
 **Simplifications adopted:** blur scoring deferred (optional per CC-10); secretary receipt acknowledgment deferred (MAY); signature stroke storage dropped; warm Chrome pool dropped; shared widgets limited to tokens, fonts, locale, AppShell, SignaturePad and DataTable, with more extracted only once both apps have callers.
+
+## Review 2.2 — Re-review of ARCHITECTURE v0.2 (`f857c48`)
+
+Reviewer: codex_ws3 / gpt-6.2-sol (high), task `delegate-task:9414c66d`, 2026-12-01. Verdict: **Not ready**. It rated AR-17 and AR-19 resolved and the other 17 partial, and added RR-01…RR-12.
+
+Root assessment: every RR is accepted. Several "partial" ratings ask for implementation-level detail, which the M1 contract freeze (§12.7, reviewed before parallel work) now covers instead of further architecture prose, to avoid an endless review loop. Root verified the most consequential claims:
+- the SQLite deferred-to-write upgrade is not rescued by busy_timeout (RR-11);
+- two FrankenPHP/Caddy instances collide on the default admin endpoint (RR-12);
+- commit-before-move exposes missing artifacts (RR-01).
+
+| ID | Sev | Finding (short) | Disposition | Resolution (ARCHITECTURE v0.3 §12) |
+|---|---|---|---|---|
+| RR-01 | Critical | Artifact commit/rename ordering; concurrent double render | Accepted | §12.1 publish order (final path first, single commit), orphan reaping, idempotency row first, crash-window tests |
+| RR-02 | High | CSRF for session-less member routes; redemption method | Accepted | §12.2 dedicated member group (exact Origin, custom header, no CORS); inert GET + POST redeem |
+| RR-03 | High | Cookie scope across ports and schemes; HTTP exposure | Accepted | §12.2 `__Host-` staff/kiosk cookies; HTTP member mode declared fictional-data only |
+| RR-04 | High | Tokens in path logs; receipt replay | Accepted | §12.2 route-template logging, no-referrer, lineage-bound receipt replay |
+| RR-05 | High | INSERT-side immutability; amended report default before handover | Accepted | §12.3 old/new-ownership triggers incl. INSERT; amended revision effective only after a `batch_handovers` row |
+| RR-06 | High | File auth outside revision; manifest missing payload and metadata; mutable labels | Accepted | §12.3 frozen display data and evidence payload; `batch_handovers`; hash-in-manifest file authorization |
+| RR-07 | High | Photo versioning; replacement grant and predecessor outcome; duplicate criteria | Accepted | §12.3 version-scoped images, replacement grant, predecessor terminal before successor acceptance, deterministic duplicate rule |
+| RR-08 | High | Manual interruption, confirmation refusal, successor link | Accepted | §12.4 paused/resume with fresh screen_id, guided-origin signatures only, refusal → correction, `previous_registration_id` |
+| RR-09 | High | Pairing schema; welcome ETag; draft seq recovery | Accepted | §12.4 `workstation_pairings`, generation ETag, no-store, draft_seq restore |
+| RR-10 | High | Top-level relaunch after restart; mock sandbox same-origin; Veyon label | Accepted | §12.4 single-use launch, mock on a separate origin, Veyon "Start application" (verified in M2) |
+| RR-11 | High | Deferred read → write; FK purge order; audit triggers vs reset | Accepted | §12.1 `BEGIN IMMEDIATE` + bounded retry + FK pragma; §12.3 purge order; reset recreates the DB file |
+| RR-12 | High | Caddy admin collision; redirects escaping binds; Windows PDF only spiked on a throwaway app | Accepted | §12.5 admin off, disable_redirects, explicit binds, stable CA dir, classic mode; M1 Windows smoke with both apps |
+
+**Cut list:**
+- Archive AES/7-Zip deferred, leaving a single authorized and audited ZIP: **adopted**.
+- Separate matching mode dropped: **adopted**.
+- Demo Launcher UI dropped: **adopted in modified form**, as a static HTML file written by `Start-Demo.ps1`, not an app route.
+
+**Further review:** none at the architecture level. The next independent review covers M1's `CONTRACTS.md` and code.

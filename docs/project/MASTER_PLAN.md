@@ -1,6 +1,6 @@
 # Consolidated Implementation Plan — for owner approval
 
-_Status: **DRAFT, awaiting owner approval.** Nothing in §4–§6 is implemented before approval. Details: `ARCHITECTURE.md` (v0.2+), `DECISIONS.md`, `DESIGN_SYSTEM.md`, `MASTER_REQUIREMENTS.md`, `REVIEW_FINDINGS.md`._
+_Status: **READY FOR OWNER APPROVAL** (architecture v0.3 after two independent reviews). Nothing in §4–§6 is implemented before approval. Details: `ARCHITECTURE.md` (v0.3), `DECISIONS.md`, `DESIGN_SYSTEM.md`, `MASTER_REQUIREMENTS.md`, `REVIEW_FINDINGS.md`._
 
 ## 1. What gets built
 
@@ -23,10 +23,10 @@ Two independent web apps in one private repo, sharing one visual identity. Each 
   - quick entry for walk-ups;
   - flexible batches with custom report headings such as `端午节敬仪专用收费表`;
   - prepare → print and sign the PDF → formal digital handover.
-- **General secretary:** submitted batches only, showing exactly what was handed over, with images and signatures. Downloads: PDF report, real Excel workbook, and an archive ZIP (AES-encrypted by default; opens with 7-Zip).
+- **General secretary:** submitted batches only, showing exactly what was handed over, with images and signatures. Downloads: PDF report, real Excel workbook, and an archive ZIP (staff-only, audited).
 - About **100 fictional checks** of demo data covering every edge case, with a one-command reset.
 
-**Operations (Windows):** `Install-Runtime`, `Start-Demo`, `Stop-Demo`, `Reset-DemoData`, `Start-KioskVM` and `Run-AcceptanceTests` PowerShell scripts, plus a local "Demo Launcher" page listing every interface, demo login, the member QR and the kiosk pairing code. No Docker.
+**Operations (Windows):** `Install-Runtime`, `Start-Demo`, `Stop-Demo`, `Reset-DemoData`, `Start-KioskVM` and `Run-AcceptanceTests` PowerShell scripts, plus a generated "Demo Launcher" HTML page (written by the start script) listing every interface, demo login, the member QR and pairing instructions. No Docker.
 
 ## 2. Key technical choices (each one was researched and spiked; the evidence is in `docs/research/`)
 
@@ -48,8 +48,7 @@ Two independent web apps in one private repo, sharing one visual identity. Each 
 | Q2 | Host changes needed for the demo (each done once, scripted, reversible, documented) | Approve all · approve individually later | **Approve all now**: (i) trust FrankenPHP's local CA in your Windows user certificate store; (ii) Windows Firewall inbound rules for ports 8110/8111/8120/8121, scoped to your Wi-Fi and Hyper-V Default Switch subnets only; (iii) create one Hyper-V VM "TDS-Kiosk" (2 vCPU, 2 GB, ~30 GB disk) with checkpoints; (iv) install Veyon 4.11.6 Master on Windows; (v) switch WSL to the 7 GB integration profile while the VM runs, then back to 10 GB |
 | Q3 | GitHub Actions CI on the private repo (free-tier minutes) | Yes · No | **Yes**: lint and tests on every PR |
 | Q4 | Default UI language | Chinese with an English toggle · English default | **Chinese default**, English toggle |
-| Q5 | Archive default | AES-encrypted ZIP (needs 7-Zip) · plain ZIP | **Encrypted by default**, with plain available and audited |
-| Q6 | Personal Codex account using Sol beyond 2026-12-02 | Continue · revert to Luna-only | Your call. I'll revert after 12-02 unless you say otherwise |
+| Q5 | Personal Codex account using Sol beyond 2026-12-02 | Continue · revert to Luna-only | Your call. I'll revert after 12-02 unless you say otherwise |
 
 ## 4. How it gets built (multi-agent execution)
 
@@ -61,7 +60,7 @@ Two independent web apps in one private repo, sharing one visual identity. Each 
 
 | Milestone | Content | Exit gate |
 |---|---|---|
-| **M1 Foundation and risk retirement** | Scaffold both apps; shared design package; i18n; roles; cookie/CSRF isolation; enforced CSP; audit, redaction and idempotency infrastructure; PDF service; diagnostics; CI; Windows runtime prototype. **Risk smokes:** Chinese PDF + Bold, signed-PDF composition tool, AES ZIP on Windows and Linux, CSP with PDF.js, both apps in one browser. **Contract freeze** for parallel slices. | All smokes pass on Windows and WSL; independent review |
+| **M1 Foundation and risk retirement** | Scaffold both apps; shared design package; i18n; roles; cookie/CSRF isolation; enforced CSP; audit, redaction and idempotency infrastructure; PDF service; diagnostics; CI; Windows runtime prototype. **Risk smokes:** Chinese PDF + Bold, signed-PDF composition tool, both apps together on Windows FrankenPHP over trusted HTTPS, CSP with PDF.js, both apps in one browser. **Contract freeze** (`CONTRACTS.md`, independently reviewed) before parallel slices. | All smokes pass on Windows and WSL; independent review |
 | **M2 Check Collect** | Domain (transitions, triggers, manifest) → member flow · collector workspace · batches/exports/secretary (parallel). **In parallel:** kiosk VM + Veyon + return path (host ops per Q2) | Pest + Playwright green; files verified; review |
 | **M3 Service Desk** | Core (pairing, sessions, polling, console/kiosk) → guided workflow + signing · external apps + history + mirror | Two-context Playwright green; signed PDF verified; review |
 | **M4 Integration** | Demo data (~100 checks), Windows scripts finalized, acceptance suite on Windows, kiosk VM end to end | `Run-AcceptanceTests.ps1` green on Windows; VM checklist |
