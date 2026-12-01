@@ -6,7 +6,7 @@ _Authoritative snapshot for recovery. Update after every milestone and before ri
 
 ## Current milestone
 
-**M1 in progress.** M1a (Linux foundation) is merged to `main` after root verification, two independent reviews, and fixes (M1R-01, 04–09). Still open: M1b (Windows scripts, task 3.4), CONTRACTS v1 (task 3.5), and the idempotency lease redesign (M1R-02/03 + CR-03), which is the first M2 step.
+**M1 complete** (M1a Linux foundation + M1b Windows runtime, both independently reviewed, fixed and re-verified on WSL and native Windows). CONTRACTS v1 frozen (D-013). Next: owner-approved host configuration (CA trust, scoped firewall per D-014), then M2.
 
 ## Completed
 
