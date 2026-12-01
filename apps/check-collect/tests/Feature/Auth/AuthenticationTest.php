@@ -21,14 +21,24 @@ class AuthenticationTest extends TestCase
     public function test_users_can_authenticate_using_the_login_screen()
     {
         $user = User::factory()->create();
+        config(['session.driver' => 'database']);
+        $this->withSession(['pre_login' => true]);
+        $preLoginId = session()->getId();
+        session()->save();
+        $this->assertDatabaseHas('sessions', ['id' => $preLoginId]);
 
-        $response = $this->post(route('login.store'), [
+        $response = $this->withCookie((string) config('session.cookie'), $preLoginId)->post(route('login.store'), [
             'email' => $user->email,
             'password' => 'password',
         ]);
 
         $this->assertAuthenticated();
         $response->assertRedirect(route('dashboard', absolute: false));
+        $authenticatedId = session()->getId();
+        self::assertNotSame($preLoginId, $authenticatedId);
+        $response->assertCookie((string) config('session.cookie'), $authenticatedId);
+        $this->assertDatabaseMissing('sessions', ['id' => $preLoginId]);
+        $this->assertDatabaseHas('sessions', ['id' => $authenticatedId, 'user_id' => $user->id]);
     }
 
     public function test_users_can_not_authenticate_with_invalid_password()

@@ -26,6 +26,8 @@
 	}
 
 	handle {
-		redir {$TDS_HTTPS_ORIGIN}{uri} 308
+		@read method GET HEAD
+		redir @read {$TDS_HTTPS_ORIGIN}{uri} 308
+		respond 404
 	}
 }

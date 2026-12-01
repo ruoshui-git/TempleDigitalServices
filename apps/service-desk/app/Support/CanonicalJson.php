@@ -7,6 +7,8 @@ use stdClass;
 
 final class CanonicalJson
 {
+    private const int MAX_SAFE_INTEGER = 9_007_199_254_740_991;
+
     public static function encode(mixed $value): string
     {
         return json_encode(
@@ -23,6 +25,10 @@ final class CanonicalJson
             }
 
             return self::normalizeObject((array) $value);
+        }
+
+        if (is_int($value) && ($value < -self::MAX_SAFE_INTEGER || $value > self::MAX_SAFE_INTEGER)) {
+            throw new InvalidArgumentException('Canonical JSON integer exceeds the safe integer range.');
         }
 
         return match (get_debug_type($value)) {

@@ -1,0 +1,27 @@
+<?php
+
+namespace Tests\Integration;
+
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+abstract class FileBackedSqliteTestCase extends TestCase
+{
+    protected string $database;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->database = tempnam(sys_get_temp_dir(), 'tds-sqlite-');
+        config(['database.connections.sqlite.database' => $this->database]);
+        DB::purge('sqlite');
+        $this->artisan('migrate:fresh', ['--force' => true])->assertSuccessful();
+    }
+
+    protected function tearDown(): void
+    {
+        DB::purge('sqlite');
+        unlink($this->database);
+        parent::tearDown();
+    }
+}

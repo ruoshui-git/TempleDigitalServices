@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
 import { fileURLToPath } from "node:url";
 import { checkCollect, memberHttp, serviceDesk } from "./origins";
 
@@ -115,8 +116,11 @@ test("isolates staff sessions and CSRF on a shared browser under enforced CSP", 
     [sd, serviceDesk],
     [cc, checkCollect],
   ] as const) {
-    await postWithInertia(page, origin, "/locale", () => page.getByTestId("locale-toggle").click());
+    const toggle = page.getByTestId("locale-toggle");
+    await expect(toggle.locator('[lang="en"]')).toHaveText("English");
+    await postWithInertia(page, origin, "/locale", () => toggle.click());
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(toggle.locator('[lang="zh-CN"]')).toHaveText("简体中文");
     await expect(page).toHaveURL(`${origin}/dashboard`);
   }
   await confirmPassword(sd, serviceDesk, password);
@@ -185,6 +189,9 @@ test("limits the Check Collect HTTP listener to member pages and built assets", 
     expect(redirect.headers()["location"]).toBe(`${checkCollect}${path}`);
     expect(Boolean(redirect.headers()["set-cookie"])).toBe(false);
   }
+  const mutation = await request.post(`${memberHttp}/login`, { maxRedirects: 0 });
+  expect(mutation.status()).toBe(404);
+  expect(mutation.headers()["set-cookie"]).toBeUndefined();
 
   const login = await request.get(`${checkCollect}/login`);
   const assetSource = (await login.text()).match(/<script[^>]+src="([^"]+\.js)"/)?.[1];
@@ -193,4 +200,49 @@ test("limits the Check Collect HTTP listener to member pages and built assets", 
   const asset = await request.get(`${memberHttp}${assetPath}`, { maxRedirects: 0 });
   expect(asset.status()).toBe(200);
   expect(asset.headers()["content-type"]).toMatch(/javascript/);
+});
+
+test("never serves staff content for path variants on the Check Collect HTTP listener", async () => {
+  for (const path of ["/s/../login", "/S/", "/s%2F..%2Flogin", "/%73/", "/s/./", "/s//", "//login"]) {
+    await test.step(path, async () => {
+      // Preserve the exact request target. A WHATWG URL normalizes dot segments.
+      const response = await new Promise<{
+        status: number | undefined;
+        location: string | undefined;
+        cookies: string[] | undefined;
+        body: string;
+      }>((resolve, reject) => {
+        const request = httpRequest(memberHttp, { path }, async (message) => {
+          try {
+            message.setEncoding("utf8");
+            let body = "";
+            for await (const chunk of message) body += chunk;
+            resolve({
+              status: message.statusCode,
+              location: message.headers.location,
+              cookies: message.headers["set-cookie"],
+              body,
+            });
+          } catch (error) {
+            reject(error);
+          }
+        });
+        request.on("error", reject);
+        request.end();
+      });
+
+      expect(response.cookies).toBeUndefined();
+      if (response.status === 200) {
+        expect(response.body).toContain('data-tds-audience="member-mobile"');
+      } else {
+        expect([308, 404]).toContain(response.status);
+        if (response.status === 308) {
+          expect(new URL(response.location ?? "").origin).toBe(checkCollect);
+        }
+      }
+      if (path.endsWith("login")) {
+        expect([308, 404]).toContain(response.status);
+      }
+    });
+  }
 });

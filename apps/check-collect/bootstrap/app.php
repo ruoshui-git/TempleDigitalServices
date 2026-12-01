@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\MemberRequest;
+use App\Http\Middleware\RequireHttps;
 use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\VerifySessionCsrf;
 use App\Support\SanitizedErrors;
@@ -27,6 +28,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->append(SecurityHeaders::class);
+        $middleware->append(RequireHttps::class);
         $middleware->group('member', [MemberRequest::class, 'throttle:60,1']);
         $middleware->web(replace: [PreventRequestForgery::class => VerifySessionCsrf::class]);
 
