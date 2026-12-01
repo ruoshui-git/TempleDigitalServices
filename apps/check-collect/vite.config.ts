@@ -38,7 +38,11 @@ const wayfinderPhp = wayfinderCommand(process.env.TDS_WAYFINDER_PHP);
 export default defineConfig({
     plugins: lazyPlugins(() => [
         laravel({
-            input: ['resources/css/app.css', 'resources/js/app.ts'],
+            input: [
+                'resources/css/app.css',
+                'resources/js/app.ts',
+                'resources/js/member.ts',
+            ],
             refresh: true,
         }),
         inertia(),

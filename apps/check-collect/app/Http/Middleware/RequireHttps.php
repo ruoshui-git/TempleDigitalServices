@@ -18,7 +18,7 @@ final class RequireHttps
     /** @param Closure(Request): Response $next */
     public function handle(Request $request, Closure $next): Response
     {
-        if ($request->isSecure() || $this->isMemberRoute($request)) {
+        if ($request->isSecure() || (bool) config('tds.demo') && $this->isMemberRoute($request)) {
             return $next($request);
         }
 
