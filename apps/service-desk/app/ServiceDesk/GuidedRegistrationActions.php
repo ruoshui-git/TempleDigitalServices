@@ -17,6 +17,7 @@ final class GuidedRegistrationActions
         $allowed = match ($action) {
             'approve' => $state === State::UnderReview,
             'request_correction' => in_array($state, [State::UnderReview, State::AwaitingConfirmation], true),
+            'add_correction_note' => $state === State::CorrectionRequested,
             'correct_signed', 'complete' => $state === State::Signed,
             'present_document' => $state === State::AgreementPrepared,
             'cancel' => $state !== State::Completed && $state !== State::Cancelled,
@@ -56,6 +57,26 @@ final class GuidedRegistrationActions
         return GuidedProgress::info($registration, GuidedProgress::values($registration), $note);
     }
 
+    public static function addCorrectionNote(
+        Registration $registration,
+        ServiceSession $session,
+        string $note,
+    ): stdClass {
+        $updated = GuidedProgress::submission($registration)
+            ->where('review_status', 'correction_requested')
+            ->whereNull('review_note')
+            ->update(['review_note' => $note]);
+        if ($updated !== 1) {
+            throw new DeskError('E-TRANSITION', DeskState::staff($session));
+        }
+
+        return GuidedProgress::info(
+            $registration,
+            $session->draft->values ?? GuidedProgress::values($registration),
+            $note,
+        );
+    }
+
     public static function presentDocument(Registration $registration): stdClass
     {
         $registration->state = State::DocumentReview;
@@ -74,9 +95,10 @@ final class GuidedRegistrationActions
         return GuidedProgress::message(ScreenType::Completion, 'completed');
     }
 
-    public static function cancel(Registration $registration): stdClass
+    public static function cancel(Registration $registration, string $reason): stdClass
     {
         SessionRecords::cancelRegistration($registration);
+        $registration->cancel_reason = $reason;
 
         return Presentations::manual(ScreenType::Welcome, new stdClass());
     }

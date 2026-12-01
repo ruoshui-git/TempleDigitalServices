@@ -10,7 +10,7 @@ use LogicException;
 final class AuditLogger
 {
     private const array ACTOR_TYPES = ['staff', 'kiosk'];
-    private const array SUBJECT_TYPES = ['session', 'workstation', 'registration'];
+    private const array SUBJECT_TYPES = ['session', 'workstation', 'registration', 'external_app'];
     private const array ACTIONS = [
         'registration.transition',
         'session.start',
@@ -18,6 +18,8 @@ final class AuditLogger
         'session.takeover',
         'screen.presented',
         'external.completed',
+        'external_app.create',
+        'external_app.update',
         'workstation.created',
         'workstation.reset',
         'workstation.pairing_issued',

@@ -13,6 +13,10 @@ Route::middleware(DeskTransport::class)->group(function (): void {
         'desk.console',
     );
 
+    Route::get('console/sessions/{id}/assets/{slot}', [DeskSessionController::class, 'asset'])->name(
+        'desk.api.sessions.asset',
+    );
+
     Route::prefix('console')
         ->name('desk.api.')
         ->middleware(DeskStaff::class)

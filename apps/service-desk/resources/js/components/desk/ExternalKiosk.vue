@@ -27,7 +27,13 @@ const { t, locale } = useI18n();
             class="mx-auto block h-[min(62dvh,44rem)] min-h-72 w-full max-w-4xl rounded-lg border bg-card"
             data-testid="external-frame"
         />
-        <p v-else-if="screen.payload.phase === 'return_pending'" role="status">
+        <p
+            v-else-if="
+                screen.payload.phase === 'return_pending' &&
+                !screen.payload.return_requested
+            "
+            role="status"
+        >
             {{ t('external.returnPending') }}
         </p>
         <div class="flex flex-wrap justify-center gap-3">
@@ -49,7 +55,9 @@ const { t, locale } = useI18n();
             >
                 {{ t('external.requestReturn') }}
             </Button>
-            <p v-else role="status">{{ t('external.returnRequested') }}</p>
+            <p v-else role="status">
+                {{ t('external.visitorReturnRequested') }}
+            </p>
         </div>
     </ScreenContent>
 </template>

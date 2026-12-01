@@ -52,9 +52,9 @@ final class SessionRecords
     public static function close(
         User $actor,
         ServiceSession $session,
-        string $reason,
+        ?string $reason,
         ?string $reasonCode,
-        string $auditAction = 'session.end',
+        string $action = 'session.end',
     ): void {
         $registration = self::openRegistration($session);
         if ($registration !== null) {
@@ -65,7 +65,11 @@ final class SessionRecords
         }
 
         $session->status = ServiceSessionStatus::Ended;
-        $session->end_reason = $reason;
+        $session->end_reason = match ($action) {
+            'workstation.reset' => 'reset',
+            'session.takeover' => 'takeover',
+            default => 'ended',
+        };
         $session->ended_at = DeskState::now();
         $session->revision++;
         $session->save();
@@ -73,8 +77,16 @@ final class SessionRecords
         SessionEvents::record($session, $actor, 'session.ended', [
             'generation' => $session->generation,
             'reason_code' => $reasonCode,
+            ...($action === 'session.end' && $reason !== null ? ['reason' => $reason] : []),
         ]);
-        self::audit($actor, $session, $auditAction, $reasonCode);
+        if ($action !== 'session.end') {
+            SessionEvents::record($session, $actor, $action, [
+                'generation' => $session->generation + (int) ($action === 'workstation.reset'),
+                'reason_code' => $reasonCode,
+                'reason' => $reason,
+            ]);
+        }
+        self::audit($actor, $session, $action === 'workstation.reset' ? 'session.end' : $action, $reasonCode);
     }
 
     public static function cancelRegistration(Registration $registration): void

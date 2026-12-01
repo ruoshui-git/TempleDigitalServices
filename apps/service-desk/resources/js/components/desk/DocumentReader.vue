@@ -11,7 +11,8 @@ import type { GuidedDocumentRef } from '@/lib/guided';
 
 const props = defineProps<{
     document: GuidedDocumentRef;
-    generation: number;
+    url: string;
+    guided?: boolean;
 }>();
 const emit = defineEmits<{ reachedLastPage: [number] }>();
 const { t } = useI18n();
@@ -82,13 +83,10 @@ onMounted(async () => {
         ] = await Promise.all([
             import('pdfjs-dist'),
             import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
-            fetch(
-                `/kiosk/documents/${document.document_public_id}/files/reviewed_pdf?generation=${props.generation}`,
-                {
-                    cache: 'no-store',
-                    signal: abort.signal,
-                },
-            ),
+            fetch(props.url, {
+                cache: 'no-store',
+                signal: abort.signal,
+            }),
         ]);
         if (!response.ok || abort.signal.aborted) throw new Error();
         const data = await response.arrayBuffer();
@@ -123,11 +121,17 @@ onBeforeUnmount(() => {
 <template>
     <div class="space-y-3">
         <p v-if="failed" role="alert" class="text-destructive">
-            {{ t('guided.fileError') }}
+            {{ t(guided ? 'guided.fileError' : 'desk.documentLoadError') }}
         </p>
         <template v-else>
-            <div class="flex flex-wrap items-center justify-between gap-2">
+            <div
+                class="flex flex-wrap items-center gap-2"
+                :class="
+                    document.pages > 1 ? 'justify-between' : 'justify-center'
+                "
+            >
                 <Button
+                    v-if="document.pages > 1"
                     type="button"
                     variant="outline"
                     :disabled="!rendered || number === 1"
@@ -139,6 +143,7 @@ onBeforeUnmount(() => {
                     {{ t('guided.page', { number, total: document.pages }) }}
                 </p>
                 <Button
+                    v-if="document.pages > 1"
                     type="button"
                     variant="outline"
                     :disabled="!rendered || number === document.pages"
@@ -151,17 +156,17 @@ onBeforeUnmount(() => {
                 ref="viewer"
                 role="region"
                 tabindex="0"
-                :aria-label="t('guided.pdfRegion')"
+                :aria-label="t(guided ? 'guided.pdfRegion' : 'desk.pdfRegion')"
                 class="max-h-[46dvh] overflow-y-auto rounded-lg border bg-muted p-2 focus-visible:ring-2 focus-visible:ring-ring"
                 @scroll.passive="reportProgress"
             >
                 <p v-if="!rendered" role="status" class="p-6 text-center">
-                    {{ t('guided.loadingPdf') }}
+                    {{ t(guided ? 'guided.loadingPdf' : 'desk.loadingPdf') }}
                 </p>
                 <canvas
                     v-show="rendered"
                     ref="canvas"
-                    data-testid="guided-pdf-page"
+                    data-testid="document-pdf-page"
                     aria-hidden="true"
                     class="mx-auto block h-auto w-full max-w-full"
                 />

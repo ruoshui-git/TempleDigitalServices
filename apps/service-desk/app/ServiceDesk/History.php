@@ -19,8 +19,9 @@ final class History
 {
     private const array EVENT_FIELDS = [
         'session.started' => ['generation', 'reason_code'],
-        'session.ended' => ['generation', 'reason_code'],
-        'workstation.reset' => ['generation', 'reason_code'],
+        'session.ended' => ['generation', 'reason_code', 'reason'],
+        'session.takeover' => ['generation', 'reason_code', 'reason'],
+        'workstation.reset' => ['generation', 'reason_code', 'reason'],
         'screen.presented' => ['screen_id', 'type', 'origin'],
         'registration.transition' => ['registration_public_id', 'state', 'revision', 'paused'],
         'kiosk.response' => ['screen_id', 'action'],

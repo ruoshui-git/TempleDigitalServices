@@ -20,6 +20,7 @@ const selectClass =
 const eventTypes = [
     'session.started',
     'session.ended',
+    'session.takeover',
     'workstation.reset',
     'screen.presented',
     'registration.transition',
@@ -162,6 +163,12 @@ function filter() {
                                 >· {{ t('history.paused') }}</span
                             >
                         </p>
+                        <p
+                            v-if="'reason' in event.data && event.data.reason"
+                            class="text-sm whitespace-pre-wrap wrap-anywhere"
+                        >
+                            {{ t('history.reason') }} · {{ event.data.reason }}
+                        </p>
                     </li>
                 </ol>
                 <p v-else>{{ t('history.noEvents') }}</p>
@@ -170,7 +177,10 @@ function filter() {
             <div class="space-y-6">
                 <section class="space-y-4 rounded-lg border bg-card p-4">
                     <h2>{{ t('history.lastScreen') }}</h2>
-                    <DeskMirror :view="mirror" />
+                    <DeskMirror
+                        :view="mirror"
+                        :session-id="state.session.public_id"
+                    />
                 </section>
                 <section class="space-y-4 rounded-lg border bg-card p-4">
                     <h2>{{ t('history.documents') }}</h2>

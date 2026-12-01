@@ -5,3 +5,33 @@
 @source '../../../../packages/design';
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 @source '../../storage/framework/views/*.php';
+
+[data-tds-audience='kiosk']
+    :is(
+        [data-slot='button'],
+        [data-slot='input'],
+        [data-slot='label'],
+        [data-slot='select-trigger']
+    ) {
+    font-size: var(--tds-body-size);
+    line-height: var(--tds-body-leading);
+}
+
+[data-tds-audience='kiosk']
+    :is(
+        [data-slot='button'],
+        [data-slot='input'],
+        [data-slot='select-trigger']
+    ) {
+    min-height: var(--tds-target);
+}
+
+[data-tds-audience='kiosk'] [data-slot='checkbox'] {
+    width: var(--tds-target);
+    height: var(--tds-target);
+}
+
+[data-tds-audience='kiosk'] [data-slot='checkbox-indicator'] svg {
+    width: var(--tds-h3-size);
+    height: var(--tds-h3-size);
+}

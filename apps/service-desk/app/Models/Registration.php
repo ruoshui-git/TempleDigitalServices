@@ -20,6 +20,7 @@ use stdClass;
  * @property int|null $current_document_version
  * @property string $created_at
  * @property string|null $ended_at
+ * @property string|null $cancel_reason
  */
 final class Registration extends Model
 {

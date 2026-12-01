@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Middleware\DeskStaff;
+use App\Models\Workstation;
 use App\ServiceDesk\DeskState;
 use App\ServiceDesk\History;
 use App\ServiceDesk\Sessions;
@@ -14,7 +15,18 @@ final class HistoryController
 {
     public function index(Request $request): Response
     {
-        return Inertia::render('History/Index', History::sessions($request, DeskStaff::actor($request)));
+        $sessions = History::sessions($request, DeskStaff::actor($request));
+
+        return Inertia::render(
+            'History/Index',
+            $sessions
+            + [
+                'workstations' => Workstation::query()
+                    ->orderBy('name')
+                    ->orderBy('public_id')
+                    ->get(['public_id', 'name']),
+            ],
+        );
     }
 
     public function show(Request $request, string $id): Response

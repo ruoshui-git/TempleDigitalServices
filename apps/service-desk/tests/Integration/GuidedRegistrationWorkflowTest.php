@@ -8,8 +8,11 @@ use App\ServiceDesk\Devices;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\TestWith;
 use stdClass;
 
+// The protocol scenarios share the paired kiosk and registration fixtures.
+// @mago-expect lint:too-many-methods
 final class GuidedRegistrationWorkflowTest extends FileBackedSqliteTestCase
 {
     private const string ROOT = 'https://localhost';
@@ -85,6 +88,141 @@ final class GuidedRegistrationWorkflowTest extends FileBackedSqliteTestCase
         );
     }
 
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function test_add_correction_note_after_visitor_refusal_requires_authority_current_revisions_and_no_note(
+        bool $adminIntervenes,
+    ): void {
+        $started = $this->start();
+        $owner = auth()->user();
+        self::assertInstanceOf(User::class, $owner);
+        $input = [
+            'origin' => 'guided',
+            'type' => 'info_request',
+            'action' => 'submit_registration',
+            'values' => self::VALUES,
+        ];
+        $note = ['note' => '请核对联系电话。'];
+        $action = 'add_correction_note';
+        $this->transition($started, $action, $note)->assertConflict()->assertJsonPath('error.code', 'E-TRANSITION');
+        $this->respond($started, $input)->assertOk();
+        $approved = $this->transition($this->state($started), 'approve')->assertOk()->json();
+        $this->respond($approved, [
+            'origin' => 'guided',
+            'type' => 'confirmation',
+            'action' => 'request_correction',
+        ])->assertOk();
+        $refused = $this->state($started);
+        $this->actingAs(User::factory()->create())->transition($refused, $action, $note)->assertNotFound();
+        $admin = User::factory()->create(['role' => StaffRole::Admin]);
+        $this
+            ->actingAs($admin)
+            ->transition($refused, $action, $note)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('reason');
+        $this->actingAs($owner);
+        $this->transition($refused, $action, [
+            'note' => '　',
+        ])->assertUnprocessable()->assertJsonValidationErrors('note');
+        $this->transition($refused, $action, ['note' => str_repeat('样', 501)])->assertUnprocessable();
+        $this
+            ->transition($approved, $action, $note)
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-STALE-REVISION');
+        $this
+            ->transition($refused, $action, $note + ['expected_registration_revision' => 1])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-STALE-REVISION');
+
+        $session = self::ROOT . '/console/sessions/' . $started['session']['public_id'];
+        $paused = $this
+            ->postJson($session . '/screen', [
+                'type' => 'welcome',
+                'payload' => new stdClass(),
+                'reason' => null,
+                'expected_revision' => $refused['session']['revision'],
+            ])
+            ->assertOk()
+            ->json();
+        $this->transition($paused, $action, $note)->assertConflict()->assertJsonPath('error.code', 'E-TRANSITION');
+        $resumed = $this
+            ->postJson(
+                self::ROOT . '/console/registrations/' . $started['registration']['public_id'] . '/resume',
+                self::expected($paused),
+            )
+            ->assertOk()
+            ->json();
+        $originalScreen = $resumed['kiosk']['screen']['screen_id'];
+        $draftPath = self::ROOT . '/kiosk/screens/' . $originalScreen . '/draft';
+        $draft = [
+            'type' => 'info_request',
+            'origin' => 'guided',
+            'seq' => 1,
+            'values' => [...self::VALUES, 'phone' => '555-0110'],
+        ];
+        $this->putJson($draftPath, $draft)->assertOk();
+
+        if ($adminIntervenes) {
+            $this->actingAs($admin);
+            $note['reason'] = 'Fictional intervention';
+        }
+        $changed = $this
+            ->transition($resumed, $action, $note)
+            ->assertOk()
+            ->assertJsonPath('registration.state', 'correction_requested')
+            ->assertJsonPath('registration.submission_version', 1)
+            ->assertJsonPath('registration.review_note', $note['note'])
+            ->assertJsonPath('kiosk.screen.payload.correction_note', $note['note'])
+            ->assertJsonPath('kiosk.screen.payload.prefill.phone', '555-0110')
+            ->json();
+        self::assertNotSame($originalScreen, $changed['kiosk']['screen']['screen_id']);
+        $this->putJson($draftPath, $draft)->assertConflict()->assertJsonPath('error.code', 'E-STALE-SCREEN');
+        $this->transition($changed, $action, [
+            ...$note,
+            'note' => 'Do not overwrite',
+        ])->assertConflict()->assertJsonPath('error.code', 'E-TRANSITION');
+        self::assertDatabaseHas('registration_submissions', ['version' => 1, 'review_note' => $note['note']]);
+        self::assertStringNotContainsString($note['note'], DB::table('audit_events')->pluck('changes')->implode(' '));
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function test_emergency_contact_drafts_allow_each_half_and_final_submission_requires_both_or_neither(
+        bool $includeContact,
+    ): void {
+        $started = $this->start();
+        $screen = $started['kiosk']['screen']['screen_id'];
+        $session = $started['session']['public_id'];
+        $draftPath = self::ROOT . '/kiosk/screens/' . $screen . '/draft';
+        $staffDraft = self::ROOT . '/console/sessions/' . $session . '/draft';
+        $input = ['origin' => 'guided', 'type' => 'info_request', 'action' => 'submit_registration'];
+        $partials = [['name' => '虚构联系人', 'phone' => null], ['name' => null, 'phone' => '555-0111']];
+        foreach ($partials as $index => $partial) {
+            $values = [...self::VALUES, 'emergency_contact' => $partial];
+            $this->putJson($draftPath, [
+                'origin' => 'guided',
+                'type' => 'info_request',
+                'values' => $values,
+                'seq' => $index + 1,
+            ])->assertOk();
+            $this->getJson($staffDraft)->assertOk()->assertJsonPath('draft.values.emergency_contact', $partial);
+            $missing = $index === 0 ? 'phone' : 'name';
+            $this
+                ->respond($started, $input + ['values' => $values])
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors('values.emergency_contact.' . $missing);
+        }
+        self::assertDatabaseCount('registration_submissions', 0);
+        $contact = $includeContact
+            ? ['name' => '虚构联系人', 'phone' => '555-0111']
+            : ['name' => null, 'phone' => null];
+        $this->respond($started, $input + ['values' => [...self::VALUES, 'emergency_contact' => $contact]])->assertOk();
+        self::assertSame(
+            $includeContact ? $contact : null,
+            $this->state($started)['registration']['submission']['emergency_contact'],
+        );
+    }
+
     public function test_resume_uses_a_fresh_screen_and_cancel_is_allowed_during_a_pause(): void
     {
         $started = $this->start();
@@ -129,10 +267,24 @@ final class GuidedRegistrationWorkflowTest extends FileBackedSqliteTestCase
             ->assertOk()
             ->json();
         $this->transition($paused, 'cancel', ['cancel_reason' => ' '])->assertUnprocessable();
+        $this->transition($paused, 'cancel', ['cancel_reason' => str_repeat('样', 501)])->assertUnprocessable();
+        self::assertDatabaseHas('registrations', ['public_id' => $id, 'cancel_reason' => null]);
         $this->transition($paused, 'cancel', [
             'cancel_reason' => '虚构访客结束办理。',
         ])->assertOk()->assertJsonPath('registration', null)->assertJsonPath('kiosk.screen.type', 'welcome');
-        self::assertDatabaseHas('registrations', ['public_id' => $id, 'state' => 'cancelled', 'paused' => 0]);
+        self::assertDatabaseHas('registrations', [
+            'public_id' => $id,
+            'state' => 'cancelled',
+            'paused' => 0,
+            'cancel_reason' => '虚构访客结束办理。',
+        ]);
+        $this
+            ->getJson(self::ROOT . '/kiosk/state')
+            ->assertOk()
+            ->assertDontSee('虚构访客结束办理。');
+        $audit = DB::table('audit_events')->where('subject_public_id', $id)->orderByDesc('id')->first();
+        self::assertSame('registration_cancelled', $audit->reason);
+        self::assertStringNotContainsString('虚构访客结束办理。', $audit->changes);
         $closed = $this->state($started);
         $closed['registration'] = [...$paused['registration'], 'revision' => $paused['registration']['revision'] + 1];
         $this->transition($closed, 'approve')->assertConflict()->assertJsonPath('error.code', 'E-TRANSITION');

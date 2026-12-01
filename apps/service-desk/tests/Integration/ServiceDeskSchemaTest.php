@@ -94,9 +94,19 @@ final class ServiceDeskSchemaTest extends FileBackedSqliteTestCase
             SQL;
         self::probe($registration, [self::uid(1), self::TS]);
         self::probe($registration, [self::uid(2), self::TS], 'UNIQUE constraint failed');
-        self::probe(
-            "INSERT INTO external_apps VALUES ('chmeetings-test','演示','Sample',NULL,NULL,'iframe','blocked',NULL)",
-        );
+        $reason = 'UPDATE registrations SET cancel_reason=? WHERE public_id=?';
+        self::probe($reason, [str_repeat('样', 500), self::uid(1)]);
+        self::probe($reason, [str_repeat('样', 501), self::uid(1)], 'CHECK constraint failed');
+
+        $external = <<<'SQL'
+            INSERT INTO external_apps (key,name_zh,name_en,mode,status,public_id)
+            VALUES (?,'演示','Sample','iframe','blocked',?)
+            SQL;
+        self::probe($external, ['chmeetings-test', self::uid(1)]);
+        self::probe($external, ['demo', self::uid(1)], 'UNIQUE constraint failed');
+        self::probe($external, ['demo', null], 'NOT NULL constraint failed');
+        self::probe($external, ['demo', str_repeat('I', 26)], 'CHECK constraint failed');
+        self::probe($external, ['demo', self::uid(2)]);
         self::probe(
             "UPDATE external_apps SET url='https://example.invalid/',origin='https://example.invalid'",
             [],
@@ -136,7 +146,7 @@ final class ServiceDeskSchemaTest extends FileBackedSqliteTestCase
         return $schema;
     }
 
-    /** @param list<int|string> $bindings */
+    /** @param list<int|string|null> $bindings */
     private static function probe(string $sql, array $bindings = [], ?string $error = null): void
     {
         try {

@@ -1,14 +1,15 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import axe from "axe-core";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import type { DocumentSummary, KioskActive, SessionState } from "../../docs/project/contracts/contracts";
 import { serviceDesk } from "./origins";
 
+const screenshots = fileURLToPath(new URL("../../artifacts/phase-b-fixes/service-desk/", import.meta.url));
 const artifacts = fileURLToPath(new URL("../../artifacts/phase-b/sd-guided-signing/", import.meta.url));
 test.use({ actionTimeout: 12_000 });
 
@@ -72,6 +73,7 @@ test("guides registration, review, signing and historical downloads in separate 
 }, testInfo) => {
   test.setTimeout(180_000);
   await mkdir(artifacts, { recursive: true });
+  await mkdir(screenshots, { recursive: true });
   await staff.setViewportSize(viewport);
   const visitor = await browser.newContext({ ignoreHTTPSErrors: true, viewport, deviceScaleFactor: 3 });
   const kiosk = await visitor.newPage();
@@ -89,7 +91,12 @@ test("guides registration, review, signing and historical downloads in separate 
 
   const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
   const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true });
-  const shoot = (page: Page, path: string) => page.screenshot({ path: join(artifacts, `${path}.png`), scale: "css" });
+  const shoot = (page: Page, path: string) => page.screenshot({
+    path: join(screenshots, `${path}.png`),
+    scale: "css",
+    fullPage: true,
+    mask: [page.getByTestId("desk-pair-code")],
+  });
   const auditKioskInBothLanguages = async () => {
     await audit(kiosk);
     await button(kiosk, "English").click();
@@ -111,14 +118,25 @@ test("guides registration, review, signing and historical downloads in separate 
     expect(response.ok()).toBe(true);
     return response.json();
   };
+  const targets: Record<string, { height: number; font: number }> = {};
+  const measure = async (name: string, locator: Locator) => {
+    const dimensions = await locator.evaluate((node) => ({
+      height: node.getBoundingClientRect().height,
+      font: Number.parseFloat(getComputedStyle(node).fontSize),
+    }));
+    targets[name] = dimensions;
+    expect(dimensions.height, name).toBeGreaterThanOrEqual(64);
+    expect(dimensions.font, name).toBeGreaterThanOrEqual(24);
+  };
   const acknowledge = async (pages: number) => {
     const confirm = button(kiosk, "我已阅读协议");
     const reader = kiosk.getByRole("region", { name: "登记协议文件" });
+    await measure("agreement acknowledgement", confirm);
     for (let page = 1; page < pages; page++) {
       await expect(confirm).toBeDisabled();
       await button(kiosk, "下一页").click();
     }
-    await expect(kiosk.getByTestId("guided-pdf-page")).toBeVisible();
+    await expect(kiosk.getByTestId("document-pdf-page")).toBeVisible();
     await expect(confirm).toBeDisabled();
     await reader.press("End");
     await expect(confirm).toBeEnabled();
@@ -172,6 +190,10 @@ test("guides registration, review, signing and historical downloads in separate 
     await audit(kiosk);
     await button(kiosk, "简体中文").click();
 
+    for (const field of ["name", "phone", "email", "address", "emergency_name", "emergency_phone", "language"]) {
+      await measure(field, kiosk.locator(`#guided-${field}`));
+    }
+    await measure("submit registration", button(kiosk, "提交登记"));
     await kiosk.locator("#guided-name").fill(visitorName);
     await kiosk.locator("#guided-phone").fill("202-555-0142");
     await kiosk.locator("#guided-email").fill("visitor@example.test");
@@ -206,10 +228,30 @@ test("guides registration, review, signing and historical downloads in separate 
     await button(kiosk, "提交登记").click();
     await button(staff, "审核通过并请访客确认").click();
     await expect(heading(kiosk, "请确认您的登记信息")).toBeVisible();
+    await measure("confirm registration", button(kiosk, "确认无误"));
     await shoot(kiosk, "03-kiosk-confirmation-zh-CN");
     await auditKioskInBothLanguages();
     await button(kiosk, "需要修改").click();
     await expect(kiosk.locator("#guided-phone")).toHaveValue("202-555-0143");
+    const refused = await kioskState();
+    await expect(button(staff, "添加修改说明")).toBeVisible();
+    const note = staff.locator("#guided-staff-note");
+    const statePoll = "**/console/sessions/*/state";
+    await staff.route(statePoll, (route) => {
+      const headers = route.request().headers();
+      delete headers["if-none-match"];
+      return route.continue({ headers });
+    });
+    await note.fill("请检查登记信息。");
+    await staff.waitForResponse((response) => response.url().endsWith("/state") && response.status() === 200);
+    await expect(note).toHaveValue("请检查登记信息。");
+    await staff.unroute(statePoll);
+    await shoot(staff, "zh-CN-console-add-correction-note");
+    await button(staff, "添加修改说明").click();
+    await expect(kiosk.getByText("请检查登记信息。", { exact: true })).toBeVisible();
+    expect((await kioskState()).screen.screen_id).not.toBe(refused.screen.screen_id);
+    await shoot(kiosk, "zh-CN-kiosk-correction-note");
+    await auditKioskInBothLanguages();
     await button(kiosk, "提交登记").click();
     await button(staff, "审核通过并请访客确认").click();
     await button(kiosk, "确认无误").click();
@@ -233,7 +275,7 @@ test("guides registration, review, signing and historical downloads in separate 
 
     await button(staff, "向访客展示协议").click();
     await expect(heading(kiosk, "请阅读您的登记协议")).toBeVisible();
-    await expect(kiosk.getByTestId("guided-pdf-page")).toBeVisible();
+    await expect(kiosk.getByTestId("document-pdf-page")).toBeVisible();
     await shoot(kiosk, "04-kiosk-agreement-review-zh-CN");
     await auditKioskInBothLanguages();
     const documentScreen = await kioskState();
@@ -272,13 +314,13 @@ test("guides registration, review, signing and historical downloads in separate 
     const response = mirror.locator("section").filter({ has: heading(staff, "访客答复") });
     await expect(response.getByText("演示访客", { exact: true })).toBeVisible();
     await staffMutation("/resume", () => button(staff, "继续引导登记").click());
-    await expect(kiosk.getByTestId("guided-pdf-page")).toBeVisible();
+    await expect(kiosk.getByTestId("document-pdf-page")).toBeVisible();
     expect((await kioskState()).screen.screen_id).not.toBe(documentScreen.screen.screen_id);
 
     await acknowledge(first.pages);
     await expect(heading(kiosk, "请签署您的登记协议")).toBeVisible();
     await expect(staff.getByText("访客签名中——请勿使用 Veyon 远程控制")).toBeVisible();
-    await expect(staff.getByLabel("文件第 1 页")).toBeVisible();
+    await expect(staff.getByTestId("document-pdf-page")).toBeVisible();
     await expect(button(staff, "确认签名")).toHaveCount(0);
     const signature = await kioskState();
     const signEndpoint = `${serviceDesk}/kiosk/screens/${signature.screen.screen_id}/response`;
@@ -293,6 +335,7 @@ test("guides registration, review, signing and historical downloads in separate 
     expect(rejectInk.status()).toBe(422);
     expect(await rejectInk.json()).toMatchObject({ error: { code: "E-SIGNATURE" } });
     await expect(kiosk.locator("canvas")).toHaveCount(0);
+    await expect(kiosk.getByText("需要签名协助？请联系员工。", { exact: true })).toBeVisible();
     await kiosk.locator("#guided-signing-intent").click();
     await expect(button(kiosk, "确认签名")).toBeDisabled();
     await draw(kiosk);
@@ -303,6 +346,7 @@ test("guides registration, review, signing and historical downloads in separate 
     await audit(kiosk);
     await button(kiosk, "English").click();
     await expect(heading(kiosk, "Sign your registration agreement")).toBeVisible();
+    await expect(kiosk.getByText("Need help signing? Ask an employee.", { exact: true })).toBeVisible();
     await audit(kiosk);
     await button(kiosk, "简体中文").click();
     await button(kiosk, "确认签名").click();
@@ -368,6 +412,18 @@ test("guides registration, review, signing and historical downloads in separate 
     await expect(heading(staff, "协议文件")).toBeVisible();
     await expect(staff.getByRole("link", { name: "已签 PDF", exact: true })).toHaveCount(2);
 
+    await staff.goto(consoleUrl);
+    await button(staff, "开始会话").click();
+    await button(staff, "开始登记").click();
+    await expect(heading(kiosk, "填写登记信息")).toBeVisible();
+    await button(staff, "取消登记").click();
+    const cancel = staff.getByRole("alertdialog");
+    await cancel.getByLabel("取消原因", { exact: false }).fill("演示访客结束办理。");
+    await shoot(staff, "zh-CN-console-cancel-registration");
+    await cancel.getByRole("button", { name: "取消登记", exact: true }).click();
+    await expect(heading(kiosk, "欢迎光临")).toBeVisible();
+    await expect(kiosk.getByText("演示访客结束办理。")).toHaveCount(0);
+
     const uvUnavailableOnWindows = process.platform === "win32" &&
       (spawnSync("uv", ["--version"], { stdio: "ignore" }).error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
     if (uvUnavailableOnWindows) {
@@ -390,6 +446,11 @@ test("guides registration, review, signing and historical downloads in separate 
         path: join(artifacts, `${prefix}-pdf-metrics.json`), contentType: "application/json",
       });
     }
+    const measurements = join(screenshots, "guided-target-measurements.json");
+    await writeFile(measurements, JSON.stringify(targets, null, 2));
+    await testInfo.attach("kiosk guided target and text measurements", {
+      path: measurements, contentType: "application/json",
+    });
     expect(csp).toEqual([]);
   } finally {
     await visitor.close();

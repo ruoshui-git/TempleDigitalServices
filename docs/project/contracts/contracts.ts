@@ -88,7 +88,9 @@ export type MemberDraft = {
 export type Receipt = { reference: Id; instructions: string };
 export type Fix =
   | { kind: "correction"; draft_url: string }
-  | { kind: "replacement"; start_url: string };
+  | { kind: "replacement"; start_url: string }
+  /** The URL renders MemberDraft for the live successor in the same replacement lineage. */
+  | { kind: "replacement_resume"; draft_url: string };
 export type Redeem = { token: string };
 export type ImageUpload = Expected & { image: File };
 export type StaffImageUpload = ImageUpload & Intervention;
@@ -419,7 +421,11 @@ export type RegistrationFields = {
   consent_registration: boolean;
   consent_contact: boolean;
 };
-export type RegistrationDraft = { [K in keyof RegistrationFields]: RegistrationFields[K] | null };
+export type RegistrationDraft = {
+  [K in keyof RegistrationFields]: K extends "emergency_contact"
+    ? PresetInfo | null
+    : RegistrationFields[K] | null;
+};
 export type PresetInfo = { name: string | null; phone: string | null };
 export type AgreementVariables = RegistrationFields & {
   registration_public_id: Id;
@@ -656,8 +662,12 @@ export type SessionEvent = {
   created_at: Timestamp;
 } & (
   | {
-      type: "session.started" | "session.ended" | "workstation.reset";
+      type: "session.started";
       data: { generation: number; reason_code: string | null };
+    }
+  | {
+      type: "session.ended" | "session.takeover" | "workstation.reset";
+      data: { generation: number; reason_code: string | null; reason?: string | null };
     }
   | {
       type: "screen.presented";
@@ -678,6 +688,9 @@ export type SessionEvent = {
       data: { screen_id: Id; app_key: string };
     }
 );
+export type SessionHistoryPage = Page<SessionSummary> & {
+  workstations: Pick<Workstation, "public_id" | "name">[];
+};
 export type SessionPage = {
   state: SessionState;
   timeline: Page<SessionEvent>;
@@ -706,7 +719,7 @@ export type EndSession = Expected & Intervention;
 export type StartRegistration = Expected & Intervention & { previous_registration_id: Id | null };
 export type RegistrationAction = Expected &
   Intervention & { expected_registration_revision: Revision } & (
-    | { action: "request_correction"; note: string }
+    | { action: "request_correction" | "add_correction_note"; note: string }
     | { action: "approve" | "present_document" | "complete" }
     | { action: "correct_signed"; note: string }
     | { action: "cancel"; cancel_reason: string }

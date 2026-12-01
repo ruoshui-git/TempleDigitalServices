@@ -59,7 +59,7 @@ final class Sessions
             $session = self::session($actor, $id);
             $station = $session->workstation;
             $intervention = self::authorizeActive($actor, $session, $reason, $revision);
-            SessionRecords::close($actor, $session, $reason ?? 'ended', $intervention);
+            SessionRecords::close($actor, $session, $reason, $intervention);
             SessionRecords::advance($station, null);
 
             return DeskState::result($station, $actor);
@@ -75,11 +75,7 @@ final class Sessions
             $intervention = $session === null ? null : self::intervention($actor, $session, $reason);
             self::expectStation($actor, $station, $generation, $revision, checkRevision: true);
             if ($session !== null) {
-                SessionRecords::close($actor, $session, $reason ?? 'reset', $intervention);
-                SessionEvents::record($session, $actor, 'workstation.reset', [
-                    'generation' => $station->session_generation + 1,
-                    'reason_code' => $intervention,
-                ]);
+                SessionRecords::close($actor, $session, $reason, $intervention, 'workstation.reset');
             }
             SessionRecords::advance($station, null);
             DeskAudit::workstation($actor, $station, 'workstation.reset', $intervention !== null);

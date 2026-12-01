@@ -45,6 +45,7 @@ final class ServiceDeskGuidedProtocolTest extends FileBackedSqliteTestCase
         $key = ['Idempotency-Key' => '01K00DE0000000000000000005'];
         self::assertSame('%PDF', $this->get($file, ['Range' => 'bytes=0-3'])->assertStatus(206)->streamedContent());
         $this->get(str_replace('reviewed_pdf', 'signature', $file))->assertNotFound();
+        $this->get($console . '/assets/reviewed_pdf')->assertNotFound();
         $this->postJson($response, $input)->assertUnprocessable()->assertJsonValidationErrors('Idempotency-Key');
         $this
             ->postJson($response, [...$input, 'last_page' => 2], $key)
@@ -129,6 +130,7 @@ final class ServiceDeskGuidedProtocolTest extends FileBackedSqliteTestCase
         $this->postJson($url, $input)->assertConflict()->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED');
         DB::table('external_apps')->insert([
             'key' => 'mock-form',
+            'public_id' => self::DOC,
             'name_zh' => '演示外部表单',
             'name_en' => 'Sample external form',
             'mode' => 'iframe',

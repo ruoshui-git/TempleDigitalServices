@@ -57,7 +57,7 @@ function values(): RegistrationDraft {
         email: optional(form.email),
         address: optional(form.address),
         preferred_language: form.preferred_language,
-        emergency_contact: name && phone ? { name, phone } : null,
+        emergency_contact: name || phone ? { name, phone } : null,
         consent_registration: form.consent_registration,
         consent_contact: form.consent_contact,
     };
@@ -73,6 +73,9 @@ function required(key: (typeof fields)[number]['key']) {
 
 function submit() {
     const data = values();
+    const name = contactName();
+    const phone = contactPhone();
+    if (Boolean(name) !== Boolean(phone)) return;
     if (
         !data.name ||
         !data.phone ||
@@ -85,6 +88,7 @@ function submit() {
         name: data.name,
         phone: data.phone,
         preferred_language: data.preferred_language,
+        emergency_contact: name && phone ? { name, phone } : null,
         consent_registration: true,
         consent_contact: form.consent_contact,
     });
@@ -129,7 +133,6 @@ function submit() {
                         "
                         :maxlength="field.length"
                         :required="required(field.key)"
-                        class="min-h-11"
                     />
                 </div>
                 <div class="space-y-1.5">
@@ -167,7 +170,7 @@ function submit() {
                 </div>
             </div>
             <div class="grid gap-3 sm:grid-cols-2">
-                <div class="flex min-h-11 items-center gap-3">
+                <div class="flex items-center gap-3">
                     <Checkbox
                         id="guided-registration-consent"
                         v-model="form.consent_registration"
@@ -179,7 +182,7 @@ function submit() {
                         >{{ t('guided.formConsent.registration') }} *</Label
                     >
                 </div>
-                <div class="flex min-h-11 items-center gap-3">
+                <div class="flex items-center gap-3">
                     <Checkbox
                         id="guided-contact-consent"
                         v-model="form.consent_contact"
@@ -192,7 +195,7 @@ function submit() {
                     >
                 </div>
             </div>
-            <Button class="min-h-11">{{ t('guided.submit') }}</Button>
+            <Button>{{ t('guided.submit') }}</Button>
         </fieldset>
     </form>
 </template>

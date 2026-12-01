@@ -7,7 +7,6 @@ use App\Enums\RegistrationState;
 use App\Enums\ScreenType;
 use App\Enums\ServiceSessionStatus;
 use App\Models\AgreementDocument;
-use App\Models\ManualAsset;
 use App\Models\Registration;
 use App\Models\Workstation;
 use stdClass;
@@ -16,7 +15,7 @@ use stdClass;
 // @mago-expect lint:cyclomatic-complexity
 final class KioskDocumentGrant
 {
-    /** @return array{path: string, sha256: string, mime: string, screen_id: string} */
+    /** @return array{path: string, sha256: string, mime: string, screen_id: string, document_public_id?: string} */
     public static function resolve(Workstation $station, int $generation, string $id, string $slot): array
     {
         $session = $station->activeSession;
@@ -44,7 +43,7 @@ final class KioskDocumentGrant
         }
 
         $asset = match ([$screen->origin, $screen->type]) {
-            ['manual', 'document'] => self::manual($id, $slot, $reference),
+            ['manual', 'document'] => ManualAssetGrant::resolve($screen, $slot),
             ['guided', 'document'] => self::guided(
                 $id,
                 $slot,
@@ -63,22 +62,6 @@ final class KioskDocumentGrant
         };
 
         return [...$asset, 'screen_id' => $screen->screen_id];
-    }
-
-    /** @return array{path: string, sha256: string, mime: string} */
-    private static function manual(string $id, string $slot, stdClass $reference): array
-    {
-        $asset = ManualAsset::query()->where('public_id', $id)->first();
-        if (
-            $asset === null
-            || $slot !== ($asset->mime === 'application/pdf' ? 'reviewed_pdf' : 'image')
-            || $asset->mime !== ($reference->mime ?? null)
-            || !hash_equals($asset->sha256, $reference->sha256)
-        ) {
-            throw new DeskError('E-SCOPE');
-        }
-
-        return ['path' => $asset->path, 'sha256' => $asset->sha256, 'mime' => $asset->mime];
     }
 
     /** @return array{path: string, sha256: string, mime: string} */

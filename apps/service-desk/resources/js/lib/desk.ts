@@ -1,3 +1,4 @@
+import type { ManualAssetRef } from '../../../../../docs/project/contracts/contracts';
 import { csrfHeaders } from '@/lib/csrf';
 
 export type {
@@ -16,6 +17,7 @@ export type {
     RegistrationFields,
     SessionEvent,
     SessionPage,
+    SessionHistoryPage,
     SessionSummary,
     ViewScreen,
     DraftSnapshot,
@@ -32,6 +34,11 @@ export type {
     Workstation,
     WorkstationResult,
 } from '../../../../../docs/project/contracts/contracts';
+
+export function kioskDocumentUrl(asset: ManualAssetRef, generation: number) {
+    const slot = asset.mime === 'application/pdf' ? 'reviewed_pdf' : 'image';
+    return `/kiosk/documents/${asset.document_public_id}/files/${slot}?generation=${generation}`;
+}
 
 export class DeskRequestError extends Error {
     constructor(

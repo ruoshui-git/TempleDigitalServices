@@ -3,6 +3,8 @@
 namespace App\ServiceDesk;
 
 use App\Models\ExternalApp;
+use App\Models\User;
+use App\Support\AuditLogger;
 use App\Support\Tx;
 use stdClass;
 
@@ -36,7 +38,7 @@ final class ExternalSettings
             ->all();
     }
 
-    public static function create(stdClass $input): void
+    public static function create(User $actor, stdClass $input): void
     {
         DeskInput::object($input, ['key', ...self::FIELDS]);
         $key = DeskInput::text($input->key, 'key', 40);
@@ -46,17 +48,18 @@ final class ExternalSettings
         $changes = (array) $input;
         unset($changes['key']);
 
-        Tx::write(static function () use ($changes, $key): void {
+        Tx::write(static function () use ($actor, $changes, $key): void {
             if (ExternalApp::query()->whereKey($key)->exists()) {
                 DeskInput::invalid('key');
             }
             $app = new ExternalApp();
             $app->key = $key;
             self::save($app, $changes);
+            self::audit($actor, $app, 'external_app.create');
         });
     }
 
-    public static function edit(string $key, stdClass $input): void
+    public static function edit(User $actor, string $key, stdClass $input): void
     {
         if (!self::validKey($key)) {
             throw new DeskError('E-SCOPE');
@@ -66,10 +69,22 @@ final class ExternalSettings
             DeskInput::invalid('body');
         }
 
-        Tx::write(static function () use ($changes, $key): void {
+        Tx::write(static function () use ($actor, $changes, $key): void {
             $app = ExternalApp::query()->find($key) ?? throw new DeskError('E-SCOPE');
             self::save($app, $changes);
+            self::audit($actor, $app, 'external_app.update');
         });
+    }
+
+    private static function audit(User $actor, ExternalApp $app, string $action): void
+    {
+        AuditLogger::record([
+            'actor_type' => 'staff',
+            'actor_id' => strtoupper($actor->public_id),
+            'subject_type' => 'external_app',
+            'subject_public_id' => $app->public_id,
+            'action' => $action,
+        ]);
     }
 
     private static function validKey(string $key): bool

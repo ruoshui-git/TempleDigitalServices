@@ -90,5 +90,7 @@
     "formConsent": {
         "registration": "我同意使用上述信息办理本次登记",
         "contact": "我同意接收寺院活动联络"
-    }
+    },
+    "addCorrectionNote": "添加修改说明",
+    "signingHelp": "需要签名协助？请联系员工。"
 }
