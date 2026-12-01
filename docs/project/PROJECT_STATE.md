@@ -6,7 +6,7 @@ _Authoritative snapshot for recovery. Update after every milestone and before ri
 
 ## Current milestone
 
-**M1 complete** (M1a Linux foundation + M1b Windows runtime, both independently reviewed, fixed and re-verified on WSL and native Windows). CONTRACTS v1 frozen (D-013). Next: owner-approved host configuration (CA trust, scoped firewall per D-014), then M2.
+**M2/M3 phase A in progress** (task 4.1): idempotency v1 lease redesign, then the Check Collect domain and the Service Desk core in parallel. Root review checkpoint before the UI slices. Host: firewall applied; **CA trust awaits the owner (Windows confirmation dialog)**.
 
 ## Completed
 
