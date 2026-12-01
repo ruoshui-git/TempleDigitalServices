@@ -215,10 +215,14 @@ final class CheckController
         }
         $pdo->createFunction('collector_fold', $fold, 1);
         $term = $fold($needle);
-        $query->whereRaw('(instr(collector_fold(member_name), ?) > 0 OR instr(collector_fold(payer_name), ?) > 0)', [
-            $term,
-            $term,
-        ]);
+        $query->where(static function (Builder $matches) use ($needle, $term): void {
+            $matches->whereRaw('instr(collector_fold(member_name), ?) > 0', [
+                $term,
+            ])->orWhereRaw('instr(collector_fold(payer_name), ?) > 0', [$term]);
+            if (preg_match('/\A[0-9A-HJKMNP-TV-Z]{4}-?[0-9A-HJKMNP-TV-Z]{4}\z/i', $needle) === 1) {
+                $matches->orWhereRaw('substr(public_id, -8) = ?', [strtoupper(str_replace('-', '', $needle))]);
+            }
+        });
     }
 
     /** @return array<string, int> */

@@ -98,6 +98,7 @@ const columns = computed<ColumnDef<BatchRow>[]>(() => [
                 () => row.original.title,
             ),
     },
+    { accessorKey: 'code', header: t('batches.sort_code') },
     {
         accessorKey: 'status',
         header: t('batches.status'),
@@ -360,6 +361,9 @@ function create(data: BatchInput) {
                         class="font-semibold text-primary underline underline-offset-4"
                         >{{ row.title }}</Link
                     >
+                    <p class="text-sm tabular-nums text-muted-foreground">
+                        {{ t('batches.sort_code') }} · {{ row.code }}
+                    </p>
                     <div><StatusBadge :status="`batch.${row.status}`" /></div>
                     <p class="tabular-nums">
                         {{

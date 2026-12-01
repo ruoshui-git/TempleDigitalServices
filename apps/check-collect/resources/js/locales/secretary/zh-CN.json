@@ -7,7 +7,7 @@
     "selectedRevision": "当前查看版本",
     "effectiveRevision": "最新已移交版本",
     "generated": "报表生成时间",
-    "actor": "移交员工编号",
+    "actor": "移交人",
     "checksums": "报表与清单校验码",
     "manifestHash": "清单 SHA-256",
     "pdfHash": "PDF SHA-256",
@@ -26,5 +26,7 @@
     "version": "支票版本",
     "acknowledgment": "下载确认记录 JSON",
     "image_front": "支票正面",
-    "image_signature": "信众签名"
+    "image_signature": "信众签名",
+    "viewRecord": "查看支票 {number} · {member}",
+    "closeRecord": "关闭支票详情"
 }

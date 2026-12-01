@@ -35,7 +35,7 @@ final class BatchTransitions
             $id = (string) Str::ulid();
             $batchId = (int) DB::table('batches')->insertGetId([
                 'public_id' => $id,
-                'code' => $id,
+                'code' => self::nextCode(),
                 'location_id' => $location->id,
                 'status' => 'open',
                 'revision' => 1,
@@ -45,6 +45,17 @@ final class BatchTransitions
 
             return Batch::query()->findOrFail($batchId);
         });
+    }
+
+    private static function nextCode(): string
+    {
+        $prefix = 'B-' . now((string) config('app.display_timezone'))->format('Ymd') . '-';
+        $lastSequence = DB::table('batches')
+            ->whereRaw('code GLOB ?', [$prefix . '[0-9]*'])
+            ->selectRaw('MAX(CAST(substr(code, ?) AS INTEGER)) AS last_sequence', [strlen($prefix) + 1])
+            ->value('last_sequence');
+
+        return sprintf('%s%02d', $prefix, (int) $lastSequence + 1);
     }
 
     public function edit(User $actor, string $id, int $revision, BatchInput $input): Batch

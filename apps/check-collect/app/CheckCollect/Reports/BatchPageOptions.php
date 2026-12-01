@@ -11,9 +11,20 @@ use App\Models\Batch;
 use App\Models\Check;
 use App\Models\Location;
 use App\Models\PurposeCategory;
+use Illuminate\Support\Facades\DB;
 
 final class BatchPageOptions
 {
+    /** @return array<int, string> */
+    public static function handoverNames(Batch $batch): array
+    {
+        return DB::table('batch_handovers')
+            ->join('users', 'users.id', '=', 'batch_handovers.submitted_by')
+            ->where('batch_handovers.batch_id', $batch->id)
+            ->pluck('users.name', 'batch_handovers.report_revision')
+            ->all();
+    }
+
     /** @return array<string, mixed> Page controls only. Batch DTOs stay unchanged. */
     public static function controls(Batch $batch, bool $amend): array
     {

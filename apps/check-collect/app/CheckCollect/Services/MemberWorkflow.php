@@ -36,7 +36,7 @@ final class MemberWorkflow
                     ->first() ?? ContractError::Scope->fail();
                 $paths = DraftPurge::purgeLocked();
 
-                return [self::newDraft($location, $locale), $paths];
+                return [self::newDraft($location, $locale, (string) Str::ulid()), $paths];
             },
             static fn(array $committed) => DraftPurge::clean($committed[1]),
         );
@@ -58,7 +58,7 @@ final class MemberWorkflow
                 }
                 $paths = DraftPurge::purgeLocked();
                 CheckRecords::successorGuard($predecessor, issuedGrant: true);
-                $draft = self::newDraft($location, $locale, $predecessor);
+                $draft = self::newDraft($location, $locale, $grant->lineage_id, $predecessor);
                 MemberCredentials::expireCheck($predecessor);
 
                 return [$draft, $paths];
@@ -70,10 +70,13 @@ final class MemberWorkflow
     }
 
     /** @return array{draft: array<string, mixed>, credential: Credential} */
-    private static function newDraft(Location $location, Locale $locale, ?Check $predecessor = null): array
-    {
+    private static function newDraft(
+        Location $location,
+        Locale $locale,
+        string $lineage,
+        ?Check $predecessor = null,
+    ): array {
         MemberLimits::location($location->id);
-        $lineage = (string) Str::ulid();
         $check = CheckRecords::create($location, $lineage, (string) Str::ulid(), CheckValues::empty(), $predecessor);
         $cookie = MemberCredentials::create($check, 1, GrantKind::Draft, GrantCredential::Cookie, $lineage);
         History::check($check, $lineage, $predecessor === null ? 'create' : 'replacement_start');
@@ -123,22 +126,33 @@ final class MemberWorkflow
         });
     }
 
-    /** @return array{kind: 'correction', draft_url: string}|array{kind: 'replacement', start_url: string} */
+    /** @return array{kind: 'correction', draft_url: string, affected_fields: list<string>}|array{kind: 'replacement', start_url: string}|array{kind: 'replacement_resume', draft_url: string} */
     public function fix(#[SensitiveParameter] string $token): array
     {
-        $grant = MemberCredentials::find($token, GrantCredential::Cookie);
-        $check = MemberCredentials::target($grant);
-        if ($grant->kind === GrantKind::Replacement) {
-            MemberCredentials::replacement($grant, $check);
+        return Tx::read(static function () use ($token): array {
+            $grant = MemberCredentials::find($token, GrantCredential::Cookie);
+            $check = MemberCredentials::target($grant);
+            if ($grant->kind === GrantKind::Replacement) {
+                MemberCredentials::replacement($grant, $check);
 
-            return ['kind' => 'replacement', 'start_url' => '/s/replacements/' . $check->public_id . '/drafts'];
-        }
-        if ($grant->kind !== GrantKind::Correction) {
-            ContractError::Scope->fail();
-        }
-        MemberCredentials::editing($grant, $check);
+                return ['kind' => 'replacement', 'start_url' => '/s/replacements/' . $check->public_id . '/drafts'];
+            }
+            if ($grant->kind === GrantKind::Draft) {
+                MemberCredentials::replacementDraft($grant, $check);
 
-        return ['kind' => 'correction', 'draft_url' => '/s/drafts/' . $check->public_id];
+                return ['kind' => 'replacement_resume', 'draft_url' => '/s/drafts/' . $check->public_id];
+            }
+            if ($grant->kind !== GrantKind::Correction) {
+                ContractError::Scope->fail();
+            }
+            MemberCredentials::editing($grant, $check);
+
+            return [
+                'kind' => 'correction',
+                'draft_url' => '/s/drafts/' . $check->public_id,
+                'affected_fields' => History::correctionFields($check),
+            ];
+        });
     }
 
     /** @return array{reference: string, instructions: string} */

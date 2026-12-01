@@ -36,9 +36,12 @@ final readonly class SecretaryBatchController
         $id = BatchRequest::id($id);
         $actor = $request->user();
         $report = Tx::read(function () use ($actor, $id, $request): array {
-            CheckCollectPolicy::batch($actor, $id, secretaryPage: true);
+            $batch = CheckCollectPolicy::batch($actor, $id, secretaryPage: true);
 
-            return $this->files->secretary($actor, $id, BatchRequest::pageRevision($request));
+            $view = $this->files->secretary($actor, $id, BatchRequest::pageRevision($request));
+            $view['handoverName'] = BatchPageOptions::handoverNames($batch)[$view['report']['report_revision']] ?? null;
+
+            return $view;
         });
 
         return Inertia::render('Secretary/Show', $report);

@@ -39,12 +39,17 @@ const labels = computed(() => {
             (category ? purposeLabel(category, locale.value) : '—')
         );
     }
-    const { purpose_label_zh: zh, purpose_label_en: en } = signed.value;
-    return zh === en
-        ? zh
-        : locale.value === 'en'
-          ? `${en} · ${zh}`
-          : `${zh} · ${en}`;
+    return locale.value === 'en'
+        ? signed.value.purpose_label_en
+        : signed.value.purpose_label_zh;
+});
+const acknowledgedPurpose = computed(() => {
+    if (!signed.value) return [];
+    const items = [
+        { lang: 'zh-CN', label: signed.value.purpose_label_zh },
+        { lang: 'en', label: signed.value.purpose_label_en },
+    ];
+    return locale.value === 'en' ? items.reverse() : items;
 });
 </script>
 
@@ -182,6 +187,20 @@ const labels = computed(() => {
                 <p>
                     {{ evidence.payload.intent[locale === 'en' ? 'en' : 'zh'] }}
                 </p>
+                <dl>
+                    <dt class="text-sm text-muted-foreground">
+                        {{ t('collector.fields.purpose') }}
+                    </dt>
+                    <dd>
+                        <span
+                            v-for="item in acknowledgedPurpose"
+                            :key="item.lang"
+                            :lang="item.lang"
+                            class="block wrap-anywhere"
+                            >{{ item.label }}</span
+                        >
+                    </dd>
+                </dl>
                 <p class="text-sm text-muted-foreground">
                     {{ timestamp(evidence.signed_at, locale, timeZone) }}
                 </p>

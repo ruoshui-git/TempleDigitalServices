@@ -11,6 +11,7 @@ import {
 import { useI18n } from 'vue-i18n';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
+import { registrationReference } from '@/lib/registration-reference';
 import MemberNotice from './MemberNotice.vue';
 import MemberWizard from './MemberWizard.vue';
 import { draftPath, MemberError, memberJson, redeemLink } from './memberApi';
@@ -86,9 +87,9 @@ function openDraft() {
             );
         } else if (page.screen === 'fix') {
             resume(
-                page.kind === 'correction'
-                    ? await memberJson<MemberDraft>(page.draft_url, 'GET')
-                    : await memberJson<MemberDraft>(page.start_url, 'POST', {}),
+                page.kind === 'replacement'
+                    ? await memberJson<MemberDraft>(page.start_url, 'POST', {})
+                    : await memberJson<MemberDraft>(page.draft_url, 'GET'),
             );
         }
     });
@@ -124,7 +125,7 @@ onMounted(() => {
                 }
             });
         }
-    } else if (page.screen === 'fix' && page.kind === 'correction') {
+    } else if (page.screen === 'fix' && page.kind !== 'replacement') {
         openDraft();
     }
 });
@@ -168,6 +169,11 @@ onMounted(() => {
                 :initial-draft="draft"
                 :correction="
                     page.screen === 'fix' && page.kind === 'correction'
+                "
+                :affected-fields="
+                    page.screen === 'fix' && page.kind === 'correction'
+                        ? page.affected_fields
+                        : []
                 "
                 @back="goBack"
                 @submitted="receipt"
@@ -232,7 +238,7 @@ onMounted(() => {
                             <small>{{ t('member.reviewReference') }}</small>
                         </dt>
                         <dd class="wrap-anywhere font-mono tabular-nums">
-                            {{ page.reference }}
+                            {{ registrationReference(page.reference) }}
                         </dd>
                     </dl>
                 </template>

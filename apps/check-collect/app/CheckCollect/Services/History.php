@@ -2,6 +2,7 @@
 
 namespace App\CheckCollect\Services;
 
+use App\CheckCollect\Data\CheckValues;
 use App\Enums\CheckStatus;
 use App\Models\Check;
 use App\Models\User;
@@ -11,6 +12,23 @@ use Illuminate\Support\Facades\DB;
 
 final class History
 {
+    /** @return list<string> */
+    public static function correctionFields(Check $check): array
+    {
+        $fields = DB::table('check_events')
+            ->join('audit_events', 'audit_events.id', '=', 'check_events.audit_event_id')
+            ->where('check_events.check_id', $check->id)
+            ->where('audit_events.action', 'check.require_correction')
+            ->orderByDesc('check_events.seq')
+            ->value('check_events.affected_fields');
+
+        return (
+            is_string($fields)
+                ? array_values(array_intersect(CheckValues::MATERIAL, (array) json_decode($fields, true)))
+                : []
+        );
+    }
+
     /** @param list<string>|null $fields */
     public static function check(
         Check $check,

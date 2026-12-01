@@ -25,6 +25,11 @@ th, td {
 .date { white-space: nowrap; }
 .notes { white-space: pre-wrap; }
 .totals { margin-top: 5mm; }
+.sample-data {
+    color: #1c1a17;
+    background: #fff;
+    font-weight: 700;
+}
 .watermark {
     position: fixed;
     inset: 42% 0 auto;

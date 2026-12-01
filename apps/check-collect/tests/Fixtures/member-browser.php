@@ -35,20 +35,22 @@ switch ($argv[1] ?? null) {
         echo json_encode(['slug' => $location->slug], JSON_THROW_ON_ERROR);
         break;
     case 'correction':
+    case 'replacement':
+        $kind = $argv[1] === 'correction' ? GrantKind::Correction : GrantKind::Replacement;
         $check = Check::query()
             ->where('public_id', $argv[2] ?? null)
             ->sole();
         $changed = new CheckTransitions()->transition($collector, $check->public_id, $check->revision, [
-            'action' => 'require_correction',
+            'action' => 'require_' . $kind->value,
             'reason' => 'Fictional browser test',
-            'fields' => ['amount'],
+            ...($kind === GrantKind::Correction ? ['fields' => ['amount', 'purpose', 'front']] : []),
         ]);
         echo json_encode(
             new MemberWorkflow()->issue(
                 $collector,
                 $check->public_id,
                 $changed->revision,
-                GrantKind::Correction,
+                $kind,
                 'Fictional browser test',
             ),
             JSON_THROW_ON_ERROR,

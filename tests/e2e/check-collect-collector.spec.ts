@@ -4,10 +4,10 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { checkCollect } from "./origins";
 
-const evidence = new URL("../../artifacts/phase-b/cc-collector/", import.meta.url);
+const evidence = new URL("../../artifacts/phase-b-fixes/check-collect/collector/", import.meta.url);
 const collectorPath = "/collector/checks";
-const english = { dashboard: "Collector workspace", search: "Search member or payer" };
-const chinese = { dashboard: "收集员工作台", search: "搜索信众或交款人" };
+const english = { dashboard: "Collector workspace", search: "Search member, payer or registration reference" };
+const chinese = { dashboard: "收集员工作台", search: "按信众、交款人或登记编号搜索" };
 
 async function saveScreenshot(page: Page, name: string) {
   await mkdir(evidence, { recursive: true });
@@ -182,8 +182,15 @@ test.describe("collector desktop", () => {
     await drawer.getByLabel("原因").pressSequentially("Sample physical review");
     await drawer.getByRole("button", { name: "确认", exact: true }).press("Enter");
     await expect(drawer.getByText("暂缓处理", { exact: true }).first()).toBeVisible();
+    const evidenceZh = drawer.getByRole("region", { name: "版本 1" });
+    await expect(evidenceZh.locator("dl").first().getByText("演示 · 示例收款点 A", { exact: true })).toBeVisible();
+    await expect(evidenceZh.locator("dl").first().getByText("Sample · 示例收款点 A", { exact: true })).toHaveCount(0);
+    await expect(evidenceZh.locator('span[lang="en"]')).toHaveText("Sample · 示例收款点 A");
+    await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 8_000 });
     await scan(page, "collector drawer zh-CN");
     await saveScreenshot(page, "desktop-drawer-zh-CN.png");
+    await evidenceZh.getByRole("heading", { name: "确认凭证" }).scrollIntoViewIfNeeded();
+    await saveScreenshot(page, "desktop-acknowledgment-zh-CN.png");
     await page.keyboard.press("Escape");
     await expect(drawer).toBeHidden();
     await expect(page.getByRole("button", { name: "查看支票 #0002（示例成员甲）" })).toBeFocused();
@@ -193,6 +200,9 @@ test.describe("collector desktop", () => {
     await scan(page, "collector workspace en");
     await page.keyboard.press("j");
     await expect(drawer.getByRole("heading", { name: "Check #0002" })).toBeVisible();
+    const evidenceEn = drawer.getByRole("region", { name: "Version 1" });
+    await expect(evidenceEn.locator("dl").first().getByText("Sample · 示例收款点 A", { exact: true })).toBeVisible();
+    await expect(evidenceEn.locator('span[lang="zh-CN"]')).toHaveText("演示 · 示例收款点 A");
     await scan(page, "collector drawer en");
     await page.keyboard.press("Escape");
     await page.goto(checkCollect + "/dashboard");
