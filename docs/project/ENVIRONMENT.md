@@ -108,3 +108,18 @@ Procedure: back up `.wslconfig` → apply the dev profile → `wsl --shutdown` (
 Lessons for future restarts:
 - Expect to restart the T3 WSL backend by hand afterwards, and verify with `t3_environment_read` on env `<T3_WSL_ENV_ID>…`, not with `pgrep -f`. The pgrep probe gave a false positive by matching its own `bash -c` command line.
 - Don't restart WSL while WSL delegates are active.
+
+## Host configuration applied for the demo (2026-12-01, owner-approved Q2, D-014)
+
+| Change | State | Reversal |
+|---|---|---|
+| Demo runtime installed in `%LOCALAPPDATA%\TempleDigitalServices` (FrankenPHP 1.13.6 / PHP 8.5.13; private ACLs) | Done, seeded | Delete the folder after `Stop-Demo.ps1` (and untrust the CA first) |
+| Windows Firewall: 2 inbound rules, group `TDS-Demo-<root id>-8110` | **Applied.** Wi-Fi: Private, local `<HOST_WIFI_IP>`, remote its /24. Default Switch: Public, local gateway IP, remote its /20. TCP 8110/8111/8120/8121 only; program = the runtime's `frankenphp.exe` | `Start-Demo.ps1 -RemoveFirewall` (elevated) |
+| Local CA in `CurrentUser\Root` (`Caddy Local Authority - 2026 ECC Root`) | **Pending.** Windows shows a mandatory confirmation dialog that needs the owner's click; the unattended attempt timed out and installed nothing | `Install-Runtime.ps1 -TrustLocalCA` with the owner present; `-Untrust` removes it |
+
+Verification with the demo running:
+- Listeners bound only to 127.0.0.1, the Wi-Fi IP and the Default Switch IP. No `0.0.0.0`, no Caddy admin port 2019.
+- `/up` and `/s/` return 200 over HTTPS on both LAN IPs, validated against the local CA.
+- HTTP `:8120/s/` → 200; staff paths redirect (308/301) to HTTPS.
+- Note: Windows `curl` (Schannel) needs `--ssl-no-revoke` for a local CA, which has no revocation endpoint. Browsers don't hard-fail on this.
+- **Not yet verified:** access from another device (phone, kiosk VM) through the firewall.
