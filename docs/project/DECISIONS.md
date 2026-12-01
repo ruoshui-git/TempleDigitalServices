@@ -1,6 +1,6 @@
 # Decision Log
 
-## D-001 — Monorepo with private GitHub origin (2026-12-01)
+## D-001 — Monorepo with private GitHub origin (2026-12-01) — visibility superseded by D-012 (public)
 One repository for both apps, shared design resources and docs. Private GitHub repo `ruoshui-git/TempleDigitalServices` serves as the sync point between the Windows clone (root orchestration) and the WSL Linux-filesystem clone (development). Line endings are pinned to LF, except for PowerShell and cmd scripts.
 
 ## D-002 — Orchestration topology (2026-12-01)
@@ -107,3 +107,27 @@ Both CONTRACT ISSUEs raised by phase A are accepted:
 - Approved as requested by fix task 4.3 (M2AR-03): `pairing_attempts(key TEXT PK CHECK(length(key)=64), hits INTEGER >0, expires_at INTEGER) WITHOUT ROWID`. It is an atomic, single-UPSERT counter for the 5/min kiosk pairing limit.
 - It holds no domain data, so it stays **outside** the frozen domain contract. The Service Desk schema-equality test excludes exactly this table by name.
 - Any further implementation-private table needs the same explicit approval.
+
+## D-018 — CONTRACTS v1.3 additions from phase B (2026-12-01, approved; implemented by the phase-B fix task)
+All five CONTRACT ISSUEs raised by phase B are approved as small, additive changes:
+1. **Replacement resume:** `GET /s/fix` with a rotated draft grant whose check has a `replaces_check_id` renders a typed resume view for that live successor draft (same lineage). Invalid or other-kind grants still get 404.
+2. **Protected reasons:**
+   - New column `registrations.cancel_reason TEXT NULL CHECK(length ≤ 500)`.
+   - Staff-intervention (end/reset/takeover) reasons go in an allowlisted `reason` field (≤ 500 chars) of the corresponding `session_events.data`, visible only to admins and the session's owning employee.
+   - Audit rows keep fixed reason codes only.
+3. **Partial emergency contact in drafts:** each emergency-contact field is individually nullable in `RegistrationDraft`. Final submission still requires both fields or neither.
+4. **Staff mirror of manual assets:** `GET /console/sessions/{id}/assets/{slot}` is staff-authorized (session owner employee or admin) and limited to approved manual assets and exact slots of that session. It returns 404 otherwise.
+5. **External-app auditing:** `external_apps.public_id` (ULID, unique), plus allowlisted audit actions `external_app.create` / `external_app.update`. The live ChMeetings entry still resolves its URL only from `TDS_CHMEETINGS_URL` (D-011).
+
+The implementing task updates `contracts/service-desk.sql`, `contracts.ts` and `CONTRACTS.md` (v1.3) together with migrations and schema-equality tests, and reruns `verify.py`.
+
+## D-019 — Human-readable references (2026-12-01, from UX review 5.4)
+1. **Member registration reference** (`登记编号` / Registration reference): a display-only value derived from the check's ULID `public_id`. It is the last 8 Crockford base32 characters, shown as `XXXX-XXXX`. No schema change; the frozen identifier is unchanged.
+   - Collector search accepts it (case-insensitive, with or without the dash).
+   - Several matches are listed normally. At POC volumes 40 random bits make a collision negligible.
+   - Audit fields (ULIDs, versions, hashes) on the member review screen move under a collapsed `技术信息` / `Technical details`.
+2. **Batch code:** the existing `batches.code` holds a human code `B-YYYYMMDD-NN` (local display date of creation, plus a per-day sequence under the write lock). It is labelled `批次编号` / `Batch code` on every screen, report and export from now on; published revisions are untouched. Screens show the handing-over staff member's display name as `移交人` / `Handed over by`, not a ULID.
+3. **Signing accessibility (UX-02):** the canvas signature stays the primary method (owner preference). Both pads show assisted-route copy: the member pad `需要签名协助？请联系收集员。` / `Need help signing? Ask a collector.`; the kiosk pad `需要签名协助？请联系员工。` / `Need help signing? Ask an employee.` The assisted route for members is collector quick entry with staff attestation (CC-16). This is documented as an accessibility limitation.
+
+## D-020 — Guided correction note after visitor refusal (2026-12-01, from PBS-04; CONTRACTS v1.3)
+When a visitor's confirmation refusal moves a registration to `correction_requested` with an empty note, the owning employee or an intervening admin may add a non-blank note (≤ 500 chars) to the current refused submission. This uses action `add_correction_note`, under the expected-revision and pause guards. The kiosk correction screen is re-presented with the note via a fresh `screen_id`. Allowed and denied tests are required.

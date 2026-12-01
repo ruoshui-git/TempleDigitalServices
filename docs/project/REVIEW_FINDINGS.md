@@ -144,3 +144,35 @@ Reviewer: codex_personal / gpt-6.2-sol (high), task `delegate-task:cda6404a`, 20
 | M2AR-06 | Medium | Admin audit page missing; successful pairing/rotation not audited | Accepted |
 | M2AR-07 | Medium | `json_valid(NULL)` CHECK differs across SQLite versions | Accepted → D-016 explicit null checks, SQLite ≥ 3.45 |
 | M2AR-08 | Low | Browser isolation test never uses real visitor input, storage or history | Accepted |
+
+## Review 5.3 — Independent security/correctness review of phase B (`5ef3de9`)
+Reviewer: codex_ws1 / gpt-6.2-sol (high), task `delegate-task:a92651e3`. Verdict: **Request changes**. The reviewer independently ran Pest on Windows (CC 154/2131, SD 125/1376), verify.py (104 probes), Windows safety (45), and the native Chrome PDF smoke (0 px). All findings accepted → fix phase 5.5.
+
+| ID | Sev | Finding (short) | Disposition |
+|---|---|---|---|
+| PBS-01 | High | Member body limits enforced only after PHP parses the body | Accepted (Caddy `request_body` caps per route + 413 tests) |
+| PBS-02 | Medium | Correction/replacement QR uses the staff host (loopback) | Accepted (explicit configured member origin) |
+| PBS-03 | Medium | Launcher QR opens the M1 `/s/` placeholder, not `/s/{slug}` | Accepted |
+| PBS-04 | Medium | Employee cannot add a note after a visitor refusal | Accepted → D-020 |
+| PBS-05 | Medium | Guided cancellation reason discarded | Accepted → D-018 #2 |
+| PBS-06 | Low | JSON 419 lacks the `E-CSRF` envelope | Accepted |
+
+## Review 5.4 — Independent UX/accessibility review of phase B (`5ef3de9`)
+Reviewer: codex_ws2 / gpt-6.2-sol (high), WSL task `remote-delegate:e5cca06b`. Verdicts: member **poor**, kiosk **poor**, collector, batches, secretary and console **need fixes**. Evidence: 122 screenshots plus measurements in WSL `~/tds-evidence/ux-review-phase-b/`. All findings accepted → fix phase 5.5 (decisions D-019).
+
+| ID | Sev | Finding (short) |
+|---|---|---|
+| UX-01 | High | Member signature controls covered by the sticky footer on iPhone |
+| UX-02 | High | Signature pad pointer-only → assisted-route copy (D-019 #3) |
+| UX-03 | Medium | Two-step confirm/submit; focus lost |
+| UX-04 | Medium | ULIDs/hashes on review; unusable `登记编号` → D-019 #1 |
+| UX-05 | Medium | Correction doesn't name the affected fields; generic validation copy |
+| UX-06 | Medium | Collector purpose compound label |
+| UX-07 | Medium | Batch code = ULID; unlabeled staff ULID → D-019 #2 |
+| UX-08 | High | Secretary mobile accessible names; 16 px English "Close" |
+| UX-09 | Medium | Print watermark contrast 1.52:1; XLSX totals unlabeled |
+| UX-10 | High | Console mirror doesn't render manual PDFs → D-018 #4 |
+| UX-11 | Medium | Focusable content inside aria-hidden regions; history needs a workstation ULID |
+| UX-12 | High | Kiosk controls 44 px (need 64 px); mock form not on kiosk tokens |
+| UX-13 | High | Kiosk manual PDF not accessible; failure lacks an error code |
+| UX-14 | Medium | Blank reconnecting state; return-pending copy |
