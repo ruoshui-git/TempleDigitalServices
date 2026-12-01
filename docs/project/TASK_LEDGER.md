@@ -58,3 +58,13 @@ Phase B fix worker integration details from `integration/phase-b-fixes`
 | Windows launcher and Caddy | codex_ws4 | `node:delegated-task:command%3Amcp%3Abb4cb7b5-1061-43e9-9b25-594a4d3d8d3c%3Adelegate-task%3A6235cfe2-1066-4f9b-bba8-eb27ff2c3c0a` | `t3/phase-b-infra-launcher-fixes` @ `5e965bc` | PBS-01–03 (Caddy, Windows launcher and WSL development parity). |
 | 5.6 | Root verification of phase B + fixes: WSL fresh run SD 134/1693, CC 159/2245, e2e 19/19, probes 112, audit 0; Windows Test-DemoSafety pass; **Windows Run-AcceptanceTests FAILED** (SD PairingAttemptsTest concurrent processes; CC MemberHttpTest 308 vs 200; member fixture command) | WSL + Windows | root | — | local merge `96d02e0` (not pushed) | Windows fixes → 5.7 |
 | 5.7 | Fix Windows acceptance failures (phase B) | Windows (worktree) | codex_ws5 / gpt-6.2-sol (high) | `delegate-task:6702b9c7` | `t3/phase-b-windows-fixes` @ `b3314a9` → merged `f170796` | Done. **Root re-verified on both OSes:** WSL SD 134/1693, CC 160/2250, e2e 19/19, probes 112, audit 0; Windows Pest 134/134 + 160/160, Playwright 19/19, PDF 0 px, safety 58/58. Phase B merged to main |
+
+## M4a integration
+
+| Slice | WSL worker | Delegate task prefix | Pushed branch and commit |
+|---|---|---|---|
+| Check Collect seed data and integrity | `codex_ws1` | `delegate-task:f4ee4044` | `t3/m4a-cc-seed` at `2a3966c` |
+| Service Desk seed data and walkthrough | `codex_ws2` | `delegate-task:a9e9f267` | `t3/m4a-sd-demo-seeds-walkthrough` at `6ba4e3d` |
+| Operator documentation | `codex_ws3` | `delegate-task:4066f455` | `t3/m4a-operator-docs` at `0805581` |
+
+The three workers used `gpt-6.2-sol` with high reasoning effort. `integration/m4a` integrated them from `dfa2167` in a separate WSL worktree. The application and browser evidence is for `802f9ab`. Both Pest suites passed with Service Desk 134 tests and 1,716 assertions, and Check Collect 161 tests and 6,022 assertions. Playwright passed 21 of 21, including both seeded walkthroughs. Frozen-contract probes, PDF smokes, npm audits and the publication scan passed. Native Windows, the live ChMeetings view, the kiosk VM and physical devices remain unverified.
