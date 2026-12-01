@@ -4,7 +4,6 @@
     "loginDescription": "Enter your email and password below to log in",
     "email": "Email address",
     "password": "Password",
-    "remember": "Remember me",
     "confirmPassword": "Confirm password",
     "confirmDescription": "This is a secure area of the application. Please confirm your password before continuing.",
     "verifyEmail": "Email verification",

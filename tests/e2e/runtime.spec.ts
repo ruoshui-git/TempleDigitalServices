@@ -94,11 +94,17 @@ test("isolates staff sessions and CSRF on a shared browser under enforced CSP", 
     .poll(async () => (await context.request.get(`${checkCollect}/up`)).status())
     .toBe(200);
   await mkdir(smokeEvidence, { recursive: true });
-  const sdToken = await logIn(sd, serviceDesk, "employee@example.test", password, "service-desk");
+  const sdToken = await logIn(
+    sd,
+    serviceDesk,
+    "employee@sd.example.test",
+    password,
+    "service-desk",
+  );
   const ccToken = await logIn(
     cc,
     checkCollect,
-    "collector@example.test",
+    "collector@cc.example.test",
     password,
     "check-collect",
   );

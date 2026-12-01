@@ -19,6 +19,12 @@ check() (
     npm run format:check
     printf '\nOxlint\n'
     npm run lint
+    printf '\nShared design format and lint\n'
+    (
+        cd "$root"
+        "apps/$1/node_modules/.bin/oxfmt" --config "apps/$1/.oxfmtrc.json" --check packages/design
+        "apps/$1/node_modules/.bin/oxlint" --config "apps/$1/.oxlintrc.json" --deny-warnings packages/design
+    )
     printf '\nVue TypeScript\n'
     npm run types:check
     printf '\nPest\n'

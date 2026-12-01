@@ -14,8 +14,8 @@ final class PdfRenderer
     public function render(string $view, array $data, string $destination): void
     {
         $pdf = Pdf::view($view, array_merge($data, [
-            'pdfRegularFont' => $this->font('Regular'),
-            'pdfBoldFont' => $this->font('Bold'),
+            'pdfRegularFont' => $this->font('regular'),
+            'pdfBoldFont' => $this->font('bold'),
             'pdfDemo' => config('laravel-pdf.demo') === true,
         ]))
             ->setDriver(new PdfChromeDriver(Config::array('laravel-pdf.chrome')))
@@ -27,7 +27,7 @@ final class PdfRenderer
 
     private function font(string $weight): string
     {
-        $path = realpath(base_path("../../packages/design/fonts/NotoSansCJKsc-{$weight}.otf"));
+        $path = realpath(Config::string("laravel-pdf.fonts.{$weight}"));
 
         if ($path === false || !is_readable($path)) {
             throw new RuntimeException('PDF font unavailable. Fetch the locked fonts before rendering.');

@@ -3,9 +3,20 @@ import AppLayout from '@/layouts/AppLayout.vue';
 import AuthLayout from '@/layouts/AuthLayout.vue';
 import SettingsLayout from '@/layouts/settings/Layout.vue';
 import { initializeFlashToast } from '@/lib/flashToast';
+import { initializeCsrf } from '@/lib/csrf';
 import { createUiI18n } from '@/lib/i18n';
 
+const cspNonce =
+    typeof document === 'undefined'
+        ? undefined
+        : document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]')
+              ?.nonce;
+if (typeof document !== 'undefined') {
+    initializeCsrf();
+}
+
 void createInertiaApp({
+    defaults: { nonce: cspNonce },
     layout: (name) => {
         switch (true) {
             case name.startsWith('auth/'):

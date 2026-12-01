@@ -29,7 +29,7 @@ The role abbreviations below are E = employee, C = collector, S = secretary, A =
 | GET /dashboard | Staff web, verified user | → Starter dashboard. |
 | POST /locale | Web, guest or staff | Locale zh-CN or en → cookie and return to current page. |
 | GET /email/verify | Staff web | → Verification prompt. |
-| GET /email/verify/{id}/{hash} | Staff web, signed/throttled | Fortify verification parameters → verified account redirect. |
+| GET /email/verify/{id}/{hash} | Staff web, signed/throttled | Staff public ULID and signed verification parameters → verified account redirect. |
 | POST /email/verification-notification | Staff web, throttled | → Fortify verification response. |
 | GET, POST /user/confirm-password | Staff web | GET confirmation page, POST password → intended route on success. |
 | GET /user/confirmed-password-status | Staff web | → Confirmation freshness boolean. |
@@ -47,6 +47,7 @@ The role abbreviations below are E = employee, C = collector, S = secretary, A =
 
 | Method and path | Group / policy | Request → response |
 |---|---|---|
+| GET /s/ | Member read, public | → Fictional-data placeholder for the M1 smoke. |
 | GET /s/{slug} | Member read, active location | → Create-only landing, no existing records. |
 | POST /s/{slug}/drafts | Member write, active location | → Draft ULID and 24-hour draft grant cookie. Throttle 10/IP/hour and 200/location/day. |
 | GET /s/drafts/{id} *(proposal)* | Member read, same-check draft or applicable correction grant | → Token-free draft or pending-version form with purpose choices, configured required sides and owned upload metadata. |
@@ -164,9 +165,11 @@ Names below are logical migration units. Final timestamps and cross-slice prereq
 
 | App / owning slice | Migration | Columns and invariants |
 |---|---|---|
-| Both / M1 | Users and sessions | Laravel accounts, password reset token storage and sessions, plus app-specific role (SD employee/admin, CC collector/secretary/admin). No public reset, registration, passkey or two-factor routes. |
+| Both / M1 | Users and sessions | Laravel accounts, password reset token storage and sessions. No public reset, registration, passkey or two-factor routes. |
+| Both / M1 | User public IDs | Unique staff ULID for client props and signed verification links. Backfill existing staff. |
+| Both / M1 | Staff roles | Constrained role column (SD employee/admin, CC collector/secretary/admin). |
 | Both / M1 | Cache | Laravel cache/cache_locks, including staff throttles. |
-| Both / M1 | Idempotency | Scope, key, request_fingerprint, response, created_at and state for a reservation awaiting completion. Unique (scope, key). |
+| Both / M1 | Idempotency | The security-tables migration owns principal_type, principal_id, action, resource_public_id, key, request_fingerprint, nullable response and created_at/expires_at. A null response marks a pending reservation. Unique (scope, key). |
 | Both / M1 | Audit | Actor type/id, action, subject type/public ID, allowlisted changes JSON, reason, request ID, timestamp. Abort update and delete. |
 | CC / M2 domain | Locations | Public ULID, name, unique random 10-character slug, active/front_required/back_required. |
 | CC / M2 domain | Purpose categories | Bilingual labels, active, sort. |
@@ -200,13 +203,20 @@ The release migration creates these triggers after their tables. An UPDATE of an
 CREATE TRIGGER audit_events_no_update
 BEFORE UPDATE ON audit_events
 BEGIN
-    SELECT RAISE(ABORT, 'audit_events_append_only');
+    SELECT RAISE(ABORT, 'audit events are append-only');
+END;
+
+CREATE TRIGGER audit_events_no_replace
+BEFORE INSERT ON audit_events
+WHEN EXISTS (SELECT 1 FROM audit_events WHERE id = NEW.id)
+BEGIN
+    SELECT RAISE(ABORT, 'audit events are append-only');
 END;
 
 CREATE TRIGGER audit_events_no_delete
 BEFORE DELETE ON audit_events
 BEGIN
-    SELECT RAISE(ABORT, 'audit_events_append_only');
+    SELECT RAISE(ABORT, 'audit events are append-only');
 END;
 
 -- Check Collect only.
@@ -443,7 +453,7 @@ The batch manifest has batch, rows, totals and amendments (for amended reports).
 
 ### Idempotency scopes
 
-Scope is (principal type, stable principal ID, action, resource public ULID). Its key is unique for 24 hours. Reserve in a short BEGIN IMMEDIATE transaction before rendering. Reauthorize completed replays, return the same stored response for the same fingerprint, and reject the same key in the same scope with a different fingerprint with 422. Transition, audit and completed result commit together. Review the action labels and pending/error lifecycle in Q6–Q8.
+Scope is (principal type, stable principal ID, action, resource public ULID). Its key is unique for 24 hours. Reserve in a short BEGIN IMMEDIATE transaction before rendering. Reauthorize completed replays, return the same stored response for the same fingerprint, and reject the same key in the same scope with a different fingerprint with 422. Transition, audit and completed result commit together. M1 pending matches return 409 with Retry-After: 1. Review the action labels and reservation recovery in Q6–Q8.
 
 | Operation | Principal type and ID | Action and resource |
 |---|---|---|
@@ -547,7 +557,7 @@ Console and kiosk share renderer components with the mirror. The mirror is read-
 - **OPEN QUESTION Q2**. Specify error envelopes for validation, auth/resource denial, stale revisions/screen IDs and retryable reservation conflicts. Specify redirect, Inertia and JSON status contracts, pagination/filter keys and the grant-bound image/download error codes beyond those named in the architecture.
 - **OPEN QUESTION Q3**. §12.3 requires cancellation of a replacement-required predecessor when it was never received. §5.4 omits replacement_required from the cancellation transition. Confirm this transition and whether the flag may start a second successor if an earlier successor was cancelled.
 - **OPEN QUESTION Q4**. Confirm who files the amended handover, whether C can retrieve a submitted check file via a manifest slot, and which roles can see the contents of an amended report pending handover. §12.3 and §11 require explicit handover before S defaults to it.
-- **OPEN QUESTION Q5**. Confirm migration order and ownership for tables spanning multiple CC slices, and DB encodings for ULIDs, UTC, JSON, nullable snapshots and role data. Decide public identifiers for evidence and categories and whether ETags can use the workstation ULID to satisfy §3 while preserving the §12.4 shape. Confirm schema uniqueness for pending/current versions, reports, open registrations and active sessions.
+- **OPEN QUESTION Q5**. Confirm migration order and ownership for tables spanning multiple CC slices, and DB encodings for ULIDs, UTC, JSON, nullable snapshots and role data. Decide public identifiers for evidence and categories and whether ETags can use the workstation ULID to satisfy §3 while preserving the §12.4 shape. Confirm schema uniqueness for pending/current versions, reports, open registrations and active sessions. Include a direct INSERT OR REPLACE test for submitted rows and confirm whether every connection needs recursive_triggers for the chosen indexes.
 - **OPEN QUESTION Q6**. Freeze canonical encoding choices, inclusion/omission of null fields, numeric bound, decoded-payload handling and exact review DTO fields. Confirm proposed critical routes using Idempotency-Key, exact key syntax/length and fingerprint treatment for binary uploads (hash and slot versus canonical encoded bytes).
 - **OPEN QUESTION Q7**. Define grant lineage and principal identity after rotation and re-acknowledgment, correction and replacement expiry, and token-free receipt/correction URLs. Confirm whether redemption and successor creation share the same grant type and how to scope a second acknowledgment on the same check.
 - **OPEN QUESTION Q8**. Define the pending reservation response and bounded wait behavior, retry ownership after process failure or final-file cleanup, and which failure responses are stored. Confirm cookie/auth header precedence on a replay and response/body size limits.

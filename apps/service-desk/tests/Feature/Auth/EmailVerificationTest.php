@@ -46,7 +46,7 @@ class EmailVerificationTest extends TestCase
         Event::fake();
 
         $verificationUrl = URL::temporarySignedRoute('verification.verify', now()->addMinutes(60), [
-            'id' => $user->id,
+            'id' => $user->public_id,
             'hash' => sha1($user->email),
         ]);
 
@@ -65,11 +65,11 @@ class EmailVerificationTest extends TestCase
         Event::fake();
 
         $verificationUrl = URL::temporarySignedRoute('verification.verify', now()->addMinutes(60), [
-            'id' => $user->id,
+            'id' => $user->public_id,
             'hash' => sha1('wrong-email'),
         ]);
 
-        $this->actingAs($user)->get($verificationUrl);
+        $this->actingAs($user)->get($verificationUrl)->assertForbidden();
 
         Event::assertNotDispatched(Verified::class);
         $this->assertFalse($user->fresh()->hasVerifiedEmail());
@@ -82,11 +82,11 @@ class EmailVerificationTest extends TestCase
         Event::fake();
 
         $verificationUrl = URL::temporarySignedRoute('verification.verify', now()->addMinutes(60), [
-            'id' => 123,
+            'id' => $user->id,
             'hash' => sha1($user->email),
         ]);
 
-        $this->actingAs($user)->get($verificationUrl);
+        $this->actingAs($user)->get($verificationUrl)->assertForbidden();
 
         Event::assertNotDispatched(Verified::class);
         $this->assertFalse($user->fresh()->hasVerifiedEmail());
@@ -111,7 +111,7 @@ class EmailVerificationTest extends TestCase
         Event::fake();
 
         $verificationUrl = URL::temporarySignedRoute('verification.verify', now()->addMinutes(60), [
-            'id' => $user->id,
+            'id' => $user->public_id,
             'hash' => sha1($user->email),
         ]);
 

@@ -4,7 +4,6 @@
     "loginDescription": "请输入您的电子邮箱地址和密码。",
     "email": "电子邮箱地址",
     "password": "密码",
-    "remember": "记住登录状态",
     "confirmPassword": "确认密码",
     "confirmDescription": "请确认您的密码后继续。",
     "verifyEmail": "验证电子邮箱",
