@@ -454,9 +454,13 @@ function Get-TdsNetwork([switch]$LoopbackOnly) {
 
 function Get-TdsPorts([int]$PortBase) {
     @{
-        'service-desk' = @{ Http = $PortBase; Https = $PortBase + 1 }
+        'service-desk' = @{ Http = $PortBase; Https = $PortBase + 1; Mock = $PortBase + 2 }
         'check-collect' = @{ Http = $PortBase + 10; Https = $PortBase + 11 }
     }
+}
+
+function Get-TdsListenerPorts($Ports) {
+    $Ports.Values | ForEach-Object { $_.Values } | Sort-Object
 }
 
 function Get-TdsOrigins([string[]]$Addresses, [string]$Scheme, [int]$Port) {
@@ -489,6 +493,12 @@ admin off
         TDS_PUBLIC_ROOT = (Join-Path (Get-TdsAppPath $Paths $App) 'public').Replace('\', '/')
         TDS_CA_STORAGE = $Paths.Caddy.Replace('\', '/')
         TDS_HTTPS_ORIGIN = "https://{http.request.host}:$($Ports.Https)"
+    }
+    if ($App -eq 'service-desk') {
+        $values.TDS_MOCK_SITES = (Get-TdsOrigins $Addresses 'https' $Ports.Mock) -join ', '
+        $values.TDS_KIOSK_ANCESTORS = (Get-TdsOrigins $Addresses 'https' $Ports.Https) -join ' '
+        $values.TDS_MOCK_ROOT = (Join-Path $Paths.Project 'infra/mock-form').Replace('\', '/')
+        $values.TDS_DESIGN_ROOT = (Join-Path $Paths.Project 'packages/design').Replace('\', '/')
     }
     $config = [regex]::Replace($template, '\{\$(TDS_[A-Z_]+)\}', {
         param($match)
@@ -619,7 +629,7 @@ function Get-TdsFirewallGroup($Paths, [int]$PortBase) {
 }
 
 function Get-TdsFirewallPlan($Paths, $Network, $Ports, [int]$PortBase) {
-    $localPorts = @($Ports.Values | ForEach-Object { $_.Http; $_.Https } | Sort-Object)
+    $localPorts = @(Get-TdsListenerPorts $Ports)
     $group = Get-TdsFirewallGroup $Paths $PortBase
     foreach ($entry in $Network) {
         $ip = [ipaddress]::Parse($entry.Address)

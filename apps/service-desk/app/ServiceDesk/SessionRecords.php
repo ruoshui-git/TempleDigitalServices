@@ -128,4 +128,20 @@ final class SessionRecords
             $reason,
         );
     }
+
+    /** @return array<string, mixed> */
+    public static function summary(ServiceSession $session): array
+    {
+        return [
+            'public_id' => $session->public_id,
+            'workstation_public_id' => $session->workstation->public_id,
+            'employee_public_id' => strtoupper($session->employee->public_id),
+            'generation' => $session->generation,
+            'status' => $session->status->value,
+            'revision' => $session->revision,
+            'started_at' => $session->started_at,
+            'ended_at' => $session->ended_at,
+            'end_reason' => $session->end_reason,
+        ];
+    }
 }

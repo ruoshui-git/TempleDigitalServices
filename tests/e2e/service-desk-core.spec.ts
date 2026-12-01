@@ -24,7 +24,8 @@ async function logIn(page: Page, role: "admin" | "employee") {
   await page.locator("#password").fill(password);
   await page.locator('[data-test="login-button"]').click();
   await expect(page).toHaveURL(`${serviceDesk}/dashboard`);
-  await page.getByRole("main").getByRole("link", { name: "员工工作台" }).click();
+  await expect(page.getByRole("heading", { name: "员工工作台" })).toBeVisible();
+  await page.goto(`${serviceDesk}/console`);
   await expect(page).toHaveURL(`${serviceDesk}/console`);
 }
 

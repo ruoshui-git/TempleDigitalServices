@@ -1,7 +1,23 @@
 import { csrfHeaders } from '@/lib/csrf';
 
 export type {
+    CompleteExternal,
     ConsolePage,
+    DocumentSummary,
+    ExternalApp,
+    ExternalAppCreate,
+    ExternalAppEdit,
+    ExternalAppSetting,
+    ExternalLaunch,
+    ExternalScreen,
+    ExternalWrite,
+    Page,
+    RegistrationDraft,
+    RegistrationFields,
+    SessionEvent,
+    SessionPage,
+    SessionSummary,
+    ViewScreen,
     DraftSnapshot,
     DraftValue,
     KioskActive,
@@ -47,6 +63,7 @@ export async function deskRequest(
         credentials: 'same-origin',
         signal: options.signal,
         headers: {
+            'X-Requested-With': 'XMLHttpRequest',
             Accept: 'application/json',
             'X-Requested-With': 'XMLHttpRequest',
             ...(options.method ? csrfHeaders() : {}),

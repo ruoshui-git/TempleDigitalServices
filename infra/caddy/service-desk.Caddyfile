@@ -12,3 +12,37 @@
 	root * "{$TDS_PUBLIC_ROOT}"
 	php_server
 }
+
+{$TDS_MOCK_SITES} {
+	bind {$TDS_BIND_ADDRESSES}
+	tls internal
+	header {
+		Cache-Control "no-store"
+		Content-Security-Policy "default-src 'none'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors {$TDS_KIOSK_ANCESTORS}"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options nosniff
+	}
+	request_header -Cookie
+
+	@mock {
+		method GET HEAD
+		path /mock-form /mock-form.css /mock-form.js
+	}
+	handle @mock {
+		root * "{$TDS_MOCK_ROOT}"
+		rewrite /mock-form /mock-form.html
+		file_server
+	}
+	@tokens {
+		method GET HEAD
+		path /tokens.css
+	}
+	handle @tokens {
+		root * "{$TDS_DESIGN_ROOT}"
+		file_server
+	}
+	handle {
+		respond 404
+	}
+}

@@ -41,6 +41,17 @@ final class DeskAudit
         );
     }
 
+    public static function externalCompletion(User $actor, ServiceSession $session, ?string $reasonCode): void
+    {
+        self::record(
+            strtoupper($actor->public_id),
+            $session,
+            'external.completed',
+            ['revision' => $session->revision, 'generation' => $session->generation],
+            $reasonCode,
+        );
+    }
+
     /** @param 'workstation.paired'|'workstation.credential_rotated' $action */
     public static function pairing(Workstation $station, string $action): void
     {

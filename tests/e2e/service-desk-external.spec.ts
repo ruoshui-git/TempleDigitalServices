@@ -1,0 +1,245 @@
+import { mkdir } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { expect, test, type Frame, type Page } from "@playwright/test";
+import axe from "axe-core";
+import type { ExternalLaunch, KioskActive } from "../../docs/project/contracts/contracts";
+import { serviceDesk } from "./origins";
+
+const base = Number(process.env.TDS_WINDOWS_SMOKE_PORT_BASE ?? process.env.TDS_DEV_PORT_BLOCK ?? 8300);
+const mock = `https://127.0.0.1:${base + (process.env.TDS_WINDOWS_SMOKE_PORT_BASE ? 2 : 4)}`;
+const evidence = fileURLToPath(new URL("../../artifacts/phase-b/sd-external-history-mirror/", import.meta.url));
+
+test.use({ channel: "chromium", viewport: { width: 1280, height: 800 } });
+
+async function login(page: Page) {
+  await page.goto(`${serviceDesk}/login`);
+  await page.locator("#email").fill("admin@sd.example.test");
+  await page.locator("#password").fill(process.env.TDS_DEMO_PASSWORD ?? "");
+  await page.locator('[data-test="login-button"]').click();
+  await expect(page).toHaveURL(`${serviceDesk}/dashboard`);
+  await expect(page.getByRole("heading", { name: "员工工作台" })).toBeVisible();
+}
+
+async function startSession(staff: Page, kiosk: Page, station: string) {
+  await staff.locator("#desk-station-name").fill(station);
+  await staff.getByRole("button", { name: "添加工作站" }).click();
+  await expect(staff.locator("#desk-workstation")).toHaveText(station);
+  await staff.getByRole("button", { name: "生成配对码" }).click();
+  const code = staff.getByTestId("desk-pair-code");
+  await expect(code).toHaveText(/^[A-Z2-9]{8}$/);
+  const shell = await kiosk.goto(`${serviceDesk}/kiosk`);
+  expect(shell?.headers()["content-security-policy"]).toContain(`frame-src ${mock};`);
+  expect(shell?.headers()["content-security-policy-report-only"]).toBeUndefined();
+  await kiosk.locator("#pairing-code").fill(await code.innerText());
+  await kiosk.getByRole("button", { name: "配对访客屏" }).click();
+  await expect(kiosk.getByRole("heading", { name: "欢迎光临" })).toBeVisible();
+  await staff.getByRole("button", { name: "开始会话" }).click();
+  await expect(staff.getByRole("button", { name: "显示画面" })).toBeVisible();
+}
+
+async function chooseScreen(staff: Page, option: string) {
+  await staff.locator("#desk-screen-type").click();
+  await staff.getByRole("option", { name: option, exact: true }).click();
+}
+
+async function scan(target: Page | Frame, label: string) {
+  await target.evaluate(axe.source);
+  const violations = await target.evaluate(async () => {
+    const { violations } = await window.axe.run(document, { iframes: false });
+    return violations
+      .filter(({ impact }) => impact === "serious" || impact === "critical")
+      .map(({ id, impact, nodes }) => ({ id, impact, targets: nodes.map(({ target }) => target) }));
+  });
+  expect(violations, label).toEqual([]);
+}
+
+async function shot(page: Page, name: string) {
+  await mkdir(evidence, { recursive: true });
+  await page.screenshot({ path: `${evidence}${name}.png`, animations: "disabled" });
+}
+
+async function requestKiosk(page: Page, action: string, state: KioskActive) {
+  const csrf = await page.locator('meta[name="csrf-token"]').getAttribute("content");
+  expect(csrf).toBeTruthy();
+  return page.request.post(`${serviceDesk}/kiosk/screens/${state.screen.screen_id}/external-${action}`, {
+    headers: { Accept: "application/json", "X-CSRF-TOKEN": csrf! },
+    data: { expected_revision: state.revision },
+  });
+}
+
+test("isolates the iframe, keeps return state after reload, and mirrors draft and history", async ({ browser, page: staff }) => {
+  test.setTimeout(90_000);
+  const visitor = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
+  try {
+    const kiosk = await visitor.newPage();
+    await login(staff);
+    await startSession(staff, kiosk, "虚构窗口 · Fixture A");
+
+    const blocked = await kiosk.evaluate((target) => new Promise<string>((resolve) => {
+      const frame = document.createElement("iframe");
+      frame.title = "CSP probe";
+      document.addEventListener("securitypolicyviolation", (event) => {
+        frame.remove();
+        resolve(event.violatedDirective);
+      }, { once: true });
+      frame.src = target;
+      document.body.append(frame);
+    }), `${serviceDesk}/up`);
+    expect(blocked).toBe("frame-src");
+
+    await chooseScreen(staff, "外部表单");
+    await expect(staff.locator("#desk-external")).toHaveText("外部表单演示");
+    const launch = kiosk.waitForResponse((response) => response.url().endsWith("/external-launch"));
+    await staff.getByRole("button", { name: "在访客屏打开表单" }).click();
+    const launched: ExternalLaunch = await (await launch).json();
+    expect(launched).toMatchObject({ result: "launch", url: `${mock}/mock-form`, mode: "iframe" });
+
+    const iframe = kiosk.getByTestId("external-frame");
+    await expect(iframe).toHaveAttribute("sandbox", "allow-forms allow-scripts allow-same-origin");
+    await expect(iframe).toHaveAttribute("credentialless", "");
+    const form = iframe.contentFrame();
+    await expect(form.getByRole("heading", { name: "外部表单演示" })).toBeVisible();
+    const formFrame = kiosk.frames().find((frame) => frame.url() === `${mock}/mock-form`)!;
+    const unrelated = await visitor.request.get(`${mock}/kiosk/state`);
+    expect(unrelated.status()).toBe(404);
+    expect(unrelated.headers()["set-cookie"]).toBeUndefined();
+    const staticResponse = await visitor.request.get(`${mock}/mock-form`);
+    expect(staticResponse.headers()["set-cookie"]).toBeUndefined();
+    expect(staticResponse.headers()["content-security-policy"]).toContain("form-action 'none'");
+    expect((await visitor.request.post(`${mock}/mock-form`)).status()).toBe(404);
+    await expect(staff.locator("iframe")).toHaveCount(0);
+    await expect(staff.getByText("表单已在访客屏打开。")).toBeVisible();
+    await scan(staff, "Chinese console with external mirror");
+    await scan(kiosk, "Chinese kiosk with sandboxed frame");
+    await scan(formFrame, "Chinese mock form");
+    await staff.getByText("Veyon 远程协助").click();
+    await expect(staff.getByText("Start application", { exact: true })).toBeVisible();
+    await expect(staff.getByText("启动应用程序", { exact: true })).toBeVisible();
+    await expect(staff.getByText("kiosk-return", { exact: true })).toBeVisible();
+    await shot(staff, "zh-CN-console-external");
+    await shot(kiosk, "zh-CN-kiosk-external");
+    await staff.getByTestId("locale-toggle").click();
+    await expect(staff.getByRole("heading", { name: "Employee console" })).toBeVisible();
+    await scan(staff, "English console with external mirror");
+    await staff.getByTestId("locale-toggle").click();
+    await expect(staff.getByRole("heading", { name: "员工工作台" })).toBeVisible();
+
+    await form.getByRole("button", { name: "English" }).click();
+    await expect(form.getByRole("heading", { name: "Mock external form" })).toBeVisible();
+    await scan(formFrame, "English mock form");
+    await kiosk.getByRole("button", { name: "English" }).click();
+    await expect(kiosk.locator("html")).toHaveAttribute("lang", "en");
+    await scan(kiosk, "English kiosk with sandboxed frame");
+    await kiosk.getByRole("button", { name: "简体中文" }).click();
+    await form.getByRole("button", { name: "简体中文" }).click();
+    await form.getByRole("radio", { name: "上午场" }).check();
+    await form.getByRole("button", { name: "完成演示" }).click();
+    await expect(form.getByRole("status")).toHaveText("演示已完成。请返回服务台。");
+
+    await staff.getByRole("button", { name: "标记演示表单已完成" }).click();
+    await expect(staff.getByText("已记录演示表单完成。", { exact: true })).toBeVisible();
+    await expect(form.getByRole("status")).toBeVisible();
+    await staff.reload();
+    await expect(staff.getByText("已记录演示表单完成。", { exact: true })).toBeVisible();
+
+    await kiosk.reload();
+    await expect(kiosk.getByText("表单已打开。请联系员工返回服务台。")).toBeVisible();
+    await expect(iframe).toHaveCount(0);
+    await expect(kiosk.getByRole("button", { name: "打开表单" })).toHaveCount(0);
+    const current: KioskActive = await (await visitor.request.get(`${serviceDesk}/kiosk/state`)).json();
+    const missingCsrf = await visitor.request.post(
+      `${serviceDesk}/kiosk/screens/${current.screen.screen_id}/external-launch`,
+      { headers: { Accept: "application/json" }, data: { expected_revision: current.revision } },
+    );
+    expect(missingCsrf.status()).toBe(419);
+    const duplicate = await requestKiosk(kiosk, "launch", current);
+    expect(duplicate.ok()).toBe(true);
+    const duplicateBody = await duplicate.json();
+    expect(duplicateBody.result).toBe("return_pending");
+    expect(duplicateBody).not.toHaveProperty("url");
+    await kiosk.getByRole("button", { name: "请求返回服务台" }).click();
+    await expect(staff.getByText("访客已请求返回。")).toBeVisible();
+    await shot(kiosk, "zh-CN-kiosk-return-pending");
+
+    await chooseScreen(staff, "信息填写");
+    await staff.locator("#desk-heading-zh").fill("演示访客信息");
+    await staff.locator("#desk-heading-en").fill("Sample visitor information");
+    await staff.getByRole("button", { name: "显示画面" }).click();
+    await kiosk.locator("#visitor-name").fill("示例访客");
+    await kiosk.locator("#visitor-phone").fill("2025550100");
+    const notModified = staff.waitForResponse((response) => response.url().endsWith("/state") && response.status() === 304);
+    await expect(staff.getByRole("heading", { name: "访客草稿" })).toBeVisible();
+    await expect(staff.getByText("示例访客", { exact: true })).toBeVisible();
+    await notModified;
+    await expect(staff.getByRole("textbox", { name: "姓名", exact: true })).toHaveCount(0);
+    await shot(staff, "zh-CN-console-draft");
+    await kiosk.getByRole("button", { name: "提交信息" }).click();
+    await expect(staff.getByRole("heading", { name: "访客答复" })).toBeVisible();
+    await expect(staff.getByText("已提交信息", { exact: true })).toBeVisible();
+
+    await staff.getByTestId("locale-toggle").click();
+    await expect(staff.getByRole("heading", { name: "Employee console" })).toBeVisible();
+    await scan(staff, "English console with response");
+    await staff.getByTestId("locale-toggle").click();
+    await expect(staff.getByRole("link", { name: "会话历史" })).toBeVisible();
+    await staff.getByRole("link", { name: "会话历史" }).click();
+    await expect(staff.getByRole("heading", { name: "会话历史" })).toBeVisible();
+    await scan(staff, "Chinese history list");
+    await shot(staff, "zh-CN-history-list");
+    await staff.getByTestId("locale-toggle").click();
+    await expect(staff.getByRole("heading", { name: "Session history" })).toBeVisible();
+    await scan(staff, "English history list");
+    await staff.getByTestId("locale-toggle").click();
+    await expect(staff.getByRole("heading", { name: "会话历史" })).toBeVisible();
+    await staff.locator("tbody th a").first().click();
+    await expect(staff.getByRole("heading", { name: "会话时间线" })).toBeVisible();
+    await expect(staff.getByRole("heading", { name: "已打开外部表单" })).toBeVisible();
+    await expect(staff.getByRole("heading", { name: "访客已请求返回" })).toBeVisible();
+    await expect(staff.getByRole("heading", { name: "已记录演示表单完成" })).toBeVisible();
+    await expect(staff.getByRole("heading", { name: "协议文件" })).toBeVisible();
+    await scan(staff, "Chinese history details");
+    await shot(staff, "zh-CN-history-detail");
+    await staff.getByTestId("locale-toggle").click();
+    await expect(staff.getByRole("heading", { name: "Session timeline" })).toBeVisible();
+    await scan(staff, "English history details");
+  } finally {
+    await visitor.close();
+  }
+});
+
+test("admin can configure the mock's full-page mode and return to the paired kiosk", async ({ browser, page: staff }) => {
+  test.setTimeout(70_000);
+  const visitor = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
+  try {
+    const kiosk = await visitor.newPage();
+    await login(staff);
+    await staff.getByRole("link", { name: "外部表单", exact: true }).click();
+    await expect(staff.getByRole("heading", { name: "外部表单", exact: true })).toBeVisible();
+    await staff.getByRole("button", { name: "编辑ChMeetings 表单" }).click();
+    await expect(staff.locator("#external-url")).toHaveCount(0);
+    await expect(staff.locator("#external-mode")).toBeDisabled();
+    await staff.getByRole("button", { name: "编辑外部表单演示" }).click();
+    await staff.locator("#external-mode").selectOption("top_level");
+    await staff.getByRole("button", { name: "保存设置" }).click();
+    await expect(staff.getByRole("paragraph").filter({ hasText: "整页显示" })).toBeVisible();
+    await scan(staff, "Chinese external settings");
+    await shot(staff, "zh-CN-external-settings");
+    await staff.getByTestId("locale-toggle").click();
+    await expect(staff.getByRole("heading", { name: "External forms", exact: true })).toBeVisible();
+    await scan(staff, "English external settings");
+    await staff.getByTestId("locale-toggle").click();
+    await staff.getByRole("main").getByRole("link", { name: "员工工作台" }).click();
+    await startSession(staff, kiosk, "虚构窗口 · Fixture B");
+    await chooseScreen(staff, "外部表单");
+    await expect(staff.locator("#desk-external")).toHaveText("外部表单演示");
+    await staff.getByRole("button", { name: "在访客屏打开表单" }).click();
+    await expect(kiosk).toHaveURL(`${mock}/mock-form`);
+    await expect(kiosk.getByRole("heading", { name: "外部表单演示" })).toBeVisible();
+    await kiosk.goto(`${serviceDesk}/kiosk`);
+    await expect(kiosk.getByText("表单已打开。请联系员工返回服务台。")).toBeVisible();
+    await expect(kiosk.getByTestId("external-frame")).toHaveCount(0);
+    await expect(kiosk.getByRole("button", { name: "打开表单" })).toHaveCount(0);
+  } finally {
+    await visitor.close();
+  }
+});

@@ -69,6 +69,15 @@ start() {
         export TDS_HTTPS_ORIGIN="https://$TDS_BIND_ADDRESSES:$https_port"
         export TDS_HTTPS_SITES="$TDS_HTTPS_ORIGIN"
         export APP_URL="$TDS_HTTPS_ORIGIN"
+        if [[ "$name" == service-desk ]]; then
+            export TDS_MOCK_FORM_ORIGIN="https://$TDS_BIND_ADDRESSES:$((block + 4))"
+            export TDS_MOCK_SITES="$TDS_MOCK_FORM_ORIGIN"
+            export TDS_MOCK_ROOT="$root/infra/mock-form"
+            export TDS_DESIGN_ROOT="$root/packages/design"
+            export TDS_KIOSK_ANCESTORS="$TDS_HTTPS_ORIGIN"
+            export TDS_KIOSK_ORIGINS="$TDS_HTTPS_ORIGIN"
+            export TDS_KIOSK_FRAME_ORIGINS="$TDS_MOCK_FORM_ORIGIN${TDS_KIOSK_FRAME_ORIGINS:+,$TDS_KIOSK_FRAME_ORIGINS}"
+        fi
         if [[ -n "$http_port" ]]; then
             export TDS_HTTP_SITES="http://$TDS_BIND_ADDRESSES:$http_port"
             export TDS_MEMBER_ORIGINS="${TDS_MEMBER_ORIGINS:-$TDS_HTTP_SITES,$TDS_HTTPS_ORIGIN}"
@@ -103,5 +112,6 @@ done
 start check-collect "$((block + 2))" "$((block + 3))"
 printf 'Service Desk: https://127.0.0.1:%d\n' "$((block + 1))"
 printf 'Check Collect: https://127.0.0.1:%d · member HTTP: http://127.0.0.1:%d/s/\n' "$((block + 2))" "$((block + 3))"
+printf 'Mock external form: https://127.0.0.1:%d/mock-form\n' "$((block + 4))"
 printf 'Runtime logs: %s\n' "$run_dir"
 wait -n "${pids[@]}"

@@ -6,7 +6,8 @@ import type { ManualAssetRef } from '@/lib/desk';
 
 const props = defineProps<{
     asset: ManualAssetRef;
-    generation: number;
+    generation?: number;
+    staffReviewed?: boolean;
     title: string;
 }>();
 const { t } = useI18n();
@@ -16,7 +17,9 @@ const failed = ref(false);
 const abort = new AbortController();
 let task: PDFDocumentLoadingTask | undefined;
 const slot = props.asset.mime === 'application/pdf' ? 'reviewed_pdf' : 'image';
-const url = `/kiosk/documents/${props.asset.document_public_id}/files/${slot}?generation=${props.generation}`;
+const url = props.staffReviewed
+    ? `/console/documents/${props.asset.document_public_id}/files/reviewed_pdf`
+    : `/kiosk/documents/${props.asset.document_public_id}/files/${slot}?generation=${props.generation}`;
 
 onMounted(async () => {
     try {
