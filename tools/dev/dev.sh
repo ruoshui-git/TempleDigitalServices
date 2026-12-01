@@ -125,7 +125,6 @@ start() {
         if [[ -n "$http_port" ]]; then
             export TDS_HTTP_SITES="http://$TDS_BIND_ADDRESSES:$http_port"
             export TDS_MEMBER_ORIGIN="$member_origin" TDS_MEMBER_ORIGINS="$member_origins"
-            export PHP_INI_SCAN_DIR="$PWD/config"
         fi
         if [[ "$mode" != dev ]]; then
             export APP_ENV=local APP_DEBUG=false APP_DEMO=true
@@ -158,6 +157,9 @@ start() {
                 exit 1
             fi
         fi
+        # Apply the HTTP upload settings only to FrankenPHP. The system PHP CLI
+        # uses its own scan directory to load modules for migration and seeding.
+        if [[ "$name" == check-collect ]]; then export PHP_INI_SCAN_DIR="$PWD/config"; fi
         exec "$binary" run --config "$root/infra/caddy/$name.Caddyfile" --adapter caddyfile
     ) >"$run_dir/$name.log" 2>&1 &
     pids+=("$!")
