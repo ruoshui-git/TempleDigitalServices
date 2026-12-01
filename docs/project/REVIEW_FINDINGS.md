@@ -102,3 +102,21 @@ Reviewer: codex_personal / gpt-6.2-sol (high), task `delegate-task:8dc70d2e`, 20
 | M1R-07 | Medium | CC HTTP listener relies on Caddy matching only; path-variant tests missing | Accepted → fix task 3.6 (Laravel-level HTTPS enforcement + path-variant tests) |
 | M1R-08 | Low | Login test doesn't assert session ID rotation; placeholder tests | Accepted → fix task 3.6 |
 | M1R-09 | Low | Locale toggle language names hard-coded | Accepted → fix task 3.6 |
+
+## Review 3.7 — Independent review of M1b Windows scripts (`e0f7b8f`)
+
+Reviewer: codex_ws4 / gpt-6.2-sol (high), task `delegate-task:31d76308`, 2026-12-01. Verdict: **Do not merge as-is**. The reviewer verified: all scripts parse (PS 7.6); reset deletion targets are fixed and literal; PID checks use the image path, start time and handle; firewall plans are tightly scoped apart from profiles; downloads are SHA-256-pinned over HTTPS; the launcher holds no passwords. All findings accepted → fix task 3.8.
+
+| ID | Sev | Finding (short) | Disposition |
+|---|---|---|---|
+| M1BR-01 | High | Module `ErrorActionPreference=Continue`; a PID write failure can leave an untracked live listener | Accepted |
+| M1BR-02 | High | Reset `-AppDataPath` could target the other app's or the data root's marked directory | Accepted (app-bound markers, strict descendant, bypass tests) |
+| M1BR-03 | Medium | Ambiguous PID inspection treated as stale | Accepted |
+| M1BR-04 | Medium | Firewall rules include Public, and the idempotence check ignores profiles | Accepted with D-014 (Public only for the Default Switch, tightly pinned) |
+| M1BR-05 | Medium | CA trust/untrust by file path | Accepted (validated cert object, recorded thumbprint) |
+| M1BR-06 | Medium | Reinstall reuses extracted runtime unverified; curl protocols unrestricted | Accepted |
+| M1BR-07 | Medium | Inherited ACLs on secrets; non-atomic `.env` rewrite | Accepted |
+| M1BR-08 | Medium | Acceptance rebuilds the operator's checkout | Accepted (disposable worktree) |
+| M1BR-09 | Medium | No Windows PDF qualification smoke in the acceptance runner | Accepted |
+| M1BR-10 | Low | Wayfinder PHP command via shell string | Accepted |
+| M1BR-11 | Low | Quick start unseeded; launcher picks the first IP silently | Accepted |

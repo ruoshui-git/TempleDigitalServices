@@ -87,3 +87,9 @@ The owner approved the consolidated plan with these changes and answers:
 - **Root sign-off evidence:** reran `verify.py` independently on SQLite 3.45.1, with a file-backed database, `foreign_keys` ON and `recursive_triggers` ON. Results: 28 allowed + 76 denied probes, 34 trigger witnesses, 0 failures; lease fencing passed on two connections; the 3 canonical vectors and the signature/multipart fixtures matched. `contracts.ts` passes `tsc --strict` (TS 5.9).
 - **The three former conflicts are ratified** as specified (CONTRACTS §11): drafts are excluded from duplicate matching; invalidated originals are hidden from secretaries; Inertia uses redirects with the error bag while JSON uses 422.
 - **Changing a frozen contract** requires root approval, recorded here. Implementation slices treat `contracts/*.sql` as the source of migrations: the CC domain step and SD core step translate it into Laravel migrations, and a test asserts the migrated schema matches the contract SQL.
+
+## D-014 — Firewall profile scoping for the demo (2026-12-01)
+- **Observation:** the Hyper-V `vEthernet (Default Switch)` adapter has no connection profile, so Windows Firewall treats it as Public. The Wi-Fi adapter is Private.
+- **Wi-Fi rule:** Private (and Domain only if the adapter is domain-joined).
+- **Default Switch rule:** Public is allowed **only** when pinned to InterfaceAlias `vEthernet (Default Switch)` + its current local IPv4 + its subnet as remote address. Public is never applied to any other adapter.
+- **Rule mechanics:** rules are reconciled on profile, interface, addresses, ports and program, are named per data root, and have a scoped removal path. This stays within the owner's Q2 approval (rules scoped to Wi-Fi and Default Switch subnets).
