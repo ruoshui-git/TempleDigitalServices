@@ -6,6 +6,7 @@
     td, th { padding: 1.4mm 2mm; }
     .signature { display: block; max-width: 140mm; max-height: 38mm; }
     .intent { margin-block: 1mm; }
+    .checksum { font-variant-ligatures: none; letter-spacing: 0.025em; }
 @endsection
 
 @section('content')
@@ -33,7 +34,7 @@
     @foreach ($rows as $key => $value)
         <tr>
             <th scope="row">{{ $label($key) }}</th>
-            <td>{{ $value }}</td>
+            <td @class(['checksum' => str_ends_with($key, 'sha256')])>{{ $value }}</td>
         </tr>
     @endforeach
     <tr>
