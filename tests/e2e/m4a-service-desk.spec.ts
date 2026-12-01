@@ -7,6 +7,7 @@ import { serviceDesk } from "./origins";
 
 const base = Number(process.env.TDS_WINDOWS_SMOKE_PORT_BASE ?? process.env.TDS_DEV_PORT_BLOCK ?? 8300);
 const mock = `https://127.0.0.1:${base + (process.env.TDS_WINDOWS_SMOKE_PORT_BASE ? 2 : 4)}`;
+const fakeChMeetings = `${mock}/fictional/forms/sample`;
 const stationName = "演示工作站";
 const pdf = "01K00DE0000000000000000002";
 const image = "01K00DE0000000000000000003";
@@ -72,6 +73,10 @@ test("DEMO-1 rehearses the seeded Service Desk from external form to registratio
   for (const context of [kioskContext, adminContext, staff.context()]) {
     await context.route(denyUnexpectedOrigin, async (route) => {
       blockedRequests.push(new URL(route.request().url()).origin);
+      await route.abort();
+    });
+    await context.route(fakeChMeetings, async (route) => {
+      blockedRequests.push("fake ChMeetings fixture");
       await route.abort();
     });
   }

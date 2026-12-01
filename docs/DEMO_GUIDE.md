@@ -17,7 +17,7 @@ Allow about **9 minutes** for the fictional workflow and **2 extra minutes** for
 
 ### Configured ChMeetings view
 
-Before the demo, set the owner-approved live form URL in the ignored Service Desk `.env` as `TDS_CHMEETINGS_URL`. Set `TDS_KIOSK_FRAME_ORIGINS` in the launcher shell to include the exact HTTPS origin of that form and restart. In Service Desk sign in as the administrator, open **外部表单** (External forms), edit the ChMeetings entry, set it to **已启用** (Active), and choose **保存设置** (Save settings). Recheck activation after a demo reset.
+Before the demo, set the owner-approved live form URL in the ignored Service Desk `.env` as `TDS_CHMEETINGS_URL`. Set `TDS_KIOSK_FRAME_ORIGINS` in the launcher shell to include the exact HTTPS origin of that form and restart. Sign in as the Service Desk administrator and open **外部表单** (External forms). If the configured ChMeetings entry is disabled, edit it, set it to **已启用** (Active), and choose **保存设置** (Save settings). Recheck activation after a demo reset.
 
 At the start of Demo 1, open the configured entry through **在访客屏打开表单** (Open form on visitor kiosk) and show **演示用途：请勿提交** (Demo only. Do not submit.). Keep the live form view-only. Leave its fields untouched. Ask the visitor to use **请求返回服务台** (Request return to Service Desk), then present the mock to demonstrate completion. If the live iframe fails to load, return to Service Desk and continue with the mock. See the [Windows configuration](../tools/windows/README.md) and [WSL configuration](../tools/dev/README.md).
 
