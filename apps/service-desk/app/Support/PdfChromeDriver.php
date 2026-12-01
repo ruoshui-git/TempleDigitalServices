@@ -17,9 +17,11 @@ final class PdfChromeDriver extends ChromeDriver
     {
         $directory = Storage::disk('local')->path('pdf-render/' . Str::uuid());
         File::ensureDirectoryExists($directory, 0o700);
+        $lock = null;
         $browser = null;
 
         try {
+            $lock = PdfAttemptLock::acquire($directory . '/' . PdfAttemptLock::FILE);
             $document = $directory . '/document.html';
             if (File::put($document, $html) !== strlen($html)) {
                 throw new RuntimeException('Could not write private PDF source.');
@@ -47,6 +49,9 @@ final class PdfChromeDriver extends ChromeDriver
             try {
                 $browser?->close();
             } finally {
+                if ($lock !== null) {
+                    fclose($lock);
+                }
                 File::deleteDirectory($directory);
             }
         }

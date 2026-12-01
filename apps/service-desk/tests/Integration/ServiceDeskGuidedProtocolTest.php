@@ -7,6 +7,7 @@ use App\Models\User;
 use App\ServiceDesk\Devices;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use stdClass;
 
@@ -178,11 +179,31 @@ final class ServiceDeskGuidedProtocolTest extends FileBackedSqliteTestCase
 
         $sample = '%PDF fictional reviewed agreement';
         $ink = 'fictional PNG slot bytes';
-        Storage::disk('local')->put('sample/old.pdf', $sample);
-        Storage::disk('local')->put('sample/signed.pdf', $sample);
-        Storage::disk('local')->put('sample/certificate.json', '{}');
-        Storage::disk('local')->put('sample/signature.png', $ink);
-        DB::table('agreement_documents')->where('id', $old->id)->update(['status' => 'signed']);
+        $pdfName = hash('sha256', $sample) . '.pdf';
+        $reviewed = 'pdf/' . Str::uuid() . '/' . self::SCREEN . '/' . $pdfName;
+        $signedDirectory = 'pdf/' . Str::uuid() . '/' . self::SCREEN;
+        $signedPdf = $signedDirectory . '/' . $pdfName;
+        $signature = $signedDirectory . '/signature.png';
+        $certificate = $signedDirectory . '/certificate.json';
+        $stagedCertificate = $signedDirectory . '/certificate.pdf';
+        $disk = Storage::disk('local');
+        foreach ([
+            $reviewed => $sample,
+            $signedPdf => $sample,
+            $signature => $ink,
+            $certificate => '{}',
+            $stagedCertificate => $sample,
+        ] as $file => $bytes) {
+            $disk->put($file, $bytes);
+            self::assertTrue(touch($disk->path($file), now()->getTimestamp() - 86_400));
+        }
+        DB::table('agreement_documents')
+            ->where('id', $old->id)
+            ->update([
+                'status' => 'signed',
+                'reviewed_pdf_path' => $reviewed,
+                'signed_pdf_path' => $signedPdf,
+            ]);
         DB::table('registrations')
             ->where('id', $registration->id)
             ->update([
@@ -192,7 +213,7 @@ final class ServiceDeskGuidedProtocolTest extends FileBackedSqliteTestCase
         DB::table('signatures')->insert([
             'document_id' => $old->id,
             'document_sha256' => $old->reviewed_sha256,
-            'image_path' => 'sample/signature.png',
+            'image_path' => $signature,
             'image_sha256' => hash('sha256', $ink),
             'intent' => '{}',
             'signed_at' => '2026-12-02 00:00:00',
@@ -219,6 +240,13 @@ final class ServiceDeskGuidedProtocolTest extends FileBackedSqliteTestCase
             ->assertOk()
             ->assertJsonPath('1.status', 'signed')
             ->assertJsonPath('1.slots', ['reviewed_pdf', 'signed_pdf', 'certificate', 'signature']);
+
+        $this
+            ->artisan('tds:purge-agreement-artifacts')
+            ->expectsOutput(__('guided.artifact_purge.removed', ['count' => 1]))
+            ->assertSuccessful();
+        $disk->assertMissing($stagedCertificate);
+        $disk->assertExists([$reviewed, $signedPdf, $certificate, $signature]);
 
         $files = self::ROOT . '/console/documents/' . self::SCREEN . '/files/';
         $signed = $this->get($files . 'signed_pdf', ['Range' => 'bytes=0-3'])->assertStatus(206)->assertHeader(

@@ -1,6 +1,11 @@
 <?php
 
 return [
+    'artifact_purge' => [
+        'description' => 'Remove abandoned private agreement files at least 24 hours old',
+        'removed' => 'Unreferenced agreement files removed — :count',
+        'failed' => 'Agreement file cleanup did not finish. Verify database access and private storage permissions, then retry.',
+    ],
     'agreement' => 'Registration agreement',
     'agreement_purpose' => 'I confirm that the details below are correct and agree to their use to process my registration at the temple service desk.',
     'agreement_contact' => 'Permission to contact me about temple activities is optional and is recorded below.',
