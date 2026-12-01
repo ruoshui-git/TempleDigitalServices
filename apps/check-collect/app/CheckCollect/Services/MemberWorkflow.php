@@ -72,6 +72,7 @@ final class MemberWorkflow
     /** @return array{draft: array<string, mixed>, credential: Credential} */
     private static function newDraft(Location $location, Locale $locale, ?Check $predecessor = null): array
     {
+        MemberLimits::location($location->id);
         $lineage = (string) Str::ulid();
         $check = CheckRecords::create($location, $lineage, (string) Str::ulid(), CheckValues::empty(), $predecessor);
         $cookie = MemberCredentials::create($check, 1, GrantKind::Draft, GrantCredential::Cookie, $lineage);

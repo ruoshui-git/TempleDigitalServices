@@ -13,13 +13,18 @@ final class ContractViolation extends HttpException implements ShouldntReport
     public function __construct(
         public readonly ContractError $error,
         public readonly ?array $snapshot,
+        ?int $retryAfter = null,
     ) {
-        parent::__construct($error->status(), (string) __('check_collect.errors.' . $error->value));
+        parent::__construct(
+            $error->status(),
+            (string) __('check_collect.errors.' . $error->value),
+            headers: $retryAfter === null ? [] : ['Retry-After' => (string) $retryAfter],
+        );
     }
 
     public function render(Request $request): ?JsonResponse
     {
-        if (!$request->expectsJson()) {
+        if (!$request->routeIs('member.api.*') && !$request->expectsJson()) {
             return null;
         }
 
@@ -28,6 +33,10 @@ final class ContractViolation extends HttpException implements ShouldntReport
             $error['snapshot'] = $this->snapshot;
         }
 
-        return response()->json(['error' => $error], $this->getStatusCode(), ['Cache-Control' => 'private, no-store']);
+        return response()->json(
+            ['error' => $error],
+            $this->getStatusCode(),
+            $this->getHeaders() + ['Cache-Control' => 'private, no-store'],
+        );
     }
 }

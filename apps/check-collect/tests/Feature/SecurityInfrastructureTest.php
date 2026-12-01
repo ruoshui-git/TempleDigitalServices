@@ -165,6 +165,7 @@ it('requires HTTPS based on the matched route middleware before serving staff co
 });
 
 it('keeps the member smoke outside the session and requires the member request contract for writes', function (): void {
+    config(['tds.demo' => true]);
     $this
         ->withUnencryptedCookie('__Host-tds_cc', 'fictional-session')
         ->get('http://localhost/s/')
