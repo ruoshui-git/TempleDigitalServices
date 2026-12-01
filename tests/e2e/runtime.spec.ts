@@ -175,8 +175,9 @@ test("limits the Check Collect HTTP listener to member pages and built assets", 
   }
 
   const login = await request.get(`${checkCollect}/login`);
-  const assetPath = (await login.text()).match(/src="(\/build\/[^"]+\.js)"/)?.[1];
-  expect(Boolean(assetPath)).toBe(true);
+  const assetSource = (await login.text()).match(/<script[^>]+src="([^"]+\.js)"/)?.[1];
+  const assetPath = new URL(assetSource ?? "", checkCollect).pathname;
+  expect(assetPath.startsWith("/build/")).toBe(true);
   const asset = await request.get(`${memberHttp}${assetPath}`, { maxRedirects: 0 });
   expect(asset.status()).toBe(200);
   expect(asset.headers()["content-type"]).toMatch(/javascript/);
