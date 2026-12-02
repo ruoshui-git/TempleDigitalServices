@@ -39,6 +39,7 @@ async function audit(page: Page) {
 async function draw(kiosk: Page) {
   const canvas = kiosk.locator("canvas").last();
   await expect(canvas).toBeVisible();
+  await canvas.scrollIntoViewIfNeeded();
   expect(await canvas.evaluate(({ width, height }: HTMLCanvasElement) => Math.max(width, height)))
     .toBeLessThanOrEqual(2048);
   const box = await canvas.boundingBox();
@@ -89,8 +90,8 @@ test("guides registration, review, signing and historical downloads in separate 
     });
   }
 
-  const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
-  const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true });
+  const button = (page: Page | Locator, name: string) => page.getByRole("button", { name, exact: true });
+  const heading = (page: Page | Locator, name: string) => page.getByRole("heading", { name, exact: true });
   const shoot = (page: Page, path: string) => page.screenshot({
     path: join(screenshots, `${path}.png`),
     scale: "css",
@@ -161,6 +162,27 @@ test("guides registration, review, signing and historical downloads in separate 
     await expect(confirm).toBeFocused();
     await kiosk.keyboard.press("Enter");
   };
+  const enableSignature = async (english = false) => {
+    const title = heading(kiosk, english ? "Sign your registration agreement" : "请签署您的登记协议");
+    const showAgreement = button(kiosk, english ? "Show reviewed agreement" : "查看已阅协议");
+    const hideAgreement = button(kiosk, english ? "Hide reviewed agreement" : "收起已阅协议");
+    const intent = kiosk.getByRole("checkbox", { name: english ? "I agree to sign" : "我同意签署" });
+    const help = english ? "Need help signing? Ask an employee." : "需要签名协助？请联系员工。";
+    await title.focus();
+    await kiosk.keyboard.press("Tab");
+    await expect(showAgreement).toBeFocused();
+    await kiosk.keyboard.press("Enter");
+    await expect(hideAgreement).toHaveAttribute("aria-expanded", "true");
+    await expect(kiosk.getByTestId("document-pdf-page")).toBeVisible();
+    await kiosk.keyboard.press("Enter");
+    await expect(showAgreement).toHaveAttribute("aria-expanded", "false");
+    await kiosk.keyboard.press("Tab");
+    await expect(intent).toBeFocused();
+    expect(await kiosk.getByText(help, { exact: true }).ariaSnapshot()).toContain(help);
+    await kiosk.keyboard.press("Space");
+    await expect(intent).toBeChecked();
+    await expect(button(kiosk, english ? "Confirm signature" : "确认签名")).toBeDisabled();
+  };
   const download = async (label: string, prefix: string) => {
     const [item] = await Promise.all([
       staff.waitForEvent("download"),
@@ -218,6 +240,8 @@ test("guides registration, review, signing and historical downloads in separate 
     await kiosk.locator("#guided-email").fill("visitor@example.test");
     await kiosk.locator("#guided-address").fill("演示市示例路一号");
     const mirror = staff.locator("section").filter({ has: heading(staff, "访客屏预览") });
+    const preview = staff.getByTestId("desk-screen-preview");
+    await expect(heading(preview, "填写登记信息")).toBeVisible();
     await expect(mirror.getByText("visitor@example.test", { exact: true })).toBeVisible();
     await expect(mirror.getByRole("textbox")).toHaveCount(0);
     await kiosk.locator("#guided-language").click();
@@ -226,6 +250,10 @@ test("guides registration, review, signing and historical downloads in separate 
     await shoot(kiosk, "01-kiosk-registration-zh-CN");
     await button(kiosk, "提交登记").click();
     await expect(heading(kiosk, "请等待员工处理")).toBeVisible();
+    await expect(heading(preview, "请等待员工处理")).toBeVisible();
+    await expect(heading(preview, "已收到您的答复")).toHaveCount(0);
+    await expect(preview.getByText("visitor@example.test", { exact: true })).toHaveCount(0);
+    await expect(mirror.getByText("visitor@example.test", { exact: true })).toBeVisible();
     await expect(button(staff, "审核通过并请访客确认")).toBeVisible();
     await shoot(staff, "02-employee-review-zh-CN");
     await audit(staff);
@@ -329,12 +357,32 @@ test("guides registration, review, signing and historical downloads in separate 
     await kiosk.reload();
     await expect(heading(kiosk, "已收到您的答复")).toBeVisible();
     await expect(kiosk.locator("#visitor-name")).toHaveCount(0);
-    expect((await kioskState()).answered).toBe(true);
+    const answered = await kioskState();
+    expect(answered.answered).toBe(true);
     const response = mirror.locator("section").filter({ has: heading(staff, "访客答复") });
+    await expect(heading(preview, "已收到您的答复")).toBeVisible();
+    await expect(heading(preview, "演示临时信息")).toHaveCount(0);
+    await expect(response.getByText("演示访客", { exact: true })).toBeVisible();
+    await staff.reload();
+    await expect(heading(preview, "已收到您的答复")).toBeVisible();
     await expect(response.getByText("演示访客", { exact: true })).toBeVisible();
     await staffMutation("/resume", () => button(staff, "继续引导登记").click());
     await expect(kiosk.getByTestId("document-pdf-page")).toBeVisible();
     expect((await kioskState()).screen.screen_id).not.toBe(documentScreen.screen.screen_id);
+    await expect(heading(preview, "请阅读您的登记协议")).toBeVisible();
+    await expect(heading(preview, "已收到您的答复")).toHaveCount(0);
+    await expect(response.getByText("演示访客", { exact: true })).toBeVisible();
+    const staleReply = await kiosk.request.post(
+      `${serviceDesk}/kiosk/screens/${answered.screen.screen_id}/response`, {
+        headers: { "X-CSRF-TOKEN": await csrf(kiosk), "Idempotency-Key": "01K00DE0000000000000000813" },
+        data: { origin: "manual", type: "info_request", action: "submit_info",
+          expected_revision: answered.revision, values: { name: "Stale visitor", phone: "202-555-0103" } },
+      },
+    );
+    expect(staleReply.status()).toBe(409);
+    expect(await staleReply.json()).toMatchObject({ error: { code: "E-STALE-SCREEN" } });
+    await expect(heading(preview, "请阅读您的登记协议")).toBeVisible();
+    await expect(mirror.getByText("Stale visitor", { exact: true })).toHaveCount(0);
 
     await acknowledge(first.pages);
     await expect(heading(kiosk, "请签署您的登记协议")).toBeVisible();
@@ -355,10 +403,9 @@ test("guides registration, review, signing and historical downloads in separate 
     expect(await rejectInk.json()).toMatchObject({ error: { code: "E-SIGNATURE" } });
     await expect(kiosk.locator("canvas")).toHaveCount(0);
     await expect(kiosk.getByText("需要签名协助？请联系员工。", { exact: true })).toBeVisible();
-    await kiosk.locator("#guided-signing-intent").click();
-    await expect(button(kiosk, "确认签名")).toBeDisabled();
+    await enableSignature();
     await draw(kiosk);
-    await button(kiosk, "清除重写").click();
+    await button(kiosk, "清除重写").press("Enter");
     await expect(button(kiosk, "确认签名")).toBeDisabled();
     await draw(kiosk);
     await shoot(kiosk, "05-kiosk-signature-zh-CN");
@@ -368,7 +415,7 @@ test("guides registration, review, signing and historical downloads in separate 
     await expect(kiosk.getByText("Need help signing? Ask an employee.", { exact: true })).toBeVisible();
     await audit(kiosk);
     await button(kiosk, "简体中文").click();
-    await button(kiosk, "确认签名").click();
+    await button(kiosk, "确认签名").press("Enter");
     await expect(heading(kiosk, "协议已签署")).toBeVisible({ timeout: 20_000 });
 
     for (const label of ["已阅 PDF", "已签 PDF", "签名证书 JSON", "签名 PNG"]) {
@@ -402,10 +449,11 @@ test("guides registration, review, signing and historical downloads in separate 
     await button(kiosk, "English").click();
     await acknowledge(second.registration?.document?.pages ?? 0, true);
     await expect(heading(kiosk, "Sign your registration agreement")).toBeFocused();
-    await button(kiosk, "简体中文").click();
-    await kiosk.locator("#guided-signing-intent").click();
+    await enableSignature(true);
     await draw(kiosk);
-    await button(kiosk, "确认签名").click();
+    await button(kiosk, "Confirm signature").press("Enter");
+    await expect(heading(kiosk, "Agreement signed")).toBeVisible({ timeout: 20_000 });
+    await button(kiosk, "简体中文").click();
     await expect(heading(kiosk, "协议已签署")).toBeVisible({ timeout: 20_000 });
     for (const label of ["已阅 PDF", "已签 PDF", "签名证书 JSON", "签名 PNG"]) {
       await download(label, "v2");

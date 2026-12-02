@@ -533,7 +533,7 @@ onBeforeUnmount(() => {
                 :key="`${workstation}:${state.generation}:${screen.screen_id}`"
                 class="w-full text-center"
             >
-                <h1 v-if="saved">{{ t('desk.responseSaved') }}</h1>
+                <ScreenContent v-if="saved" :screen="screen" answered />
                 <GuidedKiosk
                     v-else-if="
                         screen.origin === 'guided' && 'revision' in state

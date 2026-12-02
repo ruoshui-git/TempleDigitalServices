@@ -14,7 +14,6 @@ import { TriangleAlert } from '@lucide/vue';
 import { Badge } from '@/components/ui/badge';
 import DeskMirror from '@/components/desk/DeskMirror.vue';
 import GuidedPanel from '@/components/desk/guided/GuidedPanel.vue';
-import RegistrationFieldsView from '@/components/desk/guided/RegistrationFieldsView.vue';
 import {
     AlertDialog,
     AlertDialogCancel,
@@ -119,25 +118,30 @@ const needsReason = computed(() =>
     Boolean(admin.value && active.value && !active.value.own),
 );
 const visibleDraft = computed(() => {
-    const current = state.value;
-    return draft.value?.screen_id === current?.kiosk.screen.screen_id
-        ? (draft.value?.draft ?? null)
-        : (current?.draft.draft ?? null);
+    const current = state.value?.draft;
+    const polled = draft.value;
+    if (
+        current &&
+        polled?.screen_id === current.screen_id &&
+        polled.draft_seq >= current.draft_seq
+    )
+        return polled.draft;
+    return current?.draft ?? null;
 });
-const recorded = computed(() => state.value?.response);
 const mirror = computed<Extract<ViewScreen, { mode: 'mirror' }> | null>(() => {
-    const screen = state.value?.kiosk.screen;
-    return screen
-        ? {
-              mode: 'mirror',
-              screen,
-              draft: visibleDraft.value,
-              response:
-                  recorded.value?.screen_id === screen.screen_id
-                      ? recorded.value.value
-                      : null,
-          }
-        : null;
+    const current = state.value;
+    if (
+        !current ||
+        current.session.status !== 'active' ||
+        current.session.public_id !== active.value?.public_id
+    )
+        return null;
+    return {
+        mode: 'mirror',
+        screen: current.kiosk.screen,
+        draft: current.kiosk.answered ? null : visibleDraft.value,
+        response: current.response?.value ?? null,
+    };
 });
 const canControl = computed(() => active.value?.own || admin.value);
 
@@ -185,6 +189,8 @@ const draftScope = computed(() => {
     const current = state.value;
     if (
         current?.kiosk.screen.type !== 'info_request' ||
+        current.kiosk.answered ||
+        current.session.status !== 'active' ||
         current.session.public_id !== active.value?.public_id
     )
         return null;
@@ -848,6 +854,7 @@ function finish() {
                     v-if="mirror && state"
                     :view="mirror"
                     :session-id="state.session.public_id"
+                    :answered="state.kiosk.answered"
                 />
                 <p
                     v-else
@@ -856,33 +863,15 @@ function finish() {
                     {{ t(active ? 'desk.occupied' : 'desk.screens.welcome') }}
                 </p>
                 <p
-                    v-if="state?.registration?.state === 'awaiting_signature'"
+                    v-if="
+                        mirror?.screen.type === 'signature' &&
+                        !state?.kiosk.answered
+                    "
                     role="status"
                     class="font-medium text-tds-warning"
                 >
                     {{ t('desk.signatureNotice') }}
                 </p>
-                <div
-                    v-if="
-                        recorded &&
-                        recorded.screen_id !== mirror?.screen.screen_id
-                    "
-                    class="space-y-1"
-                >
-                    <h3>{{ t('desk.response') }}</h3>
-                    <p>{{ t('desk.actions.' + recorded.value.action) }}</p>
-                    <RegistrationFieldsView
-                        v-if="recorded.value.action === 'submit_registration'"
-                        :values="recorded.value.values"
-                    />
-                    <p
-                        v-else-if="recorded.value.action === 'submit_info'"
-                        class="break-words"
-                    >
-                        {{ recorded.value.values.name }} ·
-                        {{ recorded.value.values.phone }}
-                    </p>
-                </div>
                 <div v-if="mockScreenId" class="space-y-2">
                     <p
                         v-if="completedScreen === mockScreenId"

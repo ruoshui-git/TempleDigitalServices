@@ -10,6 +10,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { DeskRequestError, deskRequest, kioskDocumentUrl } from '@/lib/desk';
 import { postGuided } from '@/lib/guided';
+import { screenHeading } from '@/lib/screenHeading';
 import type { KioskActive, KioskInput } from '@/lib/desk';
 import type {
     GuidedScreen,
@@ -36,30 +37,7 @@ let draft: RegistrationDraft | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let savingDraft = false;
 
-const messageKeys = {
-    'sd.registration.wait_for_staff': 'guided.waitForStaff',
-    'sd.registration.signed': 'guided.signed',
-    'sd.registration.completed': 'guided.completed',
-} as const;
-const title = computed(() => {
-    const screen = props.screen;
-    switch (screen.type) {
-        case 'info_request':
-            return t(
-                screen.payload.prefill.name
-                    ? 'guided.correction'
-                    : 'guided.registration',
-            );
-        case 'confirmation':
-            return t('guided.confirmation');
-        case 'document':
-            return t('guided.reviewAgreement');
-        case 'signature':
-            return t('guided.signAgreement');
-        default:
-            return t(messageKeys[screen.payload.message_key]);
-    }
-});
+const title = computed(() => screenHeading(props.screen, t, locale.value));
 
 function onError(error: unknown) {
     if (abort.signal.aborted) return;

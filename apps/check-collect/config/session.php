@@ -1,6 +1,11 @@
 <?php
 
 return [
+    // Laravel persists the full session on every web request, including background reads.
+    // Serialize these writes so a read cannot overwrite password confirmation state.
+    'block' => true,
+    'block_store' => 'file',
+    'block_lock_seconds' => 180,
     /*
      |--------------------------------------------------------------------------
      | Default Session Driver
