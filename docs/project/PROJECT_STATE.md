@@ -20,4 +20,6 @@ The independent M5 source review at `cf82344` identified three Check Collect fin
 
 The [published release CI record](../TEST_RESULTS.md#published-release-ci) lists the passing tag and `main` runs alongside the same-commit branch run that failed the password-confirmation redirect check.
 
+Post-release repairs cover collector review and assignment, member re-signing, kiosk screen mirroring, overlapping staff requests, independent deployment and diagnostics. The corrected application revision `d27a277` passed 317 Pest tests and 23 Playwright tests on each of Windows and WSL. The managed guest is off with its signed recovery media staged. Hyper-V reported 1,646 MiB available for its 2,048 MiB startup allocation after software acceptance. Guest validation requires a coordinated host window. Physical devices, paper handover, hands-on accessibility and the owner walkthrough remain open. [Combined results and outstanding acceptance](../TEST_RESULTS.md#combined-post-release-software-acceptance)
+
 See [DECISIONS.md](DECISIONS.md) for approvals including D-011, [KIOSK_SETUP.md](../KIOSK_SETUP.md) for VM acceptance, and [DELIVERY_CHECKLIST.md](DELIVERY_CHECKLIST.md) for final handover.
