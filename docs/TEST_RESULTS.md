@@ -10,6 +10,20 @@ On native Windows, the initial M5 run passed all 307 Pest tests and the Chrome P
 
 Hosted CI passed the Service Desk gate, Check Collect gate and FrankenPHP browser suite at `839a1ce`, `bed0f37` and `caf10ef` after switching server PDF rendering to the runner’s installed Chrome. The earlier hosted browser jobs stopped while seeding Check Collect. Playwright still uses its pinned visitor browsers. [CI run](https://github.com/ruoshui-git/TempleDigitalServices/actions/runs/46730107750)
 
+## Published release CI
+
+All three hosted runs below tested `f5cdfd266606e494fc539ad03b0e9871c741e802`, the commit tagged `v0.1.0-demo`. Both app jobs passed in each run, with 140 tests and 1,785 assertions for Service Desk and 167 tests and 6,074 assertions for Check Collect. The same-commit branch failure remains part of the release record.
+
+| Ref | FrankenPHP and browser smoke | Run |
+| --- | --- | --- |
+| `v0.1.0-demo` | 22 passed | [Tag CI](https://github.com/ruoshui-git/TempleDigitalServices/actions/runs/46731673724) |
+| `main` | 22 passed | [Main CI](https://github.com/ruoshui-git/TempleDigitalServices/actions/runs/46731675493) |
+| `t3/root-kiosk-validation` | 21 passed, 1 failed. Service Desk password confirmation redirected to `/dashboard` while the smoke test expected `/settings/security`. | [Branch CI](https://github.com/ruoshui-git/TempleDigitalServices/actions/runs/46731660777) |
+
+Runs on later commits are listed by their own SHA. The three runs above do not establish the cause of the branch failure.
+
+## M5 output inspection
+
 The root inspected the rendered agreement, certificate and all pages of a Chinese batch report. The initial paper layout wrapped check numbers, so `bed0f37` keeps the number on one line. The regression verifies each number in the PDF text, including all 15 digits of the longest sample, and the rendered page confirms readable adjacent columns.
 
 The earlier documentation review passed 62 relative links and heading anchors, parsing for ten PowerShell entry points, and Git whitespace. The historical results below identify the builds and platforms they covered.

@@ -54,6 +54,24 @@ For touchscreen or pen verification, draw, clear, redraw and confirm on the pair
 
 For a VM rehearsal, verify that the kiosk browser starts after reboot and that the workstation reconnects. From Windows Veyon Master, verify one-way, key-authenticated access and denial from an unauthorized client. Rehearse returning from the mock and disconnect remote control before the visitor signs. The [Known limitations](KNOWN_LIMITATIONS.md#kiosk-and-device-verification) page records these physical checks as unverified. Record the build SHA, device, OS/browser versions, steps, expected and actual results, and any recovery or denial observed.
 
+For the off-network check, disable Wi-Fi on a phone with mobile data or use a device on a separate unapproved network. Attempt the same member link and the two staff links from the launcher, then reconnect to the approved network and repeat. Record which endpoints timed out or refused the connection and which opened on the approved network. A certificate error alone still means the listener was reachable. Keep the addresses in the private rehearsal record.
+
+For accessibility, rehearse with the kiosk screen reader and keyboard at 200% browser zoom in both languages. Start on the welcome screen and advance through registration, correction and agreement review. Check that page position and text are announced, focus moves to each rendered page, the keyboard reaches the acknowledgment after the final page, and controls stay visible when focused. Check that the signing assistance instructions are discoverable. Repeat the keyboard and zoom checks in the employee and collector workspaces and the member form, including errors and recovery. Record the assistive technology and browser versions and the first step that blocks completion.
+
+## Owner feedback walkthrough
+
+1. Invite the temple owner or delegate, an employee, a visitor or member stand-in, a collector and a general secretary representative. One person can cover multiple roles with separate browser profiles. Pick the exact build, prepare the fictional fixtures, and assign someone to take notes.
+2. Run both timed demos. Have the participants operate their own interfaces and ask them where they had to stop, ask for help, repeat an entry or switch to paper. Record whether the demo response and handover instructions matched what they expected at each handoff. Mark any device drill you could not run as **Unverified**.
+3. Review the [requirements discovery checklist](REQUIREMENTS_DISCOVERY.md) together. Write down accepted workflows, decisions still needed and changes requested. For each issue record the requirement ID or role, the step, the expected and observed behavior, its impact, the agreed next action, the responsible person and when it will be reviewed.
+4. Keep a dated record with the build SHA and environment in temple-controlled storage. Review it with the owner, then record whether they accepted the fictional-data rehearsal, requested a rerun, or deferred a decision. Update the [acceptance matrix](project/ACCEPTANCE_CRITERIA.md) only when a check has a recorded outcome. Share summaries using fictional examples and omit credentials, grant links, real identities and financial data.
+
+## Rehearsal with coding tools closed
+
+1. Prepare an isolated Windows demo installation with a fresh data root and fictional records. Write down the build SHA, how to start and stop it, and the approved interface links before closing tools. Stop the disposable installation.
+2. Save any coding work and exit Claude, Codex and T3 normally. Leave WSL and unrelated services alone. Start the prepared demo from an ordinary PowerShell window using the same dedicated data root. Verify both apps' `/up` and `/login` pages over HTTPS.
+3. Pair the kiosk in a separate browser profile, start and end an employee session, and confirm the visitor returns to welcome. In Check Collect, open the member location page and find a seeded check in the collector workspace. Restart the same installation and confirm the sample check and kiosk pairing persist.
+4. Stop the disposable demo with its documented stop command. Record the build SHA, which tools were closed, whether the actions and restart succeeded, and any dependency you had to start. Mark the owner rehearsal **Unverified** until someone runs it with those tools closed.
+
 ## Reset and troubleshooting
 
 After an interrupted Service Desk render or signing request, an operator can remove unreferenced agreement files and temporary render HTML whose last modification was at least 24 hours ago. The purge preserves in-flight publications, reviewed and signed agreements, and the signatures and certificates linked to them. The command reports a file count and can be rerun safely. Run it on demand using the database and private storage of the same Service Desk instance.
@@ -89,5 +107,3 @@ Use `-App service-desk` or `-App check-collect` on reset to rebuild one app’s 
 | No check eligible for the batch | Check that the registration was accepted, uses the same collection location, and is available to add. Manage moves from the check’s current open batch. |
 | PDF or report generation fails | Verify the Windows Chrome installation or the WSL Chrome binary and pinned CJK fonts. Check the app’s diagnostic error code and retry after restoring the prerequisite. |
 | Secretary cannot see the batch | Refresh after the collector records physical handover for the signed revision. Check the role, filters, and batch code. |
-
-Review sample forms, purposes, acknowledgment and photo handling, paper custody, report formats, access, hosting, and retention with the temple after the walkthrough. Record the answers in the [requirements discovery checklist](REQUIREMENTS_DISCOVERY.md).
