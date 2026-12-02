@@ -63,6 +63,18 @@ const lastSeen = computed(() =>
         : null,
 );
 const state = shallowRef<SessionState | null>(null);
+const activeRevision = computed(() => {
+    const listed = active.value;
+    const current = state.value?.session;
+    // A visitor action can advance the session between the two console reads.
+    if (
+        listed?.revision != null &&
+        current?.status === 'active' &&
+        current.public_id === listed.public_id
+    )
+        return Math.max(listed.revision, current.revision);
+    return listed?.revision;
+});
 const draft = shallowRef<DraftSnapshot | null>(null);
 const busy = ref(false);
 const error = ref('');
@@ -376,7 +388,7 @@ function start() {
 }
 
 function definePresentation(): Present | null {
-    const revision = active.value?.revision;
+    const revision = activeRevision.value;
     if (!revision) return null;
     const base = {
         expected_revision: revision,
@@ -455,7 +467,7 @@ function finish() {
     confirmation.value = null;
     if (!action) return;
     void operate(async () => {
-        const expected_revision = active.value?.revision ?? null;
+        const expected_revision = activeRevision.value ?? null;
         const reason = intervention.value || null;
         const expected_generation = station.value?.generation;
         if (action === 'revoke') {

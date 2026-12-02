@@ -163,12 +163,27 @@ test("DEMO-1 rehearses the seeded Service Desk from external form to registratio
       await expect(staff.getByText("已记录演示表单完成。", { exact: true })).toBeVisible();
       await kiosk.reload();
       await expect(kiosk.getByText("表单已打开。请联系员工返回服务台。", { exact: true })).toBeVisible();
-      await button(kiosk, "请求返回服务台").click();
-      await expect(staff.getByText("访客已请求返回。", { exact: true })).toBeVisible();
-      await choose(staff, "#desk-screen-type", "欢迎光临");
-      await button(staff, "显示画面").click();
-      await expect(heading(kiosk, "欢迎光临")).toBeVisible();
-      await expect(iframe).toHaveCount(0);
+      // The workstation list can be read before the visitor advances the session.
+      const workstations = `${serviceDesk}/console/workstations`;
+      const beforeReturn = await staff.request.get(workstations);
+      expect(beforeReturn.ok()).toBe(true);
+      const staleWorkstations = await beforeReturn.json();
+      await staff.route(workstations, (route) => route.fulfill({ json: staleWorkstations }));
+      try {
+        await staff.waitForResponse(workstations);
+        await button(kiosk, "请求返回服务台").click();
+        await expect(staff.getByText("访客已请求返回。", { exact: true })).toBeVisible();
+        await choose(staff, "#desk-screen-type", "欢迎光临");
+        const presentation = staff.waitForResponse((response) =>
+          response.url().endsWith("/screen") && response.request().method() === "POST"
+        );
+        await button(staff, "显示画面").click();
+        expect((await presentation).status()).toBe(200);
+        await expect(heading(kiosk, "欢迎光临")).toBeVisible();
+        await expect(iframe).toHaveCount(0);
+      } finally {
+        await staff.unroute(workstations);
+      }
     });
 
     await test.step("Collect the registration, request a correction, and confirm the revised information", async () => {
