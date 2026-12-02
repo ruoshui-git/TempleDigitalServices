@@ -28,7 +28,7 @@ async function postWithInertia(
   expect(Boolean(headers["x-csrf-token"])).toBe(true);
   expect(Boolean(headers["x-xsrf-token"])).toBe(false);
 
-  return headers["x-csrf-token"];
+  return { response, token: headers["x-csrf-token"] };
 }
 
 async function logIn(page: Page, origin: string, email: string, password: string, appName: string) {
@@ -55,7 +55,7 @@ async function logIn(page: Page, origin: string, email: string, password: string
   await page.screenshot({ path: fileURLToPath(new URL(`${appName}-login.png`, smokeEvidence)) });
   await page.locator("#email").fill(email);
   await page.locator("#password").fill(password);
-  const token = await postWithInertia(page, origin, "/login", () =>
+  const { token } = await postWithInertia(page, origin, "/login", () =>
     page.locator('[data-test="login-button"]').click(),
   );
   await expect(page).toHaveURL(`${origin}/dashboard`);
@@ -64,13 +64,23 @@ async function logIn(page: Page, origin: string, email: string, password: string
 }
 
 async function confirmPassword(page: Page, origin: string, password: string) {
-  await page.goto(`${origin}/settings/security`);
+  // Another request with the same session can overlap the challenge, as the
+  // console polls do when an employee leaves the dashboard for Settings.
+  const [background, challenge] = await Promise.all([
+    page.request.get(`${origin}/dashboard`),
+    page.goto(`${origin}/settings/security`),
+  ]);
+  expect(background.ok()).toBe(true);
+  expect(challenge?.ok()).toBe(true);
   await expect(page).toHaveURL(`${origin}/user/confirm-password`);
   await page.locator("#password").fill(password);
-  await postWithInertia(page, origin, "/user/confirm-password", () =>
+  const { response } = await postWithInertia(page, origin, "/user/confirm-password", () =>
     page.locator('[data-test="confirm-password-button"]').click(),
   );
+  expect(await response.headerValue("location")).toBe(`${origin}/settings/security`);
   await expect(page).toHaveURL(`${origin}/settings/security`);
+  const confirmed = await page.request.get(`${origin}/settings/security`, { maxRedirects: 0 });
+  expect(confirmed.status()).toBe(200);
 }
 
 test("isolates staff sessions and CSRF on a shared browser under enforced CSP", async ({
@@ -126,8 +136,10 @@ test("isolates staff sessions and CSRF on a shared browser under enforced CSP", 
     await expect(toggle.locator('[lang="zh-CN"]')).toHaveText("简体中文");
     await expect(page).toHaveURL(`${origin}/dashboard`);
   }
-  await confirmPassword(sd, serviceDesk, password);
-  await confirmPassword(cc, checkCollect, process.env.TDS_CC_DEMO_PASSWORD ?? password);
+  await Promise.all([
+    confirmPassword(sd, serviceDesk, password),
+    confirmPassword(cc, checkCollect, process.env.TDS_CC_DEMO_PASSWORD ?? password),
+  ]);
 
   const cookies = await context.cookies([serviceDesk, checkCollect]);
   const names = cookies.map(({ name }) => name);
