@@ -76,6 +76,17 @@ The deployment audit passed **43 standalone smoke checks**, **58 Windows launche
 
 On WSL, the release application source with documentation changes at `4c4aeccbb0b7d8f2f6750ae5b9f2a4d1453cb177` passed all **22 Playwright tests** in 4.8 minutes. The run used an empty inherited environment except for its explicit tool and test settings. Its disposable network namespace had only loopback and no default route. Both apps booted and completed their automated journeys inside that namespace. The owner’s coding tools could keep running outside it. The hosted run at that SHA also passed all three jobs. [CI](https://github.com/ruoshui-git/TempleDigitalServices/actions/runs/46817186647)
 
+## Combined post-release software acceptance
+
+The Windows Service Desk walkthrough at `4f4317a` exposed a stale workstation revision when an employee returned the kiosk to the welcome screen. A controlled regression reproduced HTTP 409. The console now uses the latest polled revision. Windows and WSL both passed on the corrected application revision `d27a277c42560952923f7abbeba94f2cc9d12843`.
+
+| Environment | Recorded results |
+| --- | --- |
+| Windows | 317 Pest tests, 23 Playwright tests, 58 launcher safety checks and 30 concurrent cold-start requests passed. |
+| WSL | Service Desk passed 145 Pest tests with 1,825 assertions. Check Collect passed 172 with 6,139 assertions. Both quality gates, all 23 Playwright tests, 112 contract probes and the contract type check passed. |
+| PDF comparison | Windows and WSL each recorded zero differing pixels across the five reviewed pages and the appended certificate. |
+| Hosted CI | All three jobs passed on the corrected revision. [Workflow run](https://github.com/ruoshui-git/TempleDigitalServices/actions/runs/46823805207) |
+
 ## Outstanding acceptance
 
 | Requirement | Owner or release check |
