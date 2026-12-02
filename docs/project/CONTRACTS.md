@@ -84,9 +84,28 @@ DTO names link semantically to [contracts.ts](contracts/contracts.ts). C/S/A/E d
 | GET /settings/security | W, password confirmed | — → P password settings |
 | GET /settings/appearance | W | — → P appearance settings |
 | PUT /settings/password | W, own account, 6/min | current_password, password, password_confirmation → R back |
-| GET /admin/diagnostics | W, A | — → P M1 sanitized diagnostics |
+| GET /admin/diagnostics | W, A | — → J sanitized diagnostics with [source and test evidence](#diagnostics-evidence-sec-5) |
 
 M1 baseline routes inherit their existing controller payloads, policies and throttles. Account provisioning is through DemoSeeder for fictional fixtures and `php artisan tds:user:create {email} {role}` for staff provisioning, which prints a one-time password. There is no admin user-management route.
+
+#### Diagnostics evidence (SEC-5)
+
+The verified-admin response preserves the original fields and adds `app` (`service-desk` or `check-collect`), `health` (`ok` for a successful diagnostic response), `provenance`, and nullable `test_results`. The response uses `Cache-Control: private, no-store`. Share the JSON body only. `GET /up` remains status-only.
+
+- `provenance` has `source`, `status`, and `commit_sha`. A live Git checkout whose HEAD contains the app entry point reports `git`, `clean` or `dirty`, and the full HEAD SHA. A dirty SHA identifies the base revision. A packaged app without Git metadata uses `TDS_BUILD_SHA` and reports `build_stamp` and `stamped` when its packager supplied a valid full SHA. Set the stamp during packaging and deploy the resulting artifact without source edits. Unavailable Git information or a missing or malformed stamp yields `unknown`, `unknown`, and null. The legacy `version` display label comes from `TDS_BUILD_VERSION` and accepts the project’s release tags and Git abbreviations. The FrankenPHP field exposes only its numeric version.
+- `test_results` is either null or an object containing `source: "pest"`, `commit_sha`, `status: "passed" | "failed"`, and integer `tests`, `failures`, `errors`, and `skipped`. Evidence must match both the app and its full source SHA, with provenance status `clean` or `stamped`. The check binds an operator-supplied report to the source revision. The counts cover the PHP suite.
+
+Use a disposable WSL or CI checkout of the target SHA with development dependencies, frontend builds and pinned fonts available. Run the evidence script for each app from the repository root.
+
+```bash
+mkdir -p runtime-data
+bash tools/dev/diagnostics-evidence.sh service-desk > runtime-data/service-desk-tests.json
+bash tools/dev/diagnostics-evidence.sh check-collect > runtime-data/check-collect-tests.json
+```
+
+The script checks for a clean source before and after the full Pest suite, uses disposable settings and SQLite, and emits only aggregate JSON. Raw JUnit and runner output stay in a temporary directory and are removed on exit. The JSON adds report-only fields `schema: 1`, `app`, and `exit_code` (0, 1 or 2). A generated report can describe a failed suite. Check the script exit status for report generation and the JSON `exit_code` for Pest. A runner failure without valid counts produces no report.
+
+Copy each completed report to that app’s `storage/app/private/diagnostics-tests.json` (under `LARAVEL_STORAGE_PATH` if set). Install via an atomic rename from a temporary file in the same private directory. Retrieve each JSON response as a verified admin and confirm the app and both SHAs.
 
 ### CC member
 

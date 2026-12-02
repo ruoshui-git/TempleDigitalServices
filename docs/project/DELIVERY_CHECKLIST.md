@@ -6,7 +6,7 @@ The project is complete only when every item below is satisfied, or explicitly d
 
 | Delivery item | Evidence and disposition |
 | --- | --- |
-| Functionality and independent operation | Both seeded application journeys ran end to end. Each Windows app also served its HTTPS health and login pages with the other app stopped. |
+| Functionality and independent operation | Each standalone Windows package completed its own seeded journey with the other package stopped. The isolated launcher checks verify runtime operation without an agent environment. The owner still needs to run the rehearsal with coding tools closed. [Independent deployment](../INDEPENDENT_DEPLOYMENT.md), [Owner rehearsal](../DEMO_GUIDE.md#rehearsal-with-coding-tools-closed) |
 | Mandatory POC requirements | The [acceptance matrix](ACCEPTANCE_CRITERIA.md) tracks all 76 requirements with their verified scope and remaining checks. |
 | Security, correctness and UX review | Independent reviewers assessed both apps. The three Check Collect evidence fixes, Service Desk interrupted-signing cleanup, accessible agreement acknowledgment and draft expiry warning are integrated. Pointer-only signing has a documented POC limitation. [Review register](REVIEW_FINDINGS.md) |
 | Automated acceptance and downloaded files | [Test results](../TEST_RESULTS.md) record platform-specific results, rendered PDF text and pixels, spreadsheet row and total reconciliation, and ZIP manifest and file hashes. |

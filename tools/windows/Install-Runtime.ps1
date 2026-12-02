@@ -73,7 +73,9 @@ try {
     if ($missing.Count) { throw "Missing PHP extensions: $($missing -join ', ')." }
     Write-Host "Verified bundled PHP extensions: $(($extensions + @('xml', 'dom')) -join ', ')."
     $serverVersion = @(Invoke-TdsNative $paths.FrankenPhp @('version') $phpEnvironment)[0]
-    $buildVersion = Invoke-TdsNative 'git.exe' @('-C', $paths.Project, 'describe', '--always', '--dirty')
+    $buildVersion = if ($paths.Standalone) { $paths.Standalone.commit } else {
+        Invoke-TdsNative 'git.exe' @('-C', $paths.Project, 'describe', '--always', '--dirty')
+    }
 
     foreach ($app in $paths.Apps) {
         $source = Get-TdsAppPath $paths $app
@@ -91,6 +93,7 @@ try {
             TDS_BUILD_VERSION = $buildVersion
             TDS_FRANKENPHP_VERSION = $serverVersion
         }
+        if ($paths.Standalone) { $overrides.TDS_BUILD_SHA = $paths.Standalone.commit }
         if (!(Test-Path -LiteralPath $envFile -PathType Leaf)) {
             $overrides.APP_KEY = 'base64:' + [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
             $overrides.TDS_DEMO_PASSWORD = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(16))
@@ -119,7 +122,8 @@ try {
 
     if (!(Test-Path -LiteralPath $paths.CA -PathType Leaf)) {
         # Validation provisions the internal CA without opening any listeners or trusting it.
-        $bootstrap = New-TdsCaddyfile $paths 'service-desk' (Get-TdsPorts 8110)['service-desk'] @('127.0.0.1')
+        $app = $paths.Apps[0]
+        $bootstrap = New-TdsCaddyfile $paths $app (Get-TdsPorts 8110 $paths.Apps)[$app] @('127.0.0.1')
         Invoke-TdsNative $paths.FrankenPhp @('validate', '--config', $bootstrap, '--adapter', 'caddyfile') $phpEnvironment
         if (!(Test-Path -LiteralPath $paths.CA -PathType Leaf)) { throw 'Caddy did not provision the local CA.' }
     }

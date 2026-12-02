@@ -8,13 +8,14 @@ param(
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib/TdsDemo.psm1') -Force -DisableNameChecking
 $paths = Get-TdsPaths $DataRoot
+if ($App -and $App -notin $paths.Apps) { throw "$App is absent from this package." }
 if (!$PSCmdlet.ShouldProcess($paths.Data, 'Stop demo apps and recreate SQLite and storage')) { return }
 $lifecycle = Enter-TdsLock $paths
 try {
     $selected = if ($App) { @($App) } else { $paths.Apps }
     $directories = @{}
     $targets = 'demo.sqlite', 'demo.sqlite-journal', 'demo.sqlite-shm', 'demo.sqlite-wal', 'storage', 'config.php', '.demo-seeded'
-    # Validate both applications before deleting either application's files.
+    # Validate all included applications before deleting any files.
     foreach ($name in $paths.Apps) {
         $directories[$name] = Assert-TdsDataDirectory $paths $name
     }

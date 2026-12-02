@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\DiagnosticsEvidence;
 use App\Support\SanitizedErrors;
 use Illuminate\Database\Migrations\Migrator;
 use Illuminate\Encryption\Encrypter;
@@ -42,12 +43,18 @@ final class DiagnosticsController
 
         $sqlite = (string) DB::scalar('SELECT sqlite_version()');
 
+        $provenance = DiagnosticsEvidence::provenance();
+
         return response()->json([
-            'version' => config('tds.version'),
+            'app' => 'service-desk',
+            'health' => 'ok',
+            'version' => DiagnosticsEvidence::version(config('tds.version')),
             'php' => PHP_VERSION,
             'sqlite' => $sqlite,
             'extensions' => $extensions,
-            'frankenphp' => PHP_SAPI === 'frankenphp' ? config('tds.frankenphp_version') : null,
+            'frankenphp' => PHP_SAPI === 'frankenphp'
+                ? DiagnosticsEvidence::frankenphpVersion(config('tds.frankenphp_version'))
+                : null,
             'migrations' => ['applied' => $applied, 'pending' => count($migrations) - $applied],
             'checks' => [
                 'sqlite_supported' => version_compare($sqlite, '3.45.0', '>='),
@@ -64,6 +71,8 @@ final class DiagnosticsController
                     extension_loaded('zip') && ZipArchive::isEncryptionMethodSupported(ZipArchive::EM_AES_256),
             ],
             'recent_errors' => SanitizedErrors::recent(),
-        ]);
+            'provenance' => $provenance,
+            'test_results' => DiagnosticsEvidence::testResults('service-desk', $provenance),
+        ])->header('Cache-Control', 'private, no-store');
     }
 }

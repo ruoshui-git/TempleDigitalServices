@@ -2,6 +2,19 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Get-TdsPaths([string]$DataRoot) {
+    $project = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
+    $manifest = Join-Path $project 'standalone.json'
+    $standalone = $null
+    $apps = @('service-desk', 'check-collect')
+    if (Test-Path -LiteralPath $manifest) {
+        $standalone = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json -AsHashtable
+        if ($standalone.app -cnotin $apps -or $standalone.commit -cnotmatch '\A[0-9a-f]{40}\z') {
+            throw 'Invalid standalone package manifest. Export a fresh package.'
+        }
+        if ($DataRoot) { throw 'Standalone packages keep their runtime under the package root. Omit -DataRoot.' }
+        $DataRoot = Join-Path $project 'runtime-data'
+        $apps = @($standalone.app)
+    }
     if (!$DataRoot) { $DataRoot = Join-Path $env:LOCALAPPDATA 'TempleDigitalServices' }
     $homePath = [IO.Path]::GetFullPath($DataRoot)
     if ($DataRoot -cne $homePath -or $homePath -notmatch '^[A-Z]:\\[^\\]+(?:\\[^\\]+)*$' -or
@@ -17,7 +30,6 @@ function Get-TdsPaths([string]$DataRoot) {
             break
         }
     }
-    $project = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
     $runtime = Join-Path $homePath 'runtime'
     $lock = Get-Content -Raw (Join-Path $project 'tools/runtime.lock.json') | ConvertFrom-Json -AsHashtable
     $binaryDir = Join-Path $runtime "frankenphp-$($lock.frankenphp.version)"
@@ -37,7 +49,8 @@ function Get-TdsPaths([string]$DataRoot) {
         Logs = Join-Path $homePath 'logs'
         Caddy = Join-Path $homePath 'caddy'
         CA = Join-Path $homePath 'caddy/pki/authorities/local/root.crt'
-        Apps = @('service-desk', 'check-collect')
+        Apps = $apps
+        Standalone = $standalone
     }
 }
 
@@ -452,11 +465,16 @@ function Get-TdsNetwork([switch]$LoopbackOnly) {
     }
 }
 
-function Get-TdsPorts([int]$PortBase) {
-    @{
-        'service-desk' = @{ Http = $PortBase; Https = $PortBase + 1; Mock = $PortBase + 2 }
-        'check-collect' = @{ Http = $PortBase + 10; Https = $PortBase + 11 }
+function Get-TdsPorts([int]$PortBase, [string[]]$Apps = @('service-desk', 'check-collect')) {
+    $ports = @{}
+    if ('service-desk' -in $Apps) {
+        $ports['service-desk'] = @{ Http = $PortBase; Https = $PortBase + 1; Mock = $PortBase + 2 }
     }
+    if ('check-collect' -in $Apps) {
+        $http = if ($Apps.Count -eq 1) { $PortBase } else { $PortBase + 10 }
+        $ports['check-collect'] = @{ Http = $http; Https = $http + 1 }
+    }
+    $ports
 }
 
 function Get-TdsListenerPorts($Ports) {
@@ -838,25 +856,40 @@ function Get-TdsDemoMemberSlug($Paths, [hashtable]$Environment) {
 function Get-TdsLauncherLinks($Network, $Ports, [string]$LanAddress, [string]$MemberOrigin, [string]$MemberSlug) {
     $switch = @($Network | Where-Object Kind -eq 'DefaultSwitch' | Select-Object -ExpandProperty Address)
     $kioskAddress = if ($LanAddress) { $LanAddress } elseif ($switch.Count) { $switch[0] } else { '127.0.0.1' }
-    $sd = $Ports['service-desk'].Https
-    $cc = $Ports['check-collect']
-    $links = [ordered]@{
-        '员工工作台 · Employee console' = "https://127.0.0.1:$sd/login"
-        '访客屏 · Visitor kiosk' = 'https://{0}:{1}/kiosk' -f $kioskAddress, $sd
-        '收集员工作台 · Collector workspace' = "https://127.0.0.1:$($cc.Https)/login"
-        '总秘书处 · General secretary' = "https://127.0.0.1:$($cc.Https)/login"
+    $links = [ordered]@{}
+    if ($Ports.ContainsKey('service-desk')) {
+        $sd = $Ports['service-desk'].Https
+        $links['员工工作台 · Employee console'] = "https://127.0.0.1:$sd/login"
+        $links['访客屏 · Visitor kiosk'] = 'https://{0}:{1}/kiosk' -f $kioskAddress, $sd
     }
-    if ($MemberSlug) { $links['信众登记 · Member submission'] = "$MemberOrigin/s/$MemberSlug" }
+    if ($Ports.ContainsKey('check-collect')) {
+        $cc = $Ports['check-collect']
+        $links['收集员工作台 · Collector workspace'] = "https://127.0.0.1:$($cc.Https)/login"
+        $links['总秘书处 · General secretary'] = "https://127.0.0.1:$($cc.Https)/login"
+        if ($MemberSlug) { $links['信众登记 · Member submission'] = "$MemberOrigin/s/$MemberSlug" }
+    }
     $links
 }
 
 function Write-TdsLauncher($Paths, $Links, $Network, $Ports) {
     $memberUrl = $Links['信众登记 · Member submission']
-    $memberPath = ([uri]$memberUrl).AbsolutePath
-    $vendor = Join-Path (Get-TdsAppPath $Paths 'check-collect') 'vendor/autoload.php'
-    $qr = (Invoke-TdsNative $Paths.Php @((Join-Path $PSScriptRoot 'member-qr.php'), $vendor, $memberUrl) (
-        Get-TdsPhpEnvironment $Paths)) -join [Environment]::NewLine
-    $qr = $qr -replace '<\?xml[^>]*\?>', ''
+    $memberSection = if ($memberUrl) {
+        $vendor = Join-Path (Get-TdsAppPath $Paths 'check-collect') 'vendor/autoload.php'
+        $qr = (Invoke-TdsNative $Paths.Php @((Join-Path $PSScriptRoot 'member-qr.php'), $vendor, $memberUrl) (
+            Get-TdsPhpEnvironment $Paths)) -join [Environment]::NewLine
+        $qr = $qr -replace '<\?xml[^>]*\?>', ''
+        @"
+<h2>信众登记二维码 · Member QR code</h2>
+<div role="img" aria-label="信众登记二维码 · Member QR code">$qr</div>
+"@
+    }
+    $kioskSection = if ('service-desk' -in $Paths.Apps) {
+        @'
+<h2>访客屏配对 · Kiosk pairing</h2>
+<p>使用管理员账户登录员工工作台，选择演示工作站并点击「生成配对码」。打开访客屏，在 10 分钟内输入配对码并点击「配对访客屏」。</p>
+<p lang="en">Sign in to the Employee console as admin, select the demo workstation and click Issue pairing code. Open the Visitor kiosk, enter the code within 10 minutes and click Pair kiosk.</p>
+'@
+    }
     $rows = foreach ($label in $Links.Keys) {
         $url = [Net.WebUtility]::HtmlEncode($Links[$label])
         "<li>$label <a href=""$url"">$url</a></li>"
@@ -864,7 +897,7 @@ function Write-TdsLauncher($Paths, $Links, $Network, $Ports) {
     $lanRows = foreach ($entry in $Network) {
         $label = [Net.WebUtility]::HtmlEncode($entry.Interface)
         $kiosk = 'https://{0}:{1}/kiosk' -f $entry.Address, $Ports['service-desk'].Https
-        $member = 'http://{0}:{1}{2}' -f $entry.Address, $Ports['check-collect'].Http, $memberPath
+        $member = 'http://{0}:{1}{2}' -f $entry.Address, $Ports['check-collect'].Http, ([uri]$memberUrl).AbsolutePath
         "<li>$label ($($entry.Address)) · <a href=""$kiosk"">访客屏 · Visitor kiosk</a> · <a href=""$member"">信众登记 · Member submission</a></li>"
     }
     $lanSection = if ($lanRows) { "<h2>局域网地址 · LAN addresses</h2><ul>$($lanRows -join '')</ul>" }
@@ -903,11 +936,8 @@ li { margin-bottom: 0.5rem; }
 <h1>寺院数字化服务平台 · Temple Digital Services</h1>
 <ul>$($rows -join '')</ul>
 $lanSection
-<h2>信众登记二维码 · Member QR code</h2>
-<div role="img" aria-label="信众登记二维码 · Member QR code">$qr</div>
-<h2>访客屏配对 · Kiosk pairing</h2>
-<p>使用管理员账户登录员工工作台，选择演示工作站并点击「生成配对码」。打开访客屏，在 10 分钟内输入配对码并点击「配对访客屏」。</p>
-<p lang="en">Sign in to the Employee console as admin, select the demo workstation and click Issue pairing code. Open the Visitor kiosk, enter the code within 10 minutes and click Pair kiosk.</p>
+$memberSection
+$kioskSection
 <h2>演示账户 · Demo accounts</h2>
 <ul>$($accounts -join '')</ul>
 </main>

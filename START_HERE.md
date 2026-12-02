@@ -28,6 +28,8 @@ For the configured live ChMeetings view on the prepared host, run `$env:TDS_KIOS
 
 Start prints the interface links and opens the local `demo-launcher.html`. Use its member QR on the demo Wi-Fi. Use its kiosk link on a device that trusts the demo CA. Use the same `-DataRoot` throughout if you installed to a custom root. Port selection, LAN bindings, and CA and firewall removal are documented in the [Windows runtime guide](tools/windows/README.md).
 
+To install either app by itself on a Windows host, follow the [independent deployment guide](docs/INDEPENDENT_DEPLOYMENT.md). Each package keeps its own runtime and data and serves on loopback.
+
 ## Open the interface for your role
 
 Use the links printed by your launcher so the browser uses the right address and port. The routes below are relative to the corresponding app origin.
@@ -64,4 +66,4 @@ For a loopback rehearsal under WSL, use `tools/dev/dev.sh --demo` after [setting
 
 For the verified desktop rehearsal, open the visitor kiosk in a separate browser profile on Windows and pair it from the administrator’s console. The dedicated Hyper-V guest booted and reached both trusted HTTPS services. Its Chromium installation stopped when the Snap Store download timed out. Veyon remote control and locking passed on a disposable Linux desktop. For guest recovery and the remaining Chromium and Veyon Master checks, see the [Hyper-V kiosk and Veyon guide](docs/KIOSK_SETUP.md).
 
-Before a handoff, review the [Test results](docs/TEST_RESULTS.md), [Known limitations](docs/KNOWN_LIMITATIONS.md), [Security notes](docs/SECURITY.md), [Acceptance criteria](docs/project/ACCEPTANCE_CRITERIA.md), and [Delivery checklist](docs/project/DELIVERY_CHECKLIST.md). Record owner decisions using [Requirements discovery](docs/REQUIREMENTS_DISCOVERY.md). Use [Production readiness](docs/PRODUCTION_READINESS.md) to track gates for any future deployment with real data.
+Before a handoff, review the [Test results](docs/TEST_RESULTS.md), [Known limitations](docs/KNOWN_LIMITATIONS.md), [Security notes](docs/SECURITY.md), [Acceptance criteria](docs/project/ACCEPTANCE_CRITERIA.md), and [Delivery checklist](docs/project/DELIVERY_CHECKLIST.md). Use the [owner feedback walkthrough](docs/DEMO_GUIDE.md#owner-feedback-walkthrough) to record decisions and follow-up actions. Use [Production readiness](docs/PRODUCTION_READINESS.md) to track gates for any future deployment with real data.
