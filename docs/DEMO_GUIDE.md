@@ -69,8 +69,8 @@ For accessibility, rehearse with the kiosk screen reader and keyboard at 200% br
 
 ## Rehearsal with coding tools closed
 
-1. Prepare an isolated Windows demo installation with a fresh data root and fictional records. Write down the build SHA, how to start and stop it, and the approved interface links before closing tools. Stop the disposable installation.
-2. Save any coding work and exit Claude, Codex and T3 normally. Leave WSL and unrelated services alone. Start the prepared demo from an ordinary PowerShell window using the same dedicated data root. Verify both apps' `/up` and `/login` pages over HTTPS.
+1. Prepare two disposable [standalone Windows packages](INDEPENDENT_DEPLOYMENT.md) with fictional records. Write down their build SHA, start and stop commands, port bases and approved interface links before closing tools. Stop both packages.
+2. Save any coding work and exit Claude, Codex and T3 normally. Leave WSL and unrelated services alone. Start each package from an ordinary PowerShell window in its own folder, using its recorded port base. Verify both apps' `/up` and `/login` pages over HTTPS.
 3. Pair the kiosk in a separate browser profile, start and end an employee session, and confirm the visitor returns to welcome. In Check Collect, open the member location page and find a seeded check in the collector workspace. Restart the same installation and confirm the sample check and kiosk pairing persist.
 4. Stop the disposable demo with its documented stop command. Record the build SHA, which tools were closed, whether the actions and restart succeeded, and any dependency you had to start. Mark the owner rehearsal **Unverified** until someone runs it with those tools closed.
 

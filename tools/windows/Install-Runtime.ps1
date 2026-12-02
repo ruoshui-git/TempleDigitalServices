@@ -93,6 +93,7 @@ try {
             TDS_BUILD_VERSION = $buildVersion
             TDS_FRANKENPHP_VERSION = $serverVersion
         }
+        if ($paths.Standalone) { $overrides.TDS_BUILD_SHA = $paths.Standalone.commit }
         if (!(Test-Path -LiteralPath $envFile -PathType Leaf)) {
             $overrides.APP_KEY = 'base64:' + [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
             $overrides.TDS_DEMO_PASSWORD = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(16))

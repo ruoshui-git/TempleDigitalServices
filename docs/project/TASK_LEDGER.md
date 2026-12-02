@@ -87,3 +87,12 @@ The three workers used `gpt-6.2-sol` with high reasoning effort. `integration/m4
 | 7.6 | Acceptance matrix evidence review, ws3 | delegate-task:5f6f3c9b-c62b-49ef-bd2d-223ccd07624b | Integrated 79dfb6a. Verified 76 requirement rows, 36 links and anchors, and 27 test references. |
 | 7.7 | Diagnostic Veyon acceptance | delegate-task:c2ff3bce-516d-4f84-ba6c-1703d6f4395f | Veyon 4.11.6 view/control, lock/unlock, CLI application launch, key denial and network scope verified on disposable X11. Original diagnostic VM restored and stopped. Managed-guest Chromium and the Master preset menu remain open. |
 | 7.8 | Root, release integration and validation | Root | WSL and native Windows each passed 307 Pest tests and 22 Playwright tests. Hosted CI passed all three jobs at caf10ef. PDF/XLSX/ZIP checked, 112 contract probes, 58 Windows safety checks and 30/30 parallel cold requests. Published fictional-data desktop tag; Chromium guest and physical checks recorded in the handoff. |
+
+## Post-release operations audit
+
+| Work | Assignment | Delegate task identifier | Evidence |
+| --- | --- | --- | --- |
+| Shareable diagnostics in both apps | `codex_ws1` / `gpt-6.2-sol` | `delegate-task:3b2f30f2-b83c-4192-921a-ae3e51ffda04` | `a385b43` passed 145 Service Desk and 172 Check Collect Pest tests in the evidence generator. Both apps loaded exact-source aggregate reports. Mago and Larastan passed. |
+| Standalone Windows packages | `codex_ws2` / `gpt-6.2-sol` | `delegate-task:3e86dd19-5139-417c-b3fd-a2496bf97bce` | `60c862c` passed 43 standalone smoke checks, 58 launcher safety checks and five Windows Playwright tests. Both packages served independently after their isolated launchers exited. |
+
+The operations branch integrates both changes and carries the exact release CI record and the owner follow-up procedures. See [Test results](../TEST_RESULTS.md) and the [acceptance matrix](ACCEPTANCE_CRITERIA.md).

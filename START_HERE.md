@@ -28,6 +28,8 @@ For the configured live ChMeetings view on the prepared host, run `$env:TDS_KIOS
 
 Start prints the interface links and opens the local `demo-launcher.html`. Use its member QR on the demo Wi-Fi. Use its kiosk link on a device that trusts the demo CA. Use the same `-DataRoot` throughout if you installed to a custom root. Port selection, LAN bindings, and CA and firewall removal are documented in the [Windows runtime guide](tools/windows/README.md).
 
+To install either app by itself on a Windows host, follow the [independent deployment guide](docs/INDEPENDENT_DEPLOYMENT.md). Each package keeps its own runtime and data and serves on loopback.
+
 ## Open the interface for your role
 
 Use the links printed by your launcher so the browser uses the right address and port. The routes below are relative to the corresponding app origin.

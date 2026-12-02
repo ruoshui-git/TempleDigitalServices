@@ -61,4 +61,4 @@ Run the lifecycle commands from the package you intend to operate. `Stop-Demo.ps
 .\tools\windows\Install-Runtime.ps1 -Untrust  # If retiring a package whose CA was trusted.
 ```
 
-For a fresh revision, export and install into a separate folder. To retire an old package, stop it and remove its recorded CA trust before deleting the folder. For startup errors, check the selected package's `runtime-data\logs` and confirm that the chosen ports are free. The `standalone.json` commit identifies the source revision used by the package.
+For a fresh revision, export and install into a separate folder. To retire an old package, stop it and remove its recorded CA trust before deleting the folder. For startup errors, check the selected package's `runtime-data\logs` and confirm that the chosen ports are free. The installer stamps the `standalone.json` commit in the app's private configuration for diagnostics. Keep the package source as exported so the stamp continues to identify it.
