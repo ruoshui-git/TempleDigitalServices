@@ -152,7 +152,11 @@ function New-TdsKioskUserData {
     "#cloud-config`n" + ($config | ConvertTo-Json -Depth 10) + "`n"
 }
 
-function New-TdsKioskSeedIso([string]$Directory, [string]$OutputPath) {
+function New-TdsKioskSeedIso(
+    [string]$Directory,
+    [string]$OutputPath,
+    [ValidateSet('CIDATA', 'TDS_SNAPS')][string]$VolumeName = 'CIDATA'
+) {
     if (!('TdsKiosk.IsoWriter' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
@@ -182,8 +186,11 @@ namespace TdsKiosk {
 '@
     }
     $iso = New-Object -ComObject IMAPI2FS.MsftFileSystemImage
-    $iso.FileSystemsToCreate = 3 # ISO9660 + Joliet (preserves NoCloud's lowercase names)
-    $iso.VolumeName = 'CIDATA'
+    if ($VolumeName -eq 'TDS_SNAPS') {
+        $iso.ChooseImageDefaultsForMediaType(6) # IMAPI_MEDIA_TYPE_DVDPLUSR
+    }
+    $iso.FileSystemsToCreate = 3 # ISO9660 + Joliet (preserves lowercase filenames)
+    $iso.VolumeName = $VolumeName
     $iso.Root.AddTree($Directory, $false)
     $result = $iso.CreateResultImage()
     [TdsKiosk.IsoWriter]::Write($result.ImageStream, $OutputPath, ([long]$result.TotalBlocks * $result.BlockSize))
