@@ -130,6 +130,7 @@ it('uses the current checkout rather than the configured build stamp', function 
     Process::preventStrayProcesses();
     Process::fake([
         '*rev-parse*' => Process::result($sha . "\n"),
+        '*cat-file*' => Process::result(),
         '*status*' => Process::sequence()
             ->push(Process::result())
             ->push(Process::result("?? fictional-private-file\n"))
@@ -166,7 +167,23 @@ it('omits provenance if the Git head moves during inspection', function (): void
         '*rev-parse*' => Process::sequence()
             ->push(Process::result(str_repeat('a', 40)))
             ->push(Process::result(str_repeat('b', 40))),
+        '*cat-file*' => Process::result(),
         '*status*' => Process::result(),
+    ]);
+
+    expect(DiagnosticsEvidence::provenance())->toBe([
+        'source' => 'unknown',
+        'status' => 'unknown',
+        'commit_sha' => null,
+    ]);
+});
+
+it('omits provenance from a repository that does not contain the app', function (): void {
+    File::put($this->scratch . '/.git', 'gitdir: fictional test fixture');
+    Process::preventStrayProcesses();
+    Process::fake([
+        '*rev-parse*' => Process::result(str_repeat('a', 40)),
+        '*cat-file*' => Process::result(exitCode: 128),
     ]);
 
     expect(DiagnosticsEvidence::provenance())->toBe([

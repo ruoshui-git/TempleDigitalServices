@@ -42,7 +42,7 @@ exit_code=0
 env -i PATH="$PATH" HOME="$HOME" APP_ENV=testing APP_KEY="$key" APP_DEBUG=false \
     TDS_ENV_PATH="$scratch" LARAVEL_STORAGE_PATH="$scratch/storage" APP_CONFIG_CACHE="$scratch/config.php" \
     DB_CONNECTION=sqlite DB_DATABASE=:memory: DB_URL='' \
-    php vendor/bin/pest --configuration phpunit.xml --do-not-cache-result \
+    php -d memory_limit=512M vendor/bin/pest --configuration phpunit.xml --do-not-cache-result \
         --fail-on-warning --fail-on-risky --fail-on-incomplete --fail-on-empty-test-suite \
         --log-junit "$scratch/junit.xml" >"$scratch/pest.log" 2>&1 || exit_code=$?
 

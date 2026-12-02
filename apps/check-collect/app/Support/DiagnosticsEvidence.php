@@ -36,9 +36,12 @@ final class DiagnosticsEvidence
     public static function provenance(): array
     {
         $unknown = ['source' => 'unknown', 'status' => 'unknown', 'commit_sha' => null];
-        $root = dirname(base_path(), 2);
+        $appPath = base_path();
+        $root = dirname($appPath, 2);
+        $bootstrap = basename(dirname($appPath)) . '/' . basename($appPath) . '/bootstrap/app.php';
         if (file_exists(base_path('.git'))) {
-            $root = base_path();
+            $root = $appPath;
+            $bootstrap = 'bootstrap/app.php';
         }
         if (!file_exists($root . '/.git')) {
             $stamp = self::sha(config('tds.build_sha'));
@@ -61,6 +64,10 @@ final class DiagnosticsEvidence
             $head = $git->run(['git', 'rev-parse', '--verify', 'HEAD^{commit}']);
             $sha = $head->successful() ? self::sha(trim($head->output())) : null;
             if ($sha === null) {
+                return $unknown;
+            }
+            // An app can be installed inside an unrelated repository. Require its entry point in HEAD.
+            if (!$git->run(['git', 'cat-file', '-e', $sha . ':' . $bootstrap])->successful()) {
                 return $unknown;
             }
             $status = $git->run([
