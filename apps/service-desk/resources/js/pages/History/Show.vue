@@ -180,6 +180,7 @@ function filter() {
                     <DeskMirror
                         :view="mirror"
                         :session-id="state.session.public_id"
+                        :answered="state.kiosk.answered"
                     />
                 </section>
                 <section class="space-y-4 rounded-lg border bg-card p-4">

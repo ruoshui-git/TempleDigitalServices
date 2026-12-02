@@ -223,15 +223,37 @@ test("isolates the iframe, keeps return state after reload, and mirrors draft an
     await notModified;
     await expect(staff.getByRole("textbox", { name: "姓名", exact: true })).toHaveCount(0);
     await shot(staff, "zh-CN-console-draft");
+    const preview = staff.getByTestId("desk-screen-preview");
+    await expect(preview.getByRole("heading", { name: "演示访客信息", exact: true })).toBeVisible();
     await kiosk.getByRole("button", { name: "提交信息" }).click();
+    await expect(kiosk.getByRole("heading", { name: "已收到您的答复", exact: true })).toBeVisible();
+    await expect(preview.getByRole("heading", { name: "已收到您的答复", exact: true })).toBeVisible();
+    await expect(preview.getByRole("heading", { name: "演示访客信息", exact: true })).toHaveCount(0);
+    await expect(preview.getByText("示例访客", { exact: true })).toHaveCount(0);
     await expect(staff.getByRole("heading", { name: "访客答复" })).toBeVisible();
     await expect(staff.getByText("已提交信息", { exact: true })).toBeVisible();
+    await expect(staff.getByText("示例访客", { exact: true })).toBeVisible();
 
     await staff.getByTestId("locale-toggle").click();
     await expect(staff.getByRole("heading", { name: "Employee console" })).toBeVisible();
     await scan(staff, "English console with response");
     await staff.getByTestId("locale-toggle").click();
     await expect(staff.getByRole("link", { name: "会话历史" })).toBeVisible();
+
+    await chooseScreen(staff, "信息确认");
+    await staff.locator("#desk-heading-zh").fill("演示确认");
+    await staff.locator("#desk-heading-en").fill("Sample confirmation");
+    await staff.locator("#desk-body-zh").fill("请确认信息无误。");
+    await staff.locator("#desk-body-en").fill("Please confirm the information.");
+    await staff.getByRole("button", { name: "显示画面" }).click();
+    await expect(preview.getByRole("heading", { name: "演示确认", exact: true })).toBeVisible();
+    await kiosk.getByRole("button", { name: "确认", exact: true }).click();
+    await expect(kiosk.getByRole("heading", { name: "已收到您的答复", exact: true })).toBeVisible();
+    await expect(preview.getByRole("heading", { name: "已收到您的答复", exact: true })).toBeVisible();
+    await expect(preview.getByText("请确认信息无误。", { exact: true })).toHaveCount(0);
+    await expect(staff.getByText("已确认", { exact: true })).toBeVisible();
+    await expect(staff.getByText("示例访客", { exact: true })).toHaveCount(0);
+
     await staff.getByRole("link", { name: "会话历史" }).click();
     await expect(staff.getByRole("heading", { name: "会话历史" })).toBeVisible();
     const filter = staff.getByRole("combobox", { name: "工作站", exact: true });

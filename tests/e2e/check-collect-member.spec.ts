@@ -490,16 +490,24 @@ test("a resumed draft warns before expiry and offers QR recovery without moving 
   const name = page.locator("#member_name");
   await name.fill("Fictional member");
 
-  await page.clock.fastForward(2 * 60 * 1000);
+  // The browser clock advances without running timers, as can happen while backgrounded.
+  await page.clock.setSystemTime(expiry - 14 * 60 * 1000);
+  await expect(notice).toHaveCount(0);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(notice).toContainText("您的草稿将于");
+  expect(await notice.ariaSnapshot()).toContain("您的草稿将于");
   await expect(name).toBeFocused();
-  await page.getByRole("button", { name: "Switch to English" }).click();
+  await page.getByRole("button", { name: "Switch to English" }).press("Enter");
   const englishNotice = page.getByRole("status").filter({ hasText: "scan the registration QR code" });
   await expect(englishNotice).toContainText("Your draft will expire at");
+  expect(await englishNotice.ariaSnapshot()).toContain("Your draft will expire at");
   await axe(page, "draft expiry warning");
-  await page.clock.fastForward(15 * 60 * 1000);
+  await name.press("End");
+  await page.clock.setSystemTime(expiry + 60 * 1000);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
   await expect(englishNotice).toContainText("Your draft has expired.");
   await expect(name).toHaveValue("Fictional member");
+  await expect(name).toBeFocused();
 });
 
 test("1280 × 800 desktop QR landing uses the Chinese member layout", async ({ page }) => {

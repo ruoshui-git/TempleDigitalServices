@@ -9,6 +9,7 @@ import ScreenContent from './ScreenContent.vue';
 const props = defineProps<{
     view: Extract<ViewScreen, { mode: 'mirror' }>;
     sessionId: string;
+    answered: boolean;
 }>();
 const { t } = useI18n();
 const document = computed(() => {
@@ -26,8 +27,7 @@ const fileUrl = computed(() => {
     return `/console/sessions/${props.sessionId}/assets/${slot}`;
 });
 const values = computed(() => {
-    const { screen, draft, response } = props.view;
-    if (response && 'values' in response) return response;
+    const { screen, draft } = props.view;
     if (draft) return draft;
     if (screen.type === 'info_request')
         return screen.origin === 'guided'
@@ -40,8 +40,15 @@ const values = computed(() => {
 </script>
 
 <template>
-    <div class="rounded-[var(--tds-radius-panel)] border bg-background p-6">
-        <ScreenContent :screen="view.screen" heading-tag="h3">
+    <div
+        class="rounded-[var(--tds-radius-panel)] border bg-background p-6"
+        data-testid="desk-screen-preview"
+    >
+        <ScreenContent
+            :screen="view.screen"
+            :answered="answered"
+            heading-tag="h3"
+        >
             <template v-if="view.screen.type === 'external_app'">
                 <p>{{ t('external.phase.' + view.screen.payload.phase) }}</p>
                 <p
@@ -76,8 +83,8 @@ const values = computed(() => {
                 :url="fileUrl"
             />
             <section v-if="values" class="space-y-2">
-                <h4 v-if="view.response || view.draft">
-                    {{ t(view.response ? 'desk.response' : 'desk.draft') }}
+                <h4 v-if="view.draft">
+                    {{ t('desk.draft') }}
                 </h4>
                 <RegistrationFieldsView
                     v-if="values.origin === 'guided'"
@@ -99,9 +106,23 @@ const values = computed(() => {
                     </dd>
                 </dl>
             </section>
-            <p v-if="view.response" class="text-sm font-medium">
-                {{ t('desk.actions.' + view.response.action) }}
-            </p>
         </ScreenContent>
     </div>
+    <section v-if="view.response" class="space-y-1">
+        <h3>{{ t('desk.response') }}</h3>
+        <p>{{ t('desk.actions.' + view.response.action) }}</p>
+        <RegistrationFieldsView
+            v-if="view.response.action === 'submit_registration'"
+            :values="view.response.values"
+        />
+        <dl
+            v-else-if="view.response.action === 'submit_info'"
+            class="grid grid-cols-[minmax(7rem,auto)_1fr] gap-2 text-sm"
+        >
+            <dt class="text-muted-foreground">{{ t('desk.visitorName') }}</dt>
+            <dd class="break-words">{{ view.response.values.name }}</dd>
+            <dt class="text-muted-foreground">{{ t('desk.visitorPhone') }}</dt>
+            <dd class="break-words">{{ view.response.values.phone }}</dd>
+        </dl>
+    </section>
 </template>
