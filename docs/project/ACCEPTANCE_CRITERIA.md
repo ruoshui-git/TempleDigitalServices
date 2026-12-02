@@ -124,7 +124,7 @@ The physical device procedures remain **unverified**. The Veyon procedure has pa
 
 - **iPhone Safari.** Scan the location QR, capture front and back with the native picker, review, sign, submit and confirm the box instruction. Exercise unsupported image recovery where applicable.
 - **Android Chrome camera.** Capture and retake both sides, interrupt an upload, retry safely and confirm that the stored images match the selected sides.
-- **Touchscreen and pen.** Sign, clear and redraw on the kiosk, confirm intent and review identity, then verify reset removes the previous visitor's input.
+- **Touchscreen and pen.** Review the agreement, record signing intent, draw, clear and redraw on the kiosk, then confirm the signature. Open the signed PDF to check that it includes the reviewed agreement and verify that reset removes the previous visitor's input.
 - **Printer.** Print the Chinese handover report across pages. Check repeated headers, legibility, totals, revision and paper signature area. Confirm that an invalidated revision cannot be handed over.
 - **LAN phone access.** From a separate phone on the approved network, scan the QR and complete a fictional submission. Check that staff routes require HTTPS and that the demo is unreachable from outside the allowed network.
 - **Kiosk VM via Veyon.** Establish a one-way key-authenticated connection from Windows, check browser autostart and reboot recovery, exercise the mock return, and disconnect remote control for visitor signing. Check an unauthorized connection is denied.
