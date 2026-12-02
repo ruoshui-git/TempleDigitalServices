@@ -1,6 +1,8 @@
 import { csrfHeaders } from '@/lib/csrf';
 
 export type {
+    BatchDetail,
+    BatchOption,
     CheckDetail,
     CheckList,
     CheckRow,
@@ -55,11 +57,6 @@ export const limits = {
 };
 export type Action = CheckDetail['actions'][number];
 export type Errors = Record<string, string[]>;
-export type BatchOption = {
-    public_id: string;
-    title: string;
-    status: 'open' | 'prepared' | 'submitted';
-};
 
 export function money(cents: number | null) {
     return cents === null ? '—' : `$${decimal(cents)}`;

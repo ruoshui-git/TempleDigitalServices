@@ -1,5 +1,6 @@
 <?php
 
+use App\CheckCollect\Services\CheckCorrections;
 use App\CheckCollect\Services\CheckTransitions;
 use App\CheckCollect\Services\MemberWorkflow;
 use App\Enums\GrantKind;
@@ -45,6 +46,12 @@ switch ($argv[1] ?? null) {
             'reason' => 'Fictional browser test',
             ...($kind === GrantKind::Correction ? ['fields' => ['amount', 'purpose', 'front']] : []),
         ]);
+        if ($kind === GrantKind::Correction) {
+            $changed = new CheckCorrections()->editPurpose($collector, $check->public_id, $changed->revision, [
+                'kind' => 'custom',
+                'label' => 'Fictional winter offering',
+            ]);
+        }
         echo json_encode(
             new MemberWorkflow()->issue(
                 $collector,

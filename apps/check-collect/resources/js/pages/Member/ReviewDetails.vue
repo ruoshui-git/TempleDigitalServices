@@ -22,6 +22,8 @@ const values = computed(() => {
 });
 const purposeLabels = computed(() => {
     const { purpose_label_zh: zh, purpose_label_en: en } = props.review.payload;
+    if (props.review.payload.custom_purpose !== null)
+        return [{ lang: undefined, text: props.review.payload.custom_purpose }];
     const labels = [
         { lang: 'zh-CN', text: zh },
         { lang: 'en', text: en },

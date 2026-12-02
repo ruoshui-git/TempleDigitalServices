@@ -41,7 +41,7 @@ final class BatchPageOptions
                     ->where('verification', Verification::Verified->value)
                     ->orderBy('check_number_sort')
                     ->orderBy('public_id')
-                    ->get(['public_id', 'revision', 'member_name', 'check_number'])
+                    ->get(['public_id', 'revision', 'member_name', 'payer_name', 'check_number'])
                     ->toArray()
                 : [],
             'destinations' => $open
@@ -50,8 +50,8 @@ final class BatchPageOptions
                     ->where('status', BatchStatus::Open->value)
                     ->where('id', '!=', $batch->id)
                     ->orderBy('title')
-                    ->orderBy('public_id')
-                    ->get(['public_id', 'title', 'revision'])
+                    ->orderBy('code')
+                    ->get(['public_id', 'title', 'code', 'revision'])
                     ->toArray()
                 : [],
             'purposes' => $amend

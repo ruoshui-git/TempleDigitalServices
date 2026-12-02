@@ -15,6 +15,7 @@ import {
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
+import BatchSelect from '@/pages/Batches/BatchSelect.vue';
 import CheckAction from './CheckAction.vue';
 import Pagination from './Pagination.vue';
 import VersionEvidence from './VersionEvidence.vue';
@@ -26,6 +27,7 @@ import {
     request,
     timestamp,
     type Action,
+    type BatchDetail,
     type BatchOption,
     type CheckDetail,
     type GrantLink,
@@ -55,6 +57,7 @@ const form = ref<Action>();
 const version = ref<number>();
 const grant = ref<GrantLink>();
 const qr = ref('');
+const destinationId = ref('');
 let reading: AbortController | undefined;
 const selectedVersion = computed(() =>
     check.value?.versions.find((item) => item.version === version.value),
@@ -64,6 +67,25 @@ const selectedBatch = computed(() =>
         (batch) => batch.public_id === check.value?.batch_public_id,
     ),
 );
+const destinations = computed(() =>
+    props.batches.filter(
+        (batch) =>
+            batch.status === 'open' &&
+            batch.location_public_id === check.value?.location_public_id,
+    ),
+);
+const destinationChoices = computed(() =>
+    destinations.value.map((batch) => ({
+        value: batch.public_id,
+        label: t('batches.batchChoice', batch),
+    })),
+);
+const destination = computed(() =>
+    destinations.value.find((batch) => batch.public_id === destinationId.value),
+);
+watch(destinations, () => {
+    if (!destination.value) destinationId.value = '';
+});
 const filesAllowed = computed(
     () => selectedBatch.value?.status !== 'submitted',
 );
@@ -80,7 +102,10 @@ const acceptReady = computed(
 const operations = computed(
     () =>
         check.value?.actions.filter(
-            (action) => !['accept', 'receive', 'verify'].includes(action),
+            (action) =>
+                !['accept', 'receive', 'verify', 'assign_batch'].includes(
+                    action,
+                ),
         ) ?? [],
 );
 
@@ -93,6 +118,7 @@ watch(
         form.value = undefined;
         grant.value = undefined;
         qr.value = '';
+        destinationId.value = '';
         version.value = undefined;
         if (id) void load();
     },
@@ -213,6 +239,54 @@ function start(action: Action) {
         error.value = undefined;
         form.value = action;
         void nextTick(() => document.getElementById('action-heading')?.focus());
+    }
+}
+
+async function assignBatch() {
+    const record = check.value;
+    const batch = destination.value;
+    if (busy.value || !record?.actions.includes('assign_batch') || !batch)
+        return;
+    const id = record.public_id;
+    busy.value = true;
+    error.value = undefined;
+    try {
+        const { data } = await request<BatchDetail>(
+            batchesUrl + '/' + batch.public_id + '/checks',
+            {
+                method: 'POST',
+                body: {
+                    expected_revision: batch.revision,
+                    expected_check_revision: record.revision,
+                    check_public_id: id,
+                },
+            },
+        );
+        if (props.id !== id) return;
+        destinationId.value = '';
+        form.value = undefined;
+        const updated = data.checks.find((item) => item.public_id === id);
+        if (updated) {
+            install({
+                ...record,
+                ...updated,
+                actions: record.actions.filter(
+                    (action) => action !== 'assign_batch',
+                ),
+            });
+        }
+        await load();
+        if (props.id !== id) return;
+        toast.success(t('collector.batch_assigned'));
+        void nextTick(() => document.getElementById('drawer-status')?.focus());
+    } catch (cause) {
+        if (props.id !== id) return;
+        destinationId.value = '';
+        await load();
+        if (props.id === id) error.value = asError(cause);
+    } finally {
+        busy.value = false;
+        emit('changed');
     }
 }
 
@@ -389,18 +463,26 @@ function shortcut(event: KeyboardEvent) {
                                 as-child
                                 variant="outline"
                                 size="sm"
+                                class="h-auto min-h-8 max-w-full whitespace-normal text-start wrap-anywhere"
                                 ><Link
                                     :href="
                                         batchesUrl + '/' + check.batch_public_id
                                     "
                                     >{{
-                                        selectedBatch?.title ??
-                                        t('collector.batches')
+                                        selectedBatch
+                                            ? t(
+                                                  'batches.batchChoice',
+                                                  selectedBatch,
+                                              )
+                                            : t('collector.batches')
                                     }}</Link
                                 ></Button
                             >
                             <Button
-                                v-else-if="check.status === 'accepted'"
+                                v-else-if="
+                                    check.actions.includes('assign_batch') &&
+                                    !destinationChoices.length
+                                "
                                 as-child
                                 variant="outline"
                                 size="sm"
@@ -549,6 +631,35 @@ function shortcut(event: KeyboardEvent) {
                             @cancel="cancelAction"
                             @submit="mutate"
                         />
+                        <template
+                            v-if="
+                                !form && check.actions.includes('assign_batch')
+                            "
+                        >
+                            <form
+                                v-if="destinationChoices.length"
+                                class="grid gap-2"
+                                @submit.prevent="assignBatch"
+                            >
+                                <BatchSelect
+                                    id="drawer-destination-batch"
+                                    v-model="destinationId"
+                                    :choices="destinationChoices"
+                                    :label="t('batches.destination')"
+                                    :disabled="busy"
+                                />
+                                <Button
+                                    type="submit"
+                                    size="sm"
+                                    class="justify-self-start"
+                                    :disabled="busy || !destination"
+                                    >{{ t('collector.assign_batch') }}</Button
+                                >
+                            </form>
+                            <p v-else class="text-sm text-muted-foreground">
+                                {{ t('collector.no_batch_destinations') }}
+                            </p>
+                        </template>
                     </section>
                     <section
                         v-if="grant"

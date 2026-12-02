@@ -3,7 +3,9 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { toast } from 'vue-sonner';
 import { csrfHeaders } from '@/lib/csrf';
+import { registrationReference } from '@/lib/registration-reference';
 import type {
+    CheckRow,
     ReportSummary,
     Totals,
 } from '../../../../../../docs/project/contracts/contracts';
@@ -14,6 +16,10 @@ export type LocationChoice = {
     active: boolean;
 };
 export type Choice = { value: string; label: string };
+export type MembershipCheck = Pick<
+    CheckRow,
+    'public_id' | 'revision' | 'member_name' | 'payer_name' | 'check_number'
+>;
 
 export function reportUrl(id: string, revision: number) {
     return `/batches/${id}/reports/${revision}`;
@@ -50,6 +56,32 @@ export function useBatchDisplay() {
                 : date_from === date_to
                   ? date_from
                   : t('batches.dateRange', { from: date_from, to: date_to }),
+        membershipChoices: (
+            checks: MembershipCheck[],
+        ): (Choice & { reference: string })[] => {
+            const counts = new Map<string, number>();
+            for (const { public_id } of checks) {
+                const reference = registrationReference(public_id);
+                counts.set(reference, (counts.get(reference) ?? 0) + 1);
+            }
+            return checks.map((check) => {
+                const short = registrationReference(check.public_id);
+                const reference =
+                    counts.get(short) === 1
+                        ? short
+                        : `${short} (${check.public_id})`;
+                return {
+                    value: check.public_id,
+                    reference,
+                    label: t('batches.checkChoice', {
+                        number: check.check_number,
+                        member: check.member_name,
+                        payer: check.payer_name ?? check.member_name,
+                        reference,
+                    }),
+                };
+            });
+        },
         revisionLabel: (report: ReportSummary) => {
             const revision = t('batches.revisionValue', {
                 revision: report.report_revision,

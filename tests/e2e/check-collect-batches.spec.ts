@@ -30,9 +30,9 @@ type Fixture = {
   checks: Array<{ public_id: string; revision: number }>;
 };
 
-function fixture(): Fixture {
+function fixture(size = count - 1, mode?: "membership"): Fixture {
   return JSON.parse(
-    runFixture(["tests/Fixtures/batch-browser.php", String(count - 1)], {
+    runFixture(["tests/Fixtures/batch-browser.php", String(size), ...(mode ? [mode] : [])], {
       ...fixtureEnvironment("local"),
       APP_DEMO: "true",
     }),
@@ -150,6 +150,73 @@ async function pdfEvidence(bytes: Uint8Array, manifest: ReportView["manifest"], 
   }
 }
 
+test("assigns from the review drawer and identifies duplicate checks and same-title batches", async ({ page }, testInfo) => {
+  const sample = fixture(2, "membership");
+  const [first, second] = sample.checks;
+  const reference = (id: string) => id.slice(-8, -4) + "-" + id.slice(-4);
+  await login(page, "collector");
+  const create = (caption: string) => fetchJson<BatchDetail>(page, batchList, {
+    location_public_id: sample.location,
+    title: caption,
+    report_heading: caption,
+    notes: null,
+  }, 201);
+  const caption = "Fictional sorting batch for checks with identical numbers awaiting review at the collection desk";
+  const source = await create(caption);
+  const destination = await create(caption);
+  const otherDestination = await create(caption);
+  const base = batchList + "/" + source.public_id;
+  const target = batchList + "/" + destination.public_id;
+  const workspace = checkCollect + "/collector/checks?filter%5Bq%5D=Fictional%20payer%201";
+  await page.goto(workspace);
+  await page.getByRole("button", { name: /查看支票 #08747/ }).click();
+  const drawer = page.getByRole("dialog");
+  const zhBatch = (batch: BatchDetail) => `${batch.title} · 批次编号 ${batch.code}`;
+  await select(page, "drawer-destination-batch", zhBatch(source));
+  const assigned = await action<BatchDetail>(page, base + "/checks", () =>
+    drawer.getByRole("button", { name: "加入批次", exact: true }).click(),
+  );
+  expect(assigned.checks.map((check) => check.public_id)).toEqual([first.public_id]);
+  await expect(page).toHaveURL(workspace);
+  const assignedBatch = drawer.getByRole("link", { name: zhBatch(source) });
+  await expect(assignedBatch).toBeVisible();
+  expect(await assignedBatch.evaluate((link) => link.scrollWidth <= link.clientWidth)).toBe(true);
+  await expect(drawer.getByRole("button", { name: "加入批次", exact: true })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("drawer-assigned-zh.png") });
+  await assignedBatch.click();
+  await english(page);
+  const checkChoice = (payer: number, id: string) =>
+    `Check 08747 · 虚构信众重复号码 · Payer Fictional payer ${payer} · Registration reference ${reference(id)}`;
+  await select(page, "check-candidate", checkChoice(2, second.public_id));
+  const added = await action<BatchDetail>(page, base + "/checks", () =>
+    page.getByRole("button", { name: "Add check", exact: true }).click(),
+  );
+  expect(added.checks.map((check) => check.public_id)).toEqual(expect.arrayContaining([first.public_id, second.public_id]));
+  await select(page, "selected-check", checkChoice(2, second.public_id));
+  await page.locator("#destination-batch").click();
+  await expect(page.getByRole("option", { name: `${otherDestination.title} · Batch code ${otherDestination.code}` })).toBeVisible();
+  await page.getByRole("option", { name: `${destination.title} · Batch code ${destination.code}` }).click();
+  await page.screenshot({ path: testInfo.outputPath("batch-move-en.png") });
+  const moved = await action<{ source: BatchDetail; destination: BatchDetail }>(
+    page,
+    base + "/checks/" + second.public_id + "/move",
+    () => page.getByRole("button", { name: "Move check", exact: true }).click(),
+  );
+  expect(moved.source.checks.map((check) => check.public_id)).toEqual([first.public_id]);
+  expect(moved.destination.checks.map((check) => check.public_id)).toEqual([second.public_id]);
+  await page.goto(checkCollect + target);
+  await select(page, "selected-check", checkChoice(2, second.public_id));
+  await page.getByRole("button", { name: "Remove check", exact: true }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm.getByText(checkChoice(2, second.public_id), { exact: true })).toBeVisible();
+  const [removed] = await Promise.all([
+    page.waitForResponse((res) => res.url() === checkCollect + target + "/checks/" + second.public_id && res.request().method() === "DELETE"),
+    confirm.getByRole("button", { name: "Remove check", exact: true }).click(),
+  ]);
+  expect(removed.status()).toBe(200);
+  expect((await removed.json()).checks).toEqual([]);
+});
+
 test("collector prepares paper handover and secretary reviews exact revisions and downloads", async ({
   browser,
   page,
@@ -221,7 +288,7 @@ test("collector prepares paper handover and secretary reviews exact revisions an
   const summary = `${secretaryList}/${created.public_id}`;
   await expect(page).toHaveURL(checkCollect + base);
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
-  await select(page, "check-candidate", "000001 · 虚构信众000001");
+  await select(page, "check-candidate", /^支票 000001 · 虚构信众000001 · 交款人/);
   let batch = await action<BatchDetail>(page, base + "/checks", () =>
     page.getByRole("button", { name: "添加支票", exact: true }).click(),
   );

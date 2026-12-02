@@ -418,6 +418,8 @@ for (const { name, language } of [
       await page.getByRole("link", { name: labels.correctionPurpose }).click();
       await step(page, labels.purpose);
       await expect(page.locator("#member-purpose-options")).toBeFocused();
+      await expect(page.getByRole("radio", { name: /Fictional winter offering/ })).toBeChecked();
+      await expect(page.locator("#member-purpose input[type=text]")).toHaveCount(0);
       await page.getByRole("link", { name: labels.correctionFront }).click();
       await step(page, labels.photos);
       await expect(page.locator("#member-photo-front")).toBeFocused();
@@ -425,6 +427,7 @@ for (const { name, language } of [
       await page.getByRole("button", { name: labels.next }).click();
       await step(page, labels.review);
       await expect(page.getByText("$124.00", { exact: true })).toBeVisible();
+      await expect(page.getByText("Fictional winter offering", { exact: true })).toBeVisible();
       await page.getByRole("button", { name: labels.approved }).click();
       await draw(page);
       await page.getByRole("button", { name: labels.confirm, exact: true }).click();

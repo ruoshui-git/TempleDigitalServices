@@ -63,6 +63,7 @@
     "fieldPrompt": "Review the highlighted fields.",
     "purpose": "Choose a purpose",
     "purposeHelp": "Select the purpose for this check.",
+    "keepStagedPurpose": "Keep the collector’s custom purpose · {purpose}",
     "purposeUnavailable": "There are no available purposes. Please ask a collector for assistance.",
     "inactive": " (previous selection)",
     "photos": "Photograph the check",

@@ -96,12 +96,14 @@ const missingPhoto = computed(() =>
         (side) => draft.value.required[side] && !draft.value.photos[side],
     ),
 );
-const hasPurpose = computed(() =>
-    draft.value.purposes.some(
-        (item) =>
-            item.active ||
-            item.public_id === draft.value.values.purpose_category_id,
-    ),
+const hasPurpose = computed(
+    () =>
+        draft.value.staged_custom_purpose !== null ||
+        draft.value.purposes.some(
+            (item) =>
+                item.active ||
+                item.public_id === draft.value.values.purpose_category_id,
+        ),
 );
 
 watch(step, async () => {
@@ -116,8 +118,13 @@ function applyError(error: unknown) {
     fields.value = failure.fields;
     errorCode.value = failure.code;
     if (failure.snapshot?.public_id === draft.value.public_id)
-        draft.value = failure.snapshot;
+        installSnapshot(failure.snapshot);
     return failure;
+}
+
+function installSnapshot(snapshot: MemberDraft) {
+    draft.value = snapshot;
+    purpose.value = snapshot.values.purpose_category_id ?? '';
 }
 
 function validate(key: DetailKey) {
@@ -198,7 +205,7 @@ function saveDetails() {
 }
 
 function purposeValid() {
-    if (!purpose.value) {
+    if (!purpose.value && draft.value.staged_custom_purpose === null) {
         fields.value = {
             purpose_category_id: ['member.validation.purpose_category_id'],
         };
@@ -269,7 +276,7 @@ async function upload(side: Side, file: File) {
                 ? error
                 : new MemberError('E-UNEXPECTED');
         if (failure.snapshot?.public_id === draft.value.public_id)
-            draft.value = failure.snapshot;
+            installSnapshot(failure.snapshot);
         uploadErrors.value[side] = failure.code;
     } finally {
         uploadSide.value = undefined;
@@ -328,7 +335,7 @@ function getReview() {
                 error instanceof MemberError &&
                 error.code === 'E-REVIEW-STALE'
             ) {
-                draft.value = await memberJson<MemberDraft>(path, 'GET');
+                installSnapshot(await memberJson<MemberDraft>(path, 'GET'));
             }
             throw error;
         }
@@ -479,6 +486,24 @@ onBeforeUnmount(discardReview);
                 <legend class="pb-2 text-muted-foreground">
                     {{ t('member.purposeHelp') }}
                 </legend>
+                <label
+                    v-if="draft.staged_custom_purpose !== null"
+                    class="flex min-h-(--tds-target) cursor-pointer items-center gap-3 rounded-md border bg-card px-3 has-checked:border-primary has-checked:bg-tds-brand-50"
+                >
+                    <input
+                        v-model="purpose"
+                        value=""
+                        name="purpose_category_id"
+                        type="radio"
+                        class="size-5 shrink-0 accent-primary [min-block-size:0]"
+                        @change="delete fields.purpose_category_id"
+                    />
+                    <span class="min-w-0 wrap-anywhere">{{
+                        t('member.keepStagedPurpose', {
+                            purpose: draft.staged_custom_purpose,
+                        })
+                    }}</span>
+                </label>
                 <label
                     v-for="item in draft.purposes"
                     :key="item.public_id"
