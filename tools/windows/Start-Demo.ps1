@@ -14,20 +14,26 @@ param(
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib/TdsDemo.psm1') -Force -DisableNameChecking
 $paths = Get-TdsPaths $DataRoot
+if ($paths.Standalone) {
+    if ($ConfigureFirewall -or $RemoveFirewall -or $LanAddress) { throw 'Standalone packages bind to loopback only.' }
+    if (!$PSBoundParameters.ContainsKey('PortBase')) { throw 'Specify -PortBase for the standalone package.' }
+    $LoopbackOnly = $true
+}
 if ($RemoveFirewall) {
     if ($PSCmdlet.ShouldProcess((Get-TdsFirewallGroup $paths $PortBase), 'Remove scoped demo inbound rules')) {
         Set-TdsFirewallRules $paths @() $PortBase
     }
     return
 }
-$ports = Get-TdsPorts $PortBase
+$ports = Get-TdsPorts $PortBase $paths.Apps
 $network = @(Get-TdsNetwork -LoopbackOnly:$LoopbackOnly)
 $addresses = @('127.0.0.1') + @($network | Select-Object -ExpandProperty Address -Unique)
 $plan = @(Get-TdsFirewallPlan $paths $network $ports $PortBase)
 if ($LanAddress -and $LanAddress -notin @($network | Select-Object -ExpandProperty Address)) {
     throw '-LanAddress must match an eligible Wi-Fi or Hyper-V Default Switch IPv4 address.'
 }
-if (!$ConfigureFirewall) {
+$hasCheckCollect = 'check-collect' -in $paths.Apps
+if (!$ConfigureFirewall -and $hasCheckCollect) {
     $memberEnvironment = Get-TdsMemberEnvironment $network $ports['check-collect'] $LanAddress $MemberOrigin
 }
 
@@ -39,14 +45,14 @@ if ($WhatIfPreference) {
     foreach ($app in $paths.Apps) {
         Write-Host "$app HTTP $($ports[$app].Http), HTTPS $($ports[$app].Https)"
     }
-    Write-Host "Mock external form HTTPS $($ports['service-desk'].Mock)"
+    if ('service-desk' -in $paths.Apps) { Write-Host "Mock external form HTTPS $($ports['service-desk'].Mock)" }
     foreach ($entry in $plan) {
         Write-Host "Firewall: $($entry.InterfaceAlias) [$($entry.Profile)] $($entry.RemoteAddress) -> $($entry.LocalAddress) TCP $($entry.LocalPort -join ', ')"
     }
     if (!$ConfigureFirewall) {
         $links = Get-TdsLauncherLinks $network $ports $LanAddress
         foreach ($label in $links.Keys) { Write-Host "$label  $($links[$label])" }
-        Write-Host "Member origin: $($memberEnvironment.TDS_MEMBER_ORIGIN)"
+        if ($hasCheckCollect) { Write-Host "Member origin: $($memberEnvironment.TDS_MEMBER_ORIGIN)" }
     }
     return
 }
@@ -63,7 +69,7 @@ if ($ConfigureFirewall) {
     }
     return
 }
-if (!$PSCmdlet.ShouldProcess($paths.Home, 'Start both demo apps')) { return }
+if (!$PSCmdlet.ShouldProcess($paths.Home, "Start $($paths.Apps -join ', ')")) { return }
 
 $lifecycle = Enter-TdsLock $paths
 try {
@@ -108,11 +114,15 @@ try {
     }
     Assert-TdsPrivateTree $paths.Caddy
 
-    $ccEnvironment = Get-TdsAppEnvironment $paths (Join-Path $paths.Data 'check-collect')
-    $ccEnvironment += $memberEnvironment
-    $ccEnvironment.APP_URL = "https://127.0.0.1:$($ports['check-collect'].Https)"
-    $slug = Get-TdsDemoMemberSlug $paths $ccEnvironment
-    $links = Get-TdsLauncherLinks $network $ports $LanAddress $ccEnvironment.TDS_MEMBER_ORIGIN $slug
+    $links = if ($hasCheckCollect) {
+        $ccEnvironment = Get-TdsAppEnvironment $paths (Join-Path $paths.Data 'check-collect')
+        $ccEnvironment += $memberEnvironment
+        $ccEnvironment.APP_URL = "https://127.0.0.1:$($ports['check-collect'].Https)"
+        $slug = Get-TdsDemoMemberSlug $paths $ccEnvironment
+        Get-TdsLauncherLinks $network $ports $LanAddress $ccEnvironment.TDS_MEMBER_ORIGIN $slug
+    } else {
+        Get-TdsLauncherLinks $network $ports $LanAddress
+    }
 
     Assert-TdsNoReparsePoints $paths.Logs
     New-Item -ItemType Directory -Force -Path $paths.Logs | Out-Null
@@ -134,7 +144,7 @@ try {
                     @($env:TDS_KIOSK_FRAME_ORIGINS -split ',' | Where-Object { $_ })) -join ','
             }
             $environment.LARAVEL_PDF_CHROME_BINARY = $chrome.Replace('\', '/')
-            # Compile while both apps are stopped. Concurrent Blade cache replacement
+            # Compile before starting any app. Concurrent Blade cache replacement
             # can fail on Windows when another request has the destination open.
             Invoke-TdsNative $paths.Php @((Join-Path $PSScriptRoot 'lib/cache-views.php'), $app) $environment (
                 Get-TdsAppPath $paths $app)

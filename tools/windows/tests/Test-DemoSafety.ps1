@@ -1,6 +1,6 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param()
+param([ValidateRange(1024, 65535)][int]$ProbePort = 8350)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -138,19 +138,19 @@ try {
     } $paths $pidFile
 
     & $module {
-        param($p, $file)
+        param($p, $file, $port)
         function Start-Process {
             # Launch a real loopback listener, then make atomic PID publication fail.
             $options = [Diagnostics.ProcessStartInfo]::new((Get-Command node.exe).Source)
             $options.ArgumentList.Add('-e')
-            $options.ArgumentList.Add("require('node:net').createServer().listen(8350, '127.0.0.1')")
+            $options.ArgumentList.Add("require('node:net').createServer().listen($port, '127.0.0.1')")
             $child = [Diagnostics.Process]::Start($options)
             try {
                 $watch = [Diagnostics.Stopwatch]::StartNew()
                 do {
                     if ($child.HasExited) { throw 'Probe listener did not start.' }
                     try {
-                        $socket = [Net.Sockets.TcpClient]::new('127.0.0.1', 8350)
+                        $socket = [Net.Sockets.TcpClient]::new('127.0.0.1', $port)
                         $socket.Dispose()
                         return $child
                     } catch [Net.Sockets.SocketException] { Start-Sleep -Milliseconds 50 }
@@ -162,12 +162,12 @@ try {
                 throw
             }
         }
-        Assert-True (!(Get-NetTCPConnection -State Listen -LocalPort 8350 -ErrorAction SilentlyContinue)) 'PID failure test port initially free'
+        Assert-True (!(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)) 'PID failure test port initially free'
         New-Item -ItemType Directory -Path $file | Out-Null
         Assert-Denied { Start-TdsServer $p 'service-desk' 'unused' @{} } 'Move' 'PID publication failure is terminating'
-        Assert-True (!(Get-NetTCPConnection -State Listen -LocalPort 8350 -ErrorAction SilentlyContinue)) 'failed PID publication leaves no listener'
+        Assert-True (!(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)) 'failed PID publication leaves no listener'
         [IO.Directory]::Delete($file)
-    } $paths $pidFile
+    } $paths $pidFile $ProbePort
 
     & $module {
         param($p)
