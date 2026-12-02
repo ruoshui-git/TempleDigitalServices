@@ -87,3 +87,14 @@ The three workers used `gpt-6.2-sol` with high reasoning effort. `integration/m4
 | 7.6 | Acceptance matrix evidence review, ws3 | delegate-task:5f6f3c9b-c62b-49ef-bd2d-223ccd07624b | Integrated 79dfb6a. Verified 76 requirement rows, 36 links and anchors, and 27 test references. |
 | 7.7 | Diagnostic Veyon acceptance | delegate-task:c2ff3bce-516d-4f84-ba6c-1703d6f4395f | Veyon 4.11.6 view/control, lock/unlock, CLI application launch, key denial and network scope verified on disposable X11. Original diagnostic VM restored and stopped. Managed-guest Chromium and the Master preset menu remain open. |
 | 7.8 | Root, release integration and validation | Root | WSL and native Windows each passed 307 Pest tests and 22 Playwright tests. Hosted CI passed all three jobs at caf10ef. PDF/XLSX/ZIP checked, 112 contract probes, 58 Windows safety checks and 30/30 parallel cold requests. Published fictional-data desktop tag; Chromium guest and physical checks recorded in the handoff. |
+
+## Post-release acceptance repairs
+
+The four assignments start at the published demo revision `f5cdfd2`. Root owns integration, validation of the combined changes, and reconciliation of the acceptance matrix. Physical-device and owner acceptance require evidence from the relevant device or person.
+
+| Task | Account | Delegate task identifier | Scope |
+| --- | --- | --- | --- |
+| 8.1 | ws1 | delegate-task:08053981-5726-44a1-980e-e4c0b5ee09d0 | Preserve custom purposes through member re-signing, enable batch assignment from review, and distinguish batches and checks in selectors. |
+| 8.2 | ws2 | delegate-task:e7c07477-b000-43dd-8bb7-2dee5cfb8593 | Match the visitor's answered state in the employee mirror, resolve the password-confirmation test failure, and verify accessible agreement use. |
+| 8.3 | ws5 | delegate-task:083e4ded-7e21-461b-9be8-743b0856a257 | Rehearse managed-guest Chromium startup and recovery, Veyon operations, and network isolation on available infrastructure. |
+| 8.4 | ws3 | delegate-task:3cd9beae-e517-4ae4-8fbb-1e11cf934dc3 | Exercise separate app deployment and the operator runbook, produce shareable diagnostics evidence, and correct handoff instructions and acceptance claims. |
