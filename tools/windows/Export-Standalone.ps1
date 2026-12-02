@@ -21,7 +21,8 @@ $files = @(
     'tools/windows/Install-Runtime.ps1', 'tools/windows/Reset-DemoData.ps1',
     'tools/windows/Start-Demo.ps1', 'tools/windows/Stop-Demo.ps1',
     'tools/windows/lib/TdsDemo.psm1', 'tools/windows/lib/cache-views.php',
-    'docs/INDEPENDENT_DEPLOYMENT.md'
+    'docs/INDEPENDENT_DEPLOYMENT.md', 'docs/project/contracts/contracts.ts',
+    "docs/project/contracts/$App.sql", 'docs/project/contracts/idempotency-v1.sql'
 )
 if ($App -eq 'service-desk') { $files += 'infra/mock-form' }
 else { $files += 'tools/windows/lib/member-qr.php' }
