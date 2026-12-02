@@ -64,7 +64,8 @@ The [generic Noble cloud image](https://cloud-images.ubuntu.com/releases/noble/r
 1. Sign into Service Desk as the demo administrator. In the **员工工作台 · Employee console**, select or create a workstation and issue a pairing code. Enter the eight-character code on the **访客屏 · Visitor kiosk** within ten minutes. Codes work once. Issuing a new code invalidates previous unused codes for that workstation. Verify the workstation comes online and presents the welcome screen. Check that an expired or consumed code is rejected. Sign in as the demo employee to run the paired workstation session.
 2. In **Locations & computers**, select **Temple Digital Services → TDS-Kiosk**. Verify **Remote view**, **Remote control**, and **Lock screens**, including unlock. Present the mock external form from the Employee console. In Veyon Master, select **Start application → 返回服务台 · Return to service desk**. It runs the root-owned `/usr/local/bin/kiosk-return` in the current kiosk user session and restarts its systemd user unit. No sudo rule is needed. An unfinished external form can be lost. Service Desk displays the return-pending state for an interrupted top-level form. A Master without the private key should fail authentication. [Veyon desktop services documentation](https://docs.veyon.io/en/latest/admin/reference.html#desktop-services)
 3. From the guest maintenance console, run `sudo ufw status verbose`, `sudo ss -ltnp` and `sudo veyon-cli authkeys list`. Expect only the host Default Switch IPv4 to reach TCP 11100, Veyon's internal listeners on loopback, and only `servicedesk/public` installed. Test TCP 11100 from a different local VM or source if available, and verify it cannot connect. Check the guest can load the exact two HTTPS origins without warnings. Inspect Chromium's `chrome://policy` from a trusted maintenance session and verify the policy connects with `snap connections chromium`. Test a forbidden destination, download, DevTools, desktop shortcuts and blanking in the kiosk session.
-4. Kill Chromium as the kiosk user or via the maintenance console. It should return within a few seconds. Restart the VM and verify LightDM autologin, Chromium startup, the selected pairing persistence behavior, the valid mock-form flow and Veyon reconnection. End the test session and revoke the pairing before saving a reusable checkpoint.
+4. Complete a fictional mock-form session. Disconnect Veyon remote control before testing any signing. End the session, then check that the visitor cannot reopen its screens or retrieve a staff-only artifact. Start another fictional session and check that the visitor sees only the new session. For the configured ChMeetings view, check that the form loads with the demo banner and return to the desk without entering data or submitting.
+5. Kill Chromium as the kiosk user or via the maintenance console. It should return within a few seconds. Restart the VM and verify LightDM autologin, Chromium startup, the selected pairing persistence behavior, the valid mock-form flow and Veyon reconnection. Confirm the ended session's screens and files stay inaccessible. End the test session and revoke the pairing before saving a reusable checkpoint.
 
    ~~~powershell
    .\tools\windows\Stop-KioskVM.ps1
@@ -79,6 +80,55 @@ The [generic Noble cloud image](https://cloud-images.ubuntu.com/releases/noble/r
 - For maintenance, in basic VMConnect edit the GRUB Linux entry for one boot and append `systemd.unit=multi-user.target` to the Linux line. Boot with Ctrl+X and log in as `tds-maint`. The configured GRUB menu is visible for five seconds. Before provisioning finishes, use the text console if LightDM has not started. Check `sudo cloud-init status --long` and `sudo journalctl -u tds-kiosk-provision.service -b`. Correct a transient issue and retry with `sudo systemctl restart tds-kiosk-provision.service`, keeping the seed attached. The service also retries on the next boot when the completion marker is absent. Once provisioned, reboot normally to return to the kiosk.
 - For a graphical maintenance session, temporarily move `/etc/lightdm/lightdm.conf.d/99-tds-kiosk.conf` into `/root` from the maintenance console, then run `sudo systemctl start lightdm`. Sign into Xubuntu as `tds-maint` and open Chromium for inspection. Restore the file to its original location and reboot before handing back the kiosk.
 - The X11 session starts Xfce's window manager with shortcut bindings disabled and omits the panel, desktop shell and screen locker. The browser is confined by Chromium policies and the normal snap sandbox. X11 trusts same-session processes. Browser/system dialogs, input accessibility functions, a trusted Veyon operator, VMConnect, boot access and host administrators can bypass parts of this kiosk configuration. URL policies govern browser navigation and do not filter all subresource requests. The kiosk is a supervised demo endpoint.
+
+### Recover from a guest Snap Store timeout
+
+Retry the normal provisioner first. If the guest still cannot download from the store, use an amd64 Linux system with Snap Store access to download the stable Chromium snap and its signed assertions. Inspect its `meta/snap.yaml` with `unsquashfs -cat chromium_*.snap meta/snap.yaml`. Follow each `base` and `default-provider` dependency recursively. The 2026-12-02 Chromium revision used `core26`, `cups`, `gnome-core26`, `gtk-common-themes` (which uses `bare`) and `mesa-2604`. Use a fresh directory, with one revision of each package. Include the signed `snapd` snap for a guest that needs it. [Snap offline installation](https://forum.snapcraft.io/t/download-snaps-and-install-offline/15713)
+
+~~~bash
+for name in snapd bare core26 cups gnome-core26 gtk-common-themes mesa-2604 chromium; do
+    snap download "$name" --channel=latest/stable || break
+done
+~~~
+
+Copy the paired `.snap` and `.assert` files into a new `signed-snap-recovery` directory under the private Windows kiosk directory. From the repository root in elevated PowerShell, attach the package-only ISO as a second DVD on the managed VM. The existing `CIDATA` DVD stays in place.
+
+~~~powershell
+Import-Module .\tools\windows\lib\TdsKiosk.psm1 -DisableNameChecking
+$vm = Get-TdsManagedKioskVM
+if (!$vm) { throw 'The managed kiosk VM is missing.' }
+$bundle = Join-Path $kioskRoot 'signed-snap-recovery'
+$iso = Join-Path $kioskRoot 'signed-snap-recovery.iso'
+# Skip the image creation line if this verified recovery ISO is already staged.
+New-TdsKioskSeedIso $bundle $iso -VolumeName TDS_SNAPS
+Add-VMDvdDrive -VM $vm -Path $iso | Out-Null
+~~~
+
+From the guest maintenance console, first confirm the provisioner reached the snap install step. APT and the original seed are still required. Stop the provisioner, check `snap changes`, and let any in-progress install finish or explicitly abort the stalled Chromium change before retrying. Mount the recovery media read-only and have snapd validate the assertions and payloads. This example uses the dependency order for the 2026-12-02 bundle. Adjust it if the package metadata changes. Snapd will need its signed package if the guest has only the APT daemon.
+
+~~~bash
+sudo systemctl stop tds-kiosk-provision.service
+snap changes
+sudo install -d /mnt/tds-snaps
+sudo mount -o ro,nosuid,nodev,noexec /dev/disk/by-label/TDS_SNAPS /mnt/tds-snaps
+sudo bash -eu <<'EOF'
+cd /mnt/tds-snaps
+for name in snapd bare core26 cups mesa-2604 gnome-core26 gtk-common-themes chromium; do
+    snap ack "${name}"_*.assert
+    if ! snap list "$name" >/dev/null 2>&1; then
+        snap install "${name}"_*.snap
+    fi
+done
+EOF
+sudo umount /mnt/tds-snaps
+sudo systemctl start --no-block tds-kiosk-provision.service
+~~~
+
+Verify the provisioner succeeds and run the full graphical acceptance. Remove the recovery DVD after unmounting it and before taking `validated-kiosk`.
+
+~~~powershell
+Get-VMDvdDrive -VM $vm | Where-Object Path -eq $iso | Remove-VMDvdDrive
+~~~
 
 ## Teardown
 
@@ -103,6 +153,6 @@ The managed guest booted Ubuntu 24.04 under Secure Boot. The maintenance login w
 
 A separate disposable diagnostic copy ran Veyon 4.11.6 with Ubuntu 24.04.5, LightDM and a synthetic X11 session at 1 GiB. Remote view ignored a click, remote control delivered it, lock blocked local input and unlock restored it. The Windows Veyon CLI invoked the configured return command, which restarted a substitute browser service as the unprivileged kiosk user. Missing and incorrect keys failed, and the guest firewall denied a synthetic source outside the allowed scope. The original diagnostic disk chain, checkpoints and 2 GiB configuration were restored. The Master preset menu and return inside Chromium on the managed guest still require a graphical acceptance run.
 
-The first Chromium snap installation timed out resolving a prerequisite. The second reached the download of `core26`, retained zero bytes and failed. Direct Snap Store probes from Windows and WSL also timed out. The VM was shut down cleanly with its seed attached and its `base-OS` checkpoint preserved. To resume once signed snap downloads are reachable, start the VM normally. The pending provisioner retries at boot. Inspect `snap changes` and the provisioner journal from the maintenance console before following the pairing and acceptance procedure. Create `validated-kiosk` only after the actual kiosk passes the graphical tests.
+The first Chromium snap installation timed out resolving a prerequisite. The second reached the download of `core26`, retained zero bytes and failed. Direct Snap Store probes from Windows and WSL also timed out. The VM was shut down cleanly with its seed attached and its `base-OS` checkpoint preserved. On 2026-12-02 the host downloaded the signed stable packages and staged the [recovery DVD](#recover-from-a-guest-snap-store-timeout). Start the VM normally at the next coordinated window so the pending provisioner can retry on the guest's network. Inspect `snap changes` and the provisioner journal from the maintenance console. Create `validated-kiosk` only after the actual kiosk passes the graphical tests. [Latest host checks](TEST_RESULTS.md#managed-kiosk-follow-up-on-2026-12-02)
 
 `tools/windows/tests/Test-KioskPreparation.ps1 -WithWslSchema` generates a fictional seed, exercises allowed and rejected inputs, checks ISO filenames and the volume label, and validates user-data with an existing Ubuntu WSL cloud-init. Preparation also verified the locked SHA-256 values, the signed Canonical manifest, Bash and ShellCheck, PowerShell parsing, and the unattached dynamic VHDX with its EFI boot files. Guest Chromium policy, browser certificate trust, autostart and pairing persistence still require a completed snap installation on the managed guest.
