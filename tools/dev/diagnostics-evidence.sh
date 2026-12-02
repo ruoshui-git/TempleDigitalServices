@@ -31,6 +31,7 @@ sha=$(clean_head) || { echo 'Evidence requires a clean Git checkout.' >&2; exit 
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir -p "$scratch"/storage/{app/private,framework/{cache/data,sessions,views},logs}
+touch "$scratch/.env"
 cd "$root/apps/$app"
 if [[ ! -f vendor/bin/pest || ! -f public/build/manifest.json || -e public/hot ]]; then
     echo 'Install development dependencies, build frontend assets and stop the Vite hot server first.' >&2
@@ -42,8 +43,8 @@ exit_code=0
 env -i PATH="$PATH" HOME="$HOME" APP_ENV=testing APP_KEY="$key" APP_DEBUG=false \
     TDS_ENV_PATH="$scratch" LARAVEL_STORAGE_PATH="$scratch/storage" APP_CONFIG_CACHE="$scratch/config.php" \
     DB_CONNECTION=sqlite DB_DATABASE=:memory: DB_URL='' \
-    php -d memory_limit=512M vendor/bin/pest --configuration phpunit.xml --do-not-cache-result \
-        --fail-on-warning --fail-on-risky --fail-on-incomplete --fail-on-empty-test-suite \
+    php -d memory_limit=512M vendor/bin/pest --configuration phpunit.xml --do-not-record-test-run-history \
+        --fail-on-all-issues --do-not-fail-on-skipped --fail-on-empty-test-suite \
         --log-junit "$scratch/junit.xml" >"$scratch/pest.log" 2>&1 || exit_code=$?
 
 if [[ "$(clean_head)" != "$sha" ]]; then
@@ -53,13 +54,15 @@ fi
 
 python3 - "$scratch/junit.xml" "$app" "$sha" "$exit_code" <<'PY'
 import json
+from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
 
 path, app, sha, exit_code_text = sys.argv[1:]
 exit_code = int(exit_code_text)
 try:
-    suites = ET.parse(path).getroot().findall("testsuite")
+    # Binary validation fixtures can put invalid UTF-8 in JUnit test names.
+    suites = ET.fromstring(Path(path).read_text(encoding="utf-8", errors="replace")).findall("testsuite")
     fields = ("tests", "failures", "errors", "skipped")
     if len(suites) != 1:
         raise ValueError
