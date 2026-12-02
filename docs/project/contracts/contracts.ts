@@ -81,6 +81,8 @@ export type MemberDraft = {
   revision: Revision;
   locale: Locale;
   values: { [K in keyof MemberFields]: MemberFields[K] | null };
+  /** Read-only custom purpose on the granted pending version. */
+  staged_custom_purpose: string | null;
   purposes: Purpose[];
   required: SideRequirements;
   photos: PhotoSlots;
@@ -260,9 +262,15 @@ export type CheckDetail = CheckRow & {
     | "promote"
     | "issue_grant"
     | "dismiss_duplicate"
+    | "assign_batch"
   >;
 };
+export type BatchOption = Pick<
+  BatchDetail,
+  "public_id" | "title" | "code" | "status" | "revision" | "location_public_id"
+>;
 export type CheckList = Page<CheckRow> & {
+  batches: BatchOption[];
   counters: Record<
     | "awaiting_physical"
     | "awaiting_verification"

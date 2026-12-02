@@ -92,7 +92,9 @@ final class CheckView
     /** @return array<string, mixed> */
     public static function draft(Check $check, int $number, Locale $locale): array
     {
-        $values = CheckVersions::values(CheckVersions::version($check, $number));
+        $version = CheckVersions::version($check, $number);
+        $values = CheckVersions::values($version);
+        $stagedCustomPurpose = $version->status === VersionStatus::Pending ? $values['custom_purpose'] ?? null : null;
         $values['amount'] = $values['amount_cents'] === null
             ? null
             : CheckFormat::decimal((int) $values['amount_cents']);
@@ -104,6 +106,7 @@ final class CheckView
             'revision' => $check->revision,
             'locale' => $locale->value,
             'values' => $values,
+            'staged_custom_purpose' => $stagedCustomPurpose,
             'purposes' => PurposeCategory::query()
                 ->where(static fn($query) => $query->where('active', true)->orWhere(
                     'public_id',
@@ -263,6 +266,10 @@ final class CheckView
             $actions[] = 'dismiss_duplicate';
         }
         if ($check->status === CheckStatus::Accepted) {
+            if ($check->batch_id === null && CheckRecords::eligible($check)) {
+                $actions[] = 'assign_batch';
+            }
+
             return [...$actions, 'hold'];
         }
         $actions[] = $check->custody === Custody::Received ? 'return' : 'cancel';

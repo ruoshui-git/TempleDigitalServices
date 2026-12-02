@@ -92,6 +92,24 @@ final class BatchWorkflowTest extends FileBackedSqliteTestCase
         $url = '/collector/batches/' . $source;
         $target = '/collector/batches/' . $destination;
         $check = $this->quick('000009');
+        $record = '/collector/checks/' . $check->public_id;
+        $this->actingAs($this->secretary)->getJson($record)->assertForbidden();
+        $this->add($url, $check, 1)->assertNotFound()->assertJsonPath('error.code', 'E-SCOPE');
+        $this
+            ->actingAs($this->collector)
+            ->getJson($record)
+            ->assertOk()
+            ->assertJsonPath('actions', static fn(array $actions) => in_array('assign_batch', $actions, true));
+        $otherLocation = new Catalog()->location($this->admin, [
+            'name' => 'Fictional second collection location',
+            'active' => true,
+            'required' => ['front' => false, 'back' => false],
+        ]);
+        $wrongBatch = $this->createBatch('演示异地', $otherLocation['public_id']);
+        $this->add('/collector/batches/' . $wrongBatch, $check, 1)->assertConflict()->assertJsonPath(
+            'error.code',
+            'E-TRANSITION',
+        );
 
         $this
             ->patchJson($url, [
@@ -132,6 +150,11 @@ final class BatchWorkflowTest extends FileBackedSqliteTestCase
 
         $this->add($url, $check, 1)->assertConflict()->assertJsonPath('error.snapshot.batch.revision', 2);
         $this->add($url, $check, 2)->assertOk()->assertJsonPath('totals.amount_cents', 2345);
+        $this
+            ->getJson($record)
+            ->assertOk()
+            ->assertJsonPath('batch_public_id', $source)
+            ->assertJsonPath('actions', static fn(array $actions) => !in_array('assign_batch', $actions, true));
         $check->refresh();
         $this->add($target, $check, 1)->assertConflict()->assertJsonPath('error.code', 'E-TRANSITION');
         $move = $url . '/checks/' . $check->public_id . '/move';
@@ -563,14 +586,14 @@ final class BatchWorkflowTest extends FileBackedSqliteTestCase
         $disk->put($path, $pdf);
     }
 
-    private function createBatch(string $title): string
+    private function createBatch(string $title, ?string $location = null): string
     {
         return $this
             ->postJson('/collector/batches', [
                 'title' => $title,
                 'report_heading' => '演示专用报表',
                 'notes' => '演示批次备注',
-                'location_public_id' => $this->location['public_id'],
+                'location_public_id' => $location ?? $this->location['public_id'],
             ])
             ->assertCreated()
             ->assertJsonPath('revision', 1)

@@ -11,14 +11,15 @@ if (config('tds.demo') !== true || !app()->environment('local')) {
 $admin = App\Models\User::query()->where('email', 'admin@cc.example.test')->firstOrFail();
 $collector = App\Models\User::query()->where('email', 'collector@cc.example.test')->firstOrFail();
 $catalog = new App\CheckCollect\Services\Catalog();
+$membership = ($argv[2] ?? null) === 'membership';
 $location = $catalog->location($admin, [
-    'name' => '演示批次收款点',
+    'name' => $membership ? '演示重复号码收款点' : '演示批次收款点',
     'active' => true,
     'required' => ['front' => false, 'back' => false],
 ]);
 $purpose = $catalog->purpose($admin, [
-    'name_zh' => '演示敬仪',
-    'name_en' => 'Sample offering',
+    'name_zh' => $membership ? '演示批次用途' : '演示敬仪',
+    'name_en' => $membership ? 'Sample batch purpose' : 'Sample offering',
     'active' => true,
     'sort' => 0,
 ]);
@@ -32,10 +33,14 @@ for ($n = 1; $n <= (int) $argv[1]; $n++) {
         [
             'location_public_id' => $location['public_id'],
             'values' => [
-                'member_name' => '虚构信众' . $number,
-                'payer_name' => null,
+                'member_name' => '虚构信众' . ($membership ? '重复号码' : $number),
+                'payer_name' => $membership ? 'Fictional payer ' . $n : null,
                 'contact' => null,
-                'check_number' => $n === 2 ? sprintf('%015d', $n) : $number,
+                'check_number' => match (true) {
+                    $membership => '08747',
+                    $n === 2 => sprintf('%015d', $n),
+                    default => $number,
+                },
                 'check_date' => $n === 1 ? '2026-11-28' : '2026-12-01',
                 'amount' => '12.34',
                 'purpose' => ['kind' => 'category', 'purpose_category_id' => $purpose['public_id']],

@@ -23,7 +23,12 @@ import BatchHandover from './BatchHandover.vue';
 import BatchSelect from './BatchSelect.vue';
 import BatchTotals from './BatchTotals.vue';
 import ReportActions from './ReportActions.vue';
-import { refreshBatch, useBatchAction, useBatchDisplay } from './batch-ui';
+import {
+    refreshBatch,
+    useBatchAction,
+    useBatchDisplay,
+    type MembershipCheck,
+} from './batch-ui';
 import type {
     AmendmentPublish,
     BatchDetail,
@@ -36,11 +41,11 @@ import type {
 
 type BatchControls = {
     location: string;
-    candidates: Pick<
-        CheckRow,
-        'public_id' | 'revision' | 'member_name' | 'check_number'
+    candidates: MembershipCheck[];
+    destinations: Pick<
+        BatchDetail,
+        'public_id' | 'title' | 'code' | 'revision'
     >[];
-    destinations: Pick<BatchDetail, 'public_id' | 'title' | 'revision'>[];
     purposes: Purpose[];
 };
 const props = defineProps<BatchDetail>();
@@ -50,7 +55,7 @@ const page = usePage<{
     batchPublication?: ReportView;
 }>();
 const { t } = useI18n();
-const { amount, time, revisionLabel } = useBatchDisplay();
+const { amount, time, revisionLabel, membershipChoices } = useBatchDisplay();
 const { run, busy, error, fields, retry } = useBatchAction();
 const controls = computed(() => page.props.batchControls);
 const publication = computed(() => page.props.batchPublication);
@@ -92,20 +97,26 @@ const reportChoices = computed(() =>
 const destinationChoices = computed(() =>
     controls.value.destinations.map((batch) => ({
         value: batch.public_id,
-        label: batch.title,
+        label: t('batches.batchChoice', batch),
     })),
 );
 const candidateChoices = computed(() =>
-    controls.value.candidates.map((row) => ({
-        value: row.public_id,
-        label: `${row.check_number} · ${row.member_name}`,
-    })),
+    membershipChoices(controls.value.candidates),
 );
-const checkChoices = computed(() =>
-    props.checks.map((row) => ({
-        value: row.public_id,
-        label: `${row.check_number} · ${row.member_name}`,
-    })),
+const checkChoices = computed(() => membershipChoices(props.checks));
+const references = computed(
+    () =>
+        new Map(
+            checkChoices.value.map(({ value, reference }) => [
+                value,
+                reference,
+            ]),
+        ),
+);
+const selectedCheckLabel = computed(
+    () =>
+        checkChoices.value.find(({ value }) => value === selectedCheck.value)
+            ?.label,
 );
 const columns = computed<ColumnDef<CheckRow>[]>(() => [
     { accessorKey: 'check_number', header: t('batches.number') },
@@ -114,6 +125,11 @@ const columns = computed<ColumnDef<CheckRow>[]>(() => [
         id: 'payer',
         accessorFn: (row) => row.payer_name ?? row.member_name,
         header: t('batches.payer'),
+    },
+    {
+        id: 'reference',
+        accessorFn: (row) => references.value.get(row.public_id),
+        header: t('batches.registrationReference'),
     },
     { accessorKey: 'check_date', header: t('batches.date') },
     {
@@ -148,6 +164,9 @@ watch(
     },
     { immediate: true },
 );
+watch(destinationChoices, (choices) => {
+    if (!choices.some(({ value }) => value === target.value)) target.value = '';
+});
 watch(
     () => props.revision,
     () => {
@@ -432,14 +451,16 @@ function amend(data: AmendmentPublish) {
                     >
                     <AlertDialogContent>
                         <AlertDialogTitle>{{
-                            $t('batches.removeTitle', {
-                                number: check?.check_number,
-                                name: check?.member_name,
-                            })
+                            $t('batches.removeTitle')
                         }}</AlertDialogTitle>
-                        <AlertDialogDescription>{{
-                            $t('batches.removeHelp')
-                        }}</AlertDialogDescription>
+                        <AlertDialogDescription class="space-y-2">
+                            <span class="block wrap-anywhere">{{
+                                selectedCheckLabel
+                            }}</span>
+                            <span class="block">{{
+                                $t('batches.removeHelp')
+                            }}</span>
+                        </AlertDialogDescription>
                         <BatchFeedback
                             :error="error"
                             :busy="busy"

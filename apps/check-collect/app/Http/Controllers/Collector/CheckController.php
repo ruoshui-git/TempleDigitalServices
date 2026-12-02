@@ -91,9 +91,17 @@ final class CheckController
                 'filters' => (object) $page->filters,
                 'purposes' => self::purposes(),
                 'batches' => Batch::query()
-                    ->orderBy('title')
-                    ->orderBy('public_id')
-                    ->get(['public_id', 'title', 'status']),
+                    ->join('locations', 'locations.id', '=', 'batches.location_id')
+                    ->orderBy('batches.title')
+                    ->orderBy('batches.code')
+                    ->get([
+                        'batches.public_id',
+                        'batches.title',
+                        'batches.code',
+                        'batches.status',
+                        'batches.revision',
+                        'locations.public_id as location_public_id',
+                    ]),
                 'displayTimezone' => config('app.display_timezone'),
             ];
         });

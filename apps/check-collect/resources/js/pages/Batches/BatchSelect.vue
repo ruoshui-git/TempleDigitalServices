@@ -35,17 +35,19 @@ const nonce =
                 <SelectTrigger
                     :id="id"
                     :aria-labelledby="`${id}-label`"
-                    class="w-full"
+                    class="min-h-9 w-full whitespace-normal text-start data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none"
                 >
                     <SelectValue
                         :placeholder="placeholder ?? $t('batches.choose')"
+                        class="min-w-0 wrap-anywhere"
                     />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent class="w-(--reka-select-trigger-width)">
                     <SelectItem
                         v-for="choice in choices"
                         :key="choice.value"
                         :value="choice.value"
+                        class="wrap-anywhere"
                     >
                         {{ choice.label }}
                     </SelectItem>

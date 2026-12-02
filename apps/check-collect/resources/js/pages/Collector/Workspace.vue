@@ -19,7 +19,6 @@ import {
     isTyping,
     money,
     purposeLabel,
-    type BatchOption,
     type CheckList,
     type CheckRow,
     type Purpose,
@@ -30,7 +29,6 @@ const props = defineProps<
         sort: string;
         filters: Record<string, string>;
         purposes: Purpose[];
-        batches: BatchOption[];
         displayTimezone: string;
     }
 >();
@@ -94,7 +92,7 @@ const selects = computed(() => [
         id: 'batch_id',
         options: props.batches.map((batch) => ({
             value: batch.public_id,
-            label: batch.title,
+            label: t('batches.batchChoice', batch),
         })),
     },
     {

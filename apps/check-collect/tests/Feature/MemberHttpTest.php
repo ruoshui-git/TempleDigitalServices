@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\CheckCollect\Services\CheckCorrections;
 use App\CheckCollect\Services\CheckTransitions;
 use App\CheckCollect\Services\MemberWorkflow;
 use App\Enums\GrantKind;
@@ -331,6 +332,12 @@ final class MemberHttpTest extends FileBackedSqliteTestCase
         $collector = User::factory()->create(['role' => StaffRole::Collector]);
         $id = basename($path);
         $link = $this->link($id, $collector, GrantKind::Correction);
+        $check = Check::query()->where('public_id', $id)->sole();
+        $custom = 'Fictional winter offering';
+        new CheckCorrections()->editPurpose($collector, $id, $check->revision, [
+            'kind' => 'custom',
+            'label' => $custom,
+        ]);
         $this
             ->get($link)
             ->assertOk()
@@ -357,17 +364,55 @@ final class MemberHttpTest extends FileBackedSqliteTestCase
             ->requestJson('GET', $path, token: $cookie)
             ->assertOk()
             ->assertHeader(self::DRAFT_EXPIRY, str_replace(' ', 'T', $correctionGrant->expires_at) . '+00:00')
-            ->assertJsonPath('check_version', 2);
-        $edit = $this->requestJson(
+            ->assertJsonPath('check_version', 2)
+            ->assertJsonPath('values.purpose_category_id', null)
+            ->assertJsonPath('staged_custom_purpose', $custom)
+            ->assertJsonMissingPath('values.custom_purpose');
+        $this->requestJson('GET', $path)->assertNotFound();
+        $this->requestJson(
             'PATCH',
             $path,
-            ['expected_revision' => $draft->json('revision'), 'amount' => '124.00'],
+            [
+                'expected_revision' => $draft->json('revision'),
+                'custom_purpose' => 'Member-supplied purpose',
+            ],
             $cookie,
-        )->assertOk();
+        )->assertUnprocessable();
+        $this->requestJson(
+            'PATCH',
+            $path,
+            [
+                'expected_revision' => $draft->json('revision'),
+                'staged_custom_purpose' => 'Member-supplied purpose',
+            ],
+            $cookie,
+        )->assertUnprocessable();
+        $edit = $this
+            ->requestJson(
+                'PATCH',
+                $path,
+                ['expected_revision' => $draft->json('revision'), 'amount' => '124.00'],
+                $cookie,
+            )
+            ->assertOk()
+            ->assertJsonPath('staged_custom_purpose', $custom);
         $review = $this
             ->requestJson('POST', $path . '/review', ['expected_revision' => $edit->json('revision')], $cookie)
             ->assertOk()
-            ->assertJsonPath('payload.amount_display', '$124.00');
+            ->assertJsonPath('payload.amount_display', '$124.00')
+            ->assertJsonPath('payload.custom_purpose', $custom)
+            ->assertJsonPath('payload.purpose_label_zh', $custom)
+            ->assertJsonPath('payload.purpose_label_en', $custom);
+        $this
+            ->requestJson(
+                'POST',
+                $path . '/submit',
+                [...$payload, 'expected_revision' => $edit->json('revision')],
+                $cookie,
+                ['HTTP_IDEMPOTENCY_KEY' => 'test-member-stale-purpose'],
+            )
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-REVIEW-STALE');
         $this->requestJson(
             'POST',
             $path . '/submit',
@@ -381,6 +426,7 @@ final class MemberHttpTest extends FileBackedSqliteTestCase
         )->assertOk();
         $this->assertDatabaseHas('evidence', ['version' => 1, 'review_digest' => $payload['review_digest']]);
         $this->assertDatabaseHas('evidence', ['version' => 2, 'review_digest' => $review->json('review_digest')]);
+        $this->assertDatabaseHas('checks', ['public_id' => $id, 'current_version' => 2, 'custom_purpose' => $custom]);
 
         $link = $this->link($id, $collector, GrantKind::Replacement);
         $replacement = '/s/replacements/' . $id . '/drafts';

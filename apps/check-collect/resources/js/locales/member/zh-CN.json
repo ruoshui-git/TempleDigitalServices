@@ -63,6 +63,7 @@
     "fieldPrompt": "请核对标记的项目。",
     "purpose": "选择用途",
     "purposeHelp": "请选择这张支票的用途。",
+    "keepStagedPurpose": "保留收集员设置的自定义用途 · {purpose}",
     "purposeUnavailable": "目前没有可选用途，请联系收集员协助。",
     "inactive": "（原选择）",
     "photos": "拍摄支票照片",
