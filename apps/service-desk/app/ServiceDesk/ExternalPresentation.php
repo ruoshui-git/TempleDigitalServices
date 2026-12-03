@@ -11,6 +11,8 @@ final class ExternalPresentation
     public const string LIVE_KEY = 'chmeetings-test';
     private const string LIVE_DOMAIN = 'chmeetings.com';
     private const string TENANT_LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+    // Identifiers are plain tokens: no dots, percent-encoding, slashes or backslashes that could re-target the path.
+    private const string FORM_ID = '[A-Za-z0-9_-]{1,64}';
     public const string MOCK_KEY = 'mock-form';
     public const string MOCK_PATH = '/mock-form';
 
@@ -100,9 +102,10 @@ final class ExternalPresentation
             return [null, null];
         }
 
-        $member = 'app\.chmeetings\.com(?::443)?/[^/?#]+';
+        $id = self::FORM_ID;
+        $member = 'app\.chmeetings\.com(?::443)?/' . $id;
         $tenant = '(?!(?:app|www)\.)' . self::TENANT_LABEL . '\.chmeetings\.com(?::443)?';
-        if (preg_match("~\Ahttps://(?:$member|$tenant)/forms/[^/?#]+/?\z~", $url) !== 1) {
+        if (preg_match("~\Ahttps://(?:$member|$tenant)/forms/$id/?\z~", $url) !== 1) {
             return [null, null];
         }
 
