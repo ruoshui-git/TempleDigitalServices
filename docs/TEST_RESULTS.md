@@ -98,6 +98,7 @@ The Windows Service Desk walkthrough at `4f4317a` exposed a stale workstation re
 
 - Windows kiosk preparation passed 17 checks, including the generated seed, cloud-init schema validation, the expanded Chromium policy, browser startup with a foreground settings daemon and rejection of a non-kiosk session user. Windows demo safety passed 58 checks. Bash syntax, ShellCheck and PowerShell parsing passed.
 - The managed VM installed signed Chromium 158.0.8127.88 directly and completed the local kiosk and Veyon checks after the startup and policy fixes. The configured ChMeetings iframe showed sign-in. The signed offline bundle installation was skipped after the direct install succeeded. [Per-check observations and host restoration](KIOSK_SETUP.md#managed-guest-rehearsal-on-2026-12-03)
+- The independent review (`delegate-task:251d3da2-2cc5-42a0-9fd1-8161993a787f`) found that a failed browser stop could skip session cleanup, that the regression did not check teardown order, and that Chromium ignores the new-tab override in Incognito. The session teardown now tolerates a failed stop. The regression asserts startup and teardown order and a failed-stop case. It fails against both earlier session scripts. Root reran 18 preparation checks and 58 Windows demo safety checks, all passing. The new-tab claim is now limited to the persistent profile.
 
 ## Outstanding acceptance
 

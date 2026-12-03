@@ -113,3 +113,4 @@ The operations branch integrates both changes and carries the exact release CI r
 | Task | Assignment | Delegate task identifier | Evidence |
 | --- | --- | --- | --- |
 | 9.1 | Windows managed Hyper-V guest | `delegate-task:18c8dcf7-8200-4336-af0d-2f72ed88e85b` | Signed Chromium installed directly. Corrected graphical startup and browser policy. The managed guest passed kiosk and Veyon checks, with 17 preparation and 58 demo safety checks. ChMeetings showed sign-in in the configured view, so only `base-OS` was retained. [Managed guest rehearsal](../KIOSK_SETUP.md#managed-guest-rehearsal-on-2026-12-03) |
+| 9.1 review | `codex_ws1` / `gpt-6.2-sol` | `delegate-task:251d3da2-2cc5-42a0-9fd1-8161993a787f` | Read-only review. One finding about the new-tab policy's documented scope and two small teardown/test gaps. Root fixed all three. 18 preparation checks and 58 Windows demo safety checks passed. |

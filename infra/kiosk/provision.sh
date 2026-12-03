@@ -153,7 +153,8 @@ xfsettingsd --replace &
 settings=$!
 xfwm4 --compositor=off &
 wm=$!
-trap 'systemctl --user stop kiosk-browser.service; kill "$settings" "$wm" 2>/dev/null || true' EXIT
+# A failed browser stop (e.g. user bus already gone at logout) must not skip the process cleanup.
+trap 'systemctl --user stop kiosk-browser.service || true; kill "$settings" "$wm" 2>/dev/null || true' EXIT
 systemctl --user start kiosk-browser.service
 wait "$wm"
 EOF
