@@ -176,11 +176,11 @@ it('rejects demo seeding outside an opted-in local or demo environment', functio
 it('provisions the fictional accounts, approved assets and ended session history once', function (): void {
     $disk = Storage::fake('local');
     $this->app->detectEnvironment(static fn(): string => 'demo');
-    $origin = ExternalPresentation::LIVE_ORIGIN;
+    $origin = 'https://example-temple.chmeetings.com';
     config([
         'tds.demo' => true,
         'tds.demo_password' => bin2hex(random_bytes(16)),
-        'tds.chmeetings_url' => $origin . '/TDS_FIXTURE_NOT_A_TENANT/forms/TDS_FIXTURE_NOT_A_FORM',
+        'tds.chmeetings_url' => $origin . '/forms/TDS_FIXTURE_NOT_A_FORM',
         'tds.frame_origins' => $origin,
     ]);
     $this->seed(DemoSeeder::class);

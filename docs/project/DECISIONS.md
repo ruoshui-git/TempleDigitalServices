@@ -131,3 +131,7 @@ The implementing task updates `contracts/service-desk.sql`, `contracts.ts` and `
 
 ## D-020 — Guided correction note after visitor refusal (2026-12-01, from PBS-04; CONTRACTS v1.3)
 When a visitor's confirmation refusal moves a registration to `correction_requested` with an empty note, the owning employee or an intervening admin may add a non-blank note (≤ 500 chars) to the current refused submission. This uses action `add_correction_note`, under the expected-revision and pause guards. The kiosk correction screen is re-presented with the note via a fresh `screen_id`. Allowed and denied tests are required.
+
+## D-021 — ChMeetings public tenant form (2026-12-03)
+
+The owner reconfirmed the anonymous tenant URL for the D-011 view-only demo. Root approved CONTRACTS v1.4 for the tenant URL format alongside the existing member format. Service Desk derives the live origin from the private configuration and checks the exact frame allowlist. The guest seed also accepts the exact tenant HTTPS origin. The dedicated live entry remains iframe-only with the no-submit notice, and the local mock demonstrates completion.

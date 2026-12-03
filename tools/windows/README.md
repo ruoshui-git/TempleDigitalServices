@@ -22,7 +22,7 @@ The member QR defaults to Wi-Fi HTTP, or loopback HTTP when no eligible Wi-Fi ad
 
 On both Check Collect listeners, Caddy caps member JSON at 1 MiB and single-photo multipart bodies at 9 MiB. The HTTPS staff quick-entry route allows 17 MiB for its two-photo multipart body. Oversized bodies receive HTTP 413 with `E-IMG-SIZE`.
 
-The mock form follows the primary kiosk address. For the live view-only form, set `TDS_CHMEETINGS_URL` in the ignored Service Desk `.env` under the demo data root, add the exact form origin to the `TDS_KIOSK_FRAME_ORIGINS` environment variable in the PowerShell session before running `Start-Demo.ps1`, and activate the ChMeetings entry in External form settings.
+The mock form follows the primary kiosk address. For the live view-only form, set `TDS_CHMEETINGS_URL` to the owner-approved anonymous URL in the ignored Service Desk `.env` under the demo data root. For a URL in the form `https://<tenant>.chmeetings.com/forms/<form>`, add `https://<tenant>.chmeetings.com` to the comma-separated `TDS_KIOSK_FRAME_ORIGINS` environment variable in the PowerShell session before each `Start-Demo.ps1`. Restart with `Stop-Demo.ps1` followed by `Start-Demo.ps1 -NoOpen` to pick up configuration without resetting data. Activate the ChMeetings entry in External form settings and configure the exact origin in the guest's Chromium allowlist. [Kiosk setup](../../docs/KIOSK_SETUP.md#build-and-boot)
 
 ## Host setup
 

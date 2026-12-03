@@ -47,7 +47,7 @@ _Authoritative synthesis of the owner's mission brief (received 2026-11-30). IDs
 - **SD-16** No drag-and-drop workflow designer.
 
 ### ChMeetings (MUST)
-- **SD-17** Configured external app: `https://app.chmeetings.com/<CHMEETINGS_ORG_ID>/forms/<CHMEETINGS_FORM_ID>`. The employee launches it; the visitor interacts; the employee can supervise via Veyon and return the kiosk to the app. The kiosk must not be permanently severed from employee control.
+- **SD-17** The employee launches the configured ChMeetings form and can supervise via Veyon. The visitor can view the owner-approved public form and request return. The employee can restore the kiosk to Service Desk. D-011 governs view-only operation, and D-021 records the supported form URLs.
 - **SD-18** Embedding: use an iframe if it works reliably; otherwise top-level launch with a reset/return mechanism.
 - **SD-19** No inspection or modification of third-party content; no private APIs; no DOM automation; **no submissions to the real form without explicit owner authorization**. Manual "external form completed" indication is acceptable. ChMeetings API integration is out of scope (mock member data MAY be shown).
 

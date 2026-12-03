@@ -109,7 +109,7 @@ final class ExternalSettings
         }
 
         $copy = implode("\n", [$app->name_zh, $app->name_en, $app->note ?? '']);
-        if (preg_match('~https?://app\.chmeetings\.com(?::[0-9]+)?/[^/\s]+/forms/~i', $copy) === 1) {
+        if (preg_match('~https?://[a-z0-9-]+\.chmeetings\.com(?::[0-9]+)?/(?:[^/\s]+/)?forms/~i', $copy) === 1) {
             throw new DeskError('E-EXTERNAL-BLOCKED');
         }
         if ($app->key === ExternalPresentation::LIVE_KEY && $app->mode !== 'iframe') {

@@ -55,16 +55,30 @@ Assert-Condition ($policy.AllowFileSelectionDialogs -ceq $false -and
     $policy.TranslateEnabled -ceq $false) 'Kiosk policy denies file pickers and suppresses browser translation prompts'
 Assert-Condition ($policy.NewTabPageLocation -ceq 'https://192.0.2.10:8111/kiosk' -and
     $policy.DefaultSearchProviderEnabled -ceq $false) 'Kiosk tabs open Service Desk with browser search disabled'
-$userData = New-TdsKioskUserData @inputs -ChMeetingsOrigin 'https://app.chmeetings.com' -PersistPairing
-$policy = Read-Policy $userData
+$memberUserData = New-TdsKioskUserData @inputs -ChMeetingsOrigin 'https://app.chmeetings.com' -PersistPairing
+$policy = Read-Policy $memberUserData
 Assert-Condition ($policy.URLAllowlist.Count -eq 3 -and 'https://.app.chmeetings.com:443' -cin $policy.URLAllowlist -and
-    $policy.IncognitoModeAvailability -eq 1) 'Optional origin is exact and persistent pairing is explicit'
+    $policy.IncognitoModeAvailability -eq 1) 'Member origin is exact and persistent pairing is explicit'
+$userData = New-TdsKioskUserData @inputs -ChMeetingsOrigin 'https://example-temple.chmeetings.com:443/' -PersistPairing
+$policy = Read-Policy $userData
+Assert-Condition ($policy.URLAllowlist.Count -eq 3 -and
+    'https://.example-temple.chmeetings.com:443' -cin $policy.URLAllowlist -and
+    $policy.URLBlocklist[0] -ceq '*') 'Public tenant origin is exact and the default deny remains active'
 foreach ($case in @(
     @{ Key = 'HostAddress'; Value = '127.0.0.1'; Message = '*IPv4 unicast address*' },
     @{ Key = 'MaintenanceHash'; Value = 'sample-plaintext'; Message = '*SHA-512 crypt hash*' },
     @{ Key = 'ChMeetingsOrigin'; Value = 'https://app.chmeetings.com/example-form'; Message = '*HTTPS origin*' },
     @{ Key = 'ChMeetingsOrigin'; Value = 'https://chmeetings.com.example.test'; Message = '*HTTPS origin*' },
-    @{ Key = 'ChMeetingsOrigin'; Value = 'https://fictional.chmeetings.com'; Message = '*HTTPS origin*' },
+    @{ Key = 'ChMeetingsOrigin'; Value = 'http://example-temple.chmeetings.com'; Message = '*HTTPS origin*' },
+    @{ Key = 'ChMeetingsOrigin'; Value = 'https://user@example-temple.chmeetings.com'; Message = '*HTTPS origin*' },
+    @{ Key = 'ChMeetingsOrigin'; Value = 'https://a.b.chmeetings.com'; Message = '*HTTPS origin*' },
+    @{ Key = 'ChMeetingsOrigin'; Value = 'https://www.chmeetings.com'; Message = '*HTTPS origin*' },
+    @{ Key = 'ChMeetingsOrigin'; Value = 'https://chmeetings.com'; Message = '*HTTPS origin*' },
+    @{ Key = 'ChMeetingsOrigin'; Value = 'https://Example-temple.chmeetings.com'; Message = '*HTTPS origin*' },
+    @{ Key = 'ChMeetingsOrigin'; Value = 'https://-temple.chmeetings.com'; Message = '*HTTPS origin*' },
+    @{ Key = 'ChMeetingsOrigin'; Value = 'https://example-temple.chmeetings.com?test=1'; Message = '*HTTPS origin*' },
+    @{ Key = 'ChMeetingsOrigin'; Value = 'https://example-temple.chmeetings.com#test'; Message = '*HTTPS origin*' },
+    @{ Key = 'ChMeetingsOrigin'; Value = 'https://example-temple.chmeetings.com/forms/fixture'; Message = '*HTTPS origin*' },
     @{ Key = 'ChMeetingsOrigin'; Value = 'https://app.chmeetings.com:8443'; Message = '*HTTPS origin*' },
     @{ Key = 'PublicKeyPath'; Value = $invalidKeyPath; Message = '*public PEM key*' },
     @{ Key = 'CertificatePath'; Value = $keyPath; Message = '*' }

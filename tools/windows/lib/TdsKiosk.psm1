@@ -61,11 +61,12 @@ function Get-TdsKioskHostAddress {
 
 function Get-TdsChMeetingsFilter([string]$Origin) {
     if (!$Origin) { return }
-    # The Service Desk contract accepts live forms at this exact origin.
-    if ($Origin -notmatch '^https://app\.chmeetings\.com(:443)?/?\z') {
-        throw 'Supply the canonical HTTPS origin https://app.chmeetings.com.'
+    # The seed takes an origin. Service Desk validates the corresponding form path.
+    $label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+    if ($Origin -cnotmatch "\Ahttps://(?<hostname>(?!www\.)$label\.chmeetings\.com)(?::443)?/?\z") {
+        throw 'Supply the exact ChMeetings HTTPS origin with the default port and no form path.'
     }
-    'https://.app.chmeetings.com:443'
+    "https://.$($Matches.hostname):443"
 }
 
 function New-TdsKioskUserData {
