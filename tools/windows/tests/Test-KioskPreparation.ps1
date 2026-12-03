@@ -51,6 +51,10 @@ Assert-Condition ($policy.URLAllowlist.Count -eq 2 -and $policy.URLBlocklist[0] 
     'https://.192.0.2.10:8111' -cin $policy.URLAllowlist -and 'https://.192.0.2.10:8112' -cin $policy.URLAllowlist -and
     $policy.DeveloperToolsAvailability -eq 2 -and $policy.DownloadRestrictions -eq 3 -and
     $policy.IncognitoModeAvailability -eq 2) 'Default policies allow only the two demo origins and force Incognito'
+Assert-Condition ($policy.AllowFileSelectionDialogs -ceq $false -and
+    $policy.TranslateEnabled -ceq $false) 'Kiosk policy denies file pickers and suppresses browser translation prompts'
+Assert-Condition ($policy.NewTabPageLocation -ceq 'https://192.0.2.10:8111/kiosk' -and
+    $policy.DefaultSearchProviderEnabled -ceq $false) 'Kiosk tabs open Service Desk with browser search disabled'
 $userData = New-TdsKioskUserData @inputs -ChMeetingsOrigin 'https://app.chmeetings.com' -PersistPairing
 $policy = Read-Policy $userData
 Assert-Condition ($policy.URLAllowlist.Count -eq 3 -and 'https://.app.chmeetings.com:443' -cin $policy.URLAllowlist -and
@@ -98,5 +102,17 @@ if ($WithWslSchema) {
     $linuxPath = (& wsl.exe -d Ubuntu -- wslpath -a ($userDataPath.Replace('\', '/'))).Trim()
     & wsl.exe -d Ubuntu -- cloud-init schema -c $linuxPath
     Assert-Condition (!$LASTEXITCODE) 'Installed cloud-init schema accepts the rendered user-data'
+
+    $config = ($userData -split "`n", 2)[1] | ConvertFrom-Json
+    $embedded = $config.write_files | Where-Object path -eq '/usr/local/sbin/tds-kiosk-provision'
+    $provisioner = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($embedded.content))
+    $session = [regex]::Match($provisioner, "(?ms)^cat >/usr/local/libexec/tds-kiosk-session <<'EOF'\n(.*?)^EOF$").Groups[1].Value
+    if (!$session) { throw 'Could not extract the kiosk session from the provisioner.' }
+    $sessionPath = Join-Path $fixture 'kiosk-session.sh'
+    [IO.File]::WriteAllText($sessionPath, $session)
+    $linuxSession = (& wsl.exe -d Ubuntu -- wslpath -a ($sessionPath.Replace('\', '/'))).Trim()
+    $linuxTest = (& wsl.exe -d Ubuntu -- wslpath -a ((Join-Path $PSScriptRoot 'check-kiosk-session.sh').Replace('\', '/'))).Trim()
+    & wsl.exe -d Ubuntu -- bash $linuxTest $linuxSession
+    if ($LASTEXITCODE) { throw 'Kiosk session startup regression check failed.' }
 }
 Write-Host "Fictional seed fixture: $fixture"

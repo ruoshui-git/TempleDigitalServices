@@ -147,11 +147,13 @@ for provider in tree.getroot().findall('property'):
 target.parent.mkdir(parents=True, exist_ok=True)
 tree.write(target, encoding='utf-8', xml_declaration=True)
 PY
-xfsettingsd --replace
 systemctl --user import-environment DISPLAY XAUTHORITY
+# Keep the settings daemon in this session without blocking window manager startup.
+xfsettingsd --replace &
+settings=$!
 xfwm4 --compositor=off &
 wm=$!
-trap 'systemctl --user stop kiosk-browser.service; kill "$wm" 2>/dev/null || true' EXIT
+trap 'systemctl --user stop kiosk-browser.service; kill "$settings" "$wm" 2>/dev/null || true' EXIT
 systemctl --user start kiosk-browser.service
 wait "$wm"
 EOF

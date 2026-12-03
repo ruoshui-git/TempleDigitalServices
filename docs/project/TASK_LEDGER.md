@@ -107,3 +107,9 @@ The four assignments start at the published demo revision `f5cdfd2`. Root owns i
 | Standalone Windows packages | `codex_ws2` / `gpt-6.2-sol` | `delegate-task:3e86dd19-5139-417c-b3fd-a2496bf97bce` | `60c862c` passed 43 standalone smoke checks, 58 launcher safety checks and five Windows Playwright tests. Both packages served independently after their isolated launchers exited. |
 
 The operations branch integrates both changes and carries the exact release CI record and the owner follow-up procedures. See [Test results](../TEST_RESULTS.md) and the [acceptance matrix](ACCEPTANCE_CRITERIA.md).
+
+## Managed kiosk acceptance
+
+| Task | Assignment | Delegate task identifier | Evidence |
+| --- | --- | --- | --- |
+| 9.1 | Windows managed Hyper-V guest | `delegate-task:18c8dcf7-8200-4336-af0d-2f72ed88e85b` | Signed Chromium installed directly. Corrected graphical startup and browser policy. The managed guest passed kiosk and Veyon checks, with 17 preparation and 58 demo safety checks. ChMeetings showed sign-in in the configured view, so only `base-OS` was retained. [Managed guest rehearsal](../KIOSK_SETUP.md#managed-guest-rehearsal-on-2026-12-03) |

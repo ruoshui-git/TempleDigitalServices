@@ -94,12 +94,17 @@ function New-TdsKioskUserData {
         if ($pem.KeySize -lt 2048) { throw 'Expected a Veyon RSA public key of at least 2048 bits.' }
     } finally { $pem.Dispose() }
 
+    $kioskUrl = "https://${address}:8111/kiosk"
     $allow = @("https://.${address}:8111", "https://.${address}:8112") + @(Get-TdsChMeetingsFilter $ChMeetingsOrigin)
     $policies = [ordered]@{
         URLBlocklist = @('*')
         URLAllowlist = $allow
         DeveloperToolsAvailability = 2
         DownloadRestrictions = 3
+        AllowFileSelectionDialogs = $false
+        TranslateEnabled = $false
+        NewTabPageLocation = $kioskUrl
+        DefaultSearchProviderEnabled = $false
         IncognitoModeAvailability = $(if ($PersistPairing) { 1 } else { 2 })
         BackgroundModeEnabled = $false
         BrowserSignin = 0
@@ -110,7 +115,7 @@ function New-TdsKioskUserData {
     $assets = Get-Content -LiteralPath (Join-Path $script:Infra 'assets.lock.json') -Raw | ConvertFrom-Json
     $files = [ordered]@{
         '/etc/tds-kiosk/host-ip' = $address
-        '/etc/tds-kiosk/browser.env' = "KIOSK_URL=https://${address}:8111/kiosk"
+        '/etc/tds-kiosk/browser.env' = "KIOSK_URL=$kioskUrl"
         '/etc/tds-kiosk/chromium-policy.json' = $policies
         '/etc/tds-kiosk/demo-root.crt' = $certificate
         '/etc/tds-kiosk/servicedesk-public.pem' = $publicKey
