@@ -108,8 +108,12 @@ final class ChMeetingsConfigurationTest extends FileBackedSqliteTestCase
             'mode' => 'iframe',
             'status' => 'blocked',
         ]);
-        $this
-            ->patchJson(self::ROOT . '/console/external-apps/chmeetings-test', ['note' => 'View-only ChMeetings form; see chmeetings.com help.'])
-            ->assertOk();
+        $this->patchJson(self::ROOT . '/console/external-apps/chmeetings-test', [
+            'note' => 'View-only ChMeetings form; see chmeetings.com help.',
+        ])->assertRedirect();
+        $this->assertDatabaseHas('external_apps', [
+            'key' => 'chmeetings-test',
+            'note' => 'View-only ChMeetings form; see chmeetings.com help.',
+        ]);
     }
 }
