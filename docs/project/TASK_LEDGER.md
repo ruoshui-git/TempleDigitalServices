@@ -192,3 +192,4 @@ Planned under D-029 against CONTRACTS v1.7 and [kiosk-install contract v1.5](con
 
 | Task | Assignment | Delegate task identifier | State |
 | --- | --- | --- | --- |
+| 13.0 | Orchestrator, `codex_ws2` / `gpt-6.2-sol` (priority); workers on `codex_ws1`, `ws3`, `ws4`, `ws5` or `codex` after a test delegate | `delegate-task:05d57c3c-8a51-4f6d-9867-ab9419c6d601` | Running |
