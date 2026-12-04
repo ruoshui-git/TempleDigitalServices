@@ -133,19 +133,14 @@ try {
     $settings = New-TdsKioskSettings -Platform hardware -HostLink lan -HostName 'fixture-host'
     $caPath = Join-Path $fixture 'fixture-root.crt'
     $privatePath = Join-Path $fixture 'fixture-private.pem'
-    $ecc = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+    $certificate = New-TdsSiteCertificate
     try {
-        $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
-            'CN=Caddy Local Authority - 2026 ECC Root', $ecc, [Security.Cryptography.HashAlgorithmName]::SHA256)
-        $request.CertificateExtensions.Add(
-            [Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($true, $false, 0, $true))
-        $certificate = $request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1), [DateTimeOffset]::UtcNow.AddDays(1))
-        try { [IO.File]::WriteAllText($caPath, $certificate.ExportCertificatePem()) }
-        finally { $certificate.Dispose() }
-        [IO.File]::WriteAllText($privatePath, $ecc.ExportECPrivateKeyPem())
-    } finally {
-        $ecc.Dispose()
-    }
+        [IO.File]::WriteAllText($caPath, $certificate.ExportCertificatePem())
+        $fingerprint = $certificate.GetCertHashString('SHA256')
+        $key = [Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPrivateKey($certificate)
+        try { [IO.File]::WriteAllText($privatePath, $key.ExportECPrivateKeyPem()) }
+        finally { $key.Dispose() }
+    } finally { $certificate.Dispose() }
     $material = Get-TdsKioskPublicMaterial -CertificatePath $caPath -MaintenanceHash $hash
     Assert-Rejected { Get-TdsKioskPublicMaterial -CertificatePath $caPath -MaintenanceHash 'fixture-plaintext' } `
         '*SHA-512 crypt hash*' 'Reject a plaintext maintenance password as stick input'
@@ -212,6 +207,11 @@ try {
         'tds/snaps/chromium.snap', 'tds/snaps/chromium.assert')
     Assert-Condition ($seedEntries.Count -eq $expected.Count -and !(Compare-Object $expected $seedEntries -CaseSensitive)) `
         'CIDATA stages exactly the contract paths and selected packages'
+    $stagedCA = Get-TdsLocalCA (Join-Path $seed 'tds/demo-root.crt')
+    try {
+        Assert-Condition ((Test-TdsSiteCA $stagedCA) -and !$stagedCA.HasPrivateKey -and
+            $stagedCA.GetCertHashString('SHA256') -ceq $fingerprint) 'CIDATA carries the original public site CA'
+    } finally { $stagedCA.Dispose() }
     $userData = Join-Path $seed 'user-data'
     $yaml = [IO.File]::ReadAllText($userData)
     $cloud = ($yaml -split "`n", 2)[1] | ConvertFrom-Json -AsHashtable

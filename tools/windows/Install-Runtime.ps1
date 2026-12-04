@@ -4,12 +4,21 @@ param(
     [string]$DataRoot,
     [Parameter(Mandatory, ParameterSetName = 'Trust')][switch]$TrustLocalCA,
     [Parameter(Mandatory, ParameterSetName = 'Untrust')][switch]$Untrust,
-    [Parameter(ParameterSetName = 'Install')][switch]$IncludeDev
+    [Parameter(ParameterSetName = 'Install')][switch]$IncludeDev,
+    [Parameter(ParameterSetName = 'Install')][string]$SiteCA,
+    [Parameter(ParameterSetName = 'Install')][switch]$ReplaceSiteCA
 )
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib/TdsDemo.psm1') -Force -DisableNameChecking
 $paths = Get-TdsPaths $DataRoot
+if ($ReplaceSiteCA -and !$SiteCA) { throw '-ReplaceSiteCA requires -SiteCA.' }
+if ($SiteCA) {
+    Assert-TdsOutsideCheckout $paths.Caddy
+    $SiteCA = [IO.Path]::GetFullPath($SiteCA, $PWD.ProviderPath)
+    Assert-TdsOutsideCheckout $SiteCA
+    if (!(Test-Path -LiteralPath $SiteCA -PathType Leaf)) { throw 'Choose an existing site CA backup file.' }
+}
 
 if ($TrustLocalCA -or $Untrust) {
     $action = if ($Untrust) { 'Remove recorded CA thumbprints from CurrentUser\Root' }
@@ -39,6 +48,14 @@ try {
         Assert-TdsPrivateAcl $directory
     }
     Assert-TdsPrivateTree $paths.Caddy
+    if ($SiteCA) {
+        $password = Read-Host 'Site CA backup password' -AsSecureString
+        try {
+            $authority = Read-TdsSiteBackup $SiteCA $password
+            try { Install-TdsSiteCA $paths $authority -ReplaceSiteCA:$ReplaceSiteCA }
+            finally { $authority.Dispose() }
+        } finally { $password.Dispose() }
+    }
     $archive = Join-Path $paths.Runtime 'frankenphp-windows-x86_64.zip'
     Receive-TdsAsset $paths.Lock.frankenphp['windows-x64'] $archive
     Receive-TdsAsset $paths.Lock.composer $paths.Composer

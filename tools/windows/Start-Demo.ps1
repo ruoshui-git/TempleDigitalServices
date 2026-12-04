@@ -130,6 +130,27 @@ try {
     }
     Assert-TdsPrivateTree $paths.Caddy
 
+    $deviceSetupRoot = ''
+    $deviceSetupUrl = $null
+    $siteFingerprint = $null
+    $certificate = $null
+    if ($hasServiceDesk) {
+        $authority = Get-TdsLocalCA $paths.CA
+        try {
+            $siteCA = Test-TdsSiteCA $authority
+            if ($hostName -or $siteCA) {
+                $certificate = New-TdsServiceDeskCertificate $paths $secureAddresses $hostName -IncludeCable:([bool]$cable)
+            }
+            if ($siteCA) {
+                $setupHost = Get-TdsDeviceSetupHost $network $KioskHostLink $hostName
+                $sdPorts = $ports['service-desk']
+                $deviceSetupRoot = Write-TdsDeviceSetup $paths $authority "https://${setupHost}:$($sdPorts.Https)/kiosk"
+                $deviceSetupUrl = "http://${setupHost}:$($sdPorts.Http)/device-setup/"
+                $siteFingerprint = $authority.GetCertHashString('SHA256')
+            }
+        } finally { $authority.Dispose() }
+    }
+
     $links = if ($hasCheckCollect) {
         $ccEnvironment = Get-TdsAppEnvironment $paths (Join-Path $paths.Data 'check-collect')
         $ccEnvironment += $memberEnvironment
@@ -151,12 +172,11 @@ try {
                 $environment = $ccEnvironment
                 $environment.PHP_INI_SCAN_DIR = Join-Path (Get-TdsAppPath $paths $app) 'config'
             } else {
-                $certificate = if ($hostName) {
-                    New-TdsServiceDeskCertificate $paths $secureAddresses $hostName -IncludeCable:([bool]$cable)
-                }
-                $config = New-TdsCaddyfile $paths $app $appPorts $addresses $secureAddresses $hostName $certificate
+                $config = New-TdsCaddyfile $paths $app $appPorts $addresses $secureAddresses $hostName $certificate $deviceSetupRoot
                 $environment = Get-TdsAppEnvironment $paths (Join-Path $paths.Data $app)
                 $environment.APP_URL = "https://127.0.0.1:$($appPorts.Https)"
+                $environment.TDS_DEVICE_SETUP_URL = $deviceSetupUrl
+                $environment.TDS_SITE_CA_SHA256 = $siteFingerprint
                 $httpsHosts = $secureAddresses
                 if ($hostName) { $httpsHosts += $hostName }
                 $environment.TDS_MOCK_FORM_ORIGIN = $mockFormOrigin

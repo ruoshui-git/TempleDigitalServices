@@ -20,7 +20,7 @@ $files = @(
     'tools/runtime.lock.json', 'tools/demo-password.php',
     'tools/windows/Install-Runtime.ps1', 'tools/windows/Reset-DemoData.ps1',
     'tools/windows/Start-Demo.ps1', 'tools/windows/Stop-Demo.ps1',
-    'tools/windows/lib/TdsDemo.psm1', 'tools/windows/lib/cache-views.php',
+    'tools/windows/lib/TdsDemo.psm1', 'tools/windows/lib/site-ca.ps1', 'tools/windows/lib/cache-views.php',
     'docs/INDEPENDENT_DEPLOYMENT.md', 'docs/project/contracts/contracts.ts',
     "docs/project/contracts/$App.sql", 'docs/project/contracts/idempotency-v1.sql'
 )

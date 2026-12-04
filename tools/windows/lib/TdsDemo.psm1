@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 $script:TdsCableAddress = '192.168.137.1'
 $script:TdsCablePeer = '192.168.137.2'
 $script:TdsDnsLabel = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+. (Join-Path $PSScriptRoot 'site-ca.ps1')
 
 function Get-TdsPaths([string]$DataRoot) {
     $project = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
@@ -448,6 +449,10 @@ function Get-TdsHostName {
     "$label.local"
 }
 
+function Test-TdsSiteDnsName([string]$Name) {
+    $Name -ieq 'localhost' -or $Name -imatch "\A(?:$script:TdsDnsLabel\.)+local\z"
+}
+
 function Test-TdsCableAlias([string]$Alias) {
     $Alias -and $Alias -notin 'vEthernet (Default Switch)', 'Any' -and $Alias -notmatch '[*?\[\],\p{C}]'
 }
@@ -824,13 +829,17 @@ function New-TdsServiceDeskCertificate($Paths, [string[]]$Addresses, [string]$Ho
     $key = $null
     $issuer = $null
     try {
+        if ($IncludeCable) { $Addresses += $script:TdsCableAddress }
+        $siteCA = Test-TdsSiteCA $authority
+        if ($siteCA) { Assert-TdsSiteSANs $Addresses $HostName }
         $issuer = [Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPemFile($Paths.CA, $authorityKey)
         $key = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+        # OpenSSL treats a dotted common name as DNS when the leaf has IP SANs only.
+        $subject = if ($HostName) { $HostName } else { 'localhost' }
         $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
-            "CN=$HostName", $key, [Security.Cryptography.HashAlgorithmName]::SHA256)
+            "CN=$subject", $key, [Security.Cryptography.HashAlgorithmName]::SHA256)
         $san = [Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder]::new()
-        $san.AddDnsName($HostName)
-        if ($IncludeCable) { $Addresses += $script:TdsCableAddress }
+        if ($HostName) { $san.AddDnsName($HostName) }
         foreach ($address in ($Addresses | Sort-Object -Unique)) { $san.AddIpAddress([ipaddress]::Parse($address)) }
         $request.CertificateExtensions.Add($san.Build())
         $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new(
@@ -842,9 +851,10 @@ function New-TdsServiceDeskCertificate($Paths, [string[]]$Addresses, [string]$Ho
         $now = [DateTimeOffset]::UtcNow
         $expiry = [DateTimeOffset]$issuer.NotAfter.ToUniversalTime()
         if ($expiry -le $now) { throw 'The demo Caddy CA has expired. Renew it before starting Service Desk.' }
-        if ($expiry -gt $now.AddDays(7)) { $expiry = $now.AddDays(7) }
         $start = [DateTimeOffset]$issuer.NotBefore.ToUniversalTime()
         if ($start -lt $now.AddMinutes(-5)) { $start = $now.AddMinutes(-5) }
+        $limit = if ($siteCA) { $start.AddDays(7) } else { $now.AddDays(7) }
+        if ($expiry -gt $limit) { $expiry = $limit }
         $leaf = $request.Create($issuer, $start, $expiry, [Security.Cryptography.RandomNumberGenerator]::GetBytes(16))
         try {
             $certificate = Join-Path $Paths.Run 'service-desk.crt'
@@ -861,7 +871,7 @@ function New-TdsServiceDeskCertificate($Paths, [string[]]$Addresses, [string]$Ho
 }
 
 function New-TdsCaddyfile($Paths, [string]$App, $Ports, [string[]]$Addresses,
-    [string[]]$SecureAddresses = $Addresses, [string]$HostName, $Certificate) {
+    [string[]]$SecureAddresses = $Addresses, [string]$HostName, $Certificate, [string]$DeviceSetupRoot) {
     if ($HostName -and (!$Certificate -or $App -ne 'service-desk')) {
         throw 'The Service Desk LAN name requires an explicit certificate covering the LAN name and bound IPs.'
     }
@@ -886,7 +896,7 @@ admin off
 
 {$TDS_HTTP_SITES} {
 	bind {$TDS_BIND_ADDRESSES}
-	redir {$TDS_HTTPS_ORIGIN}{uri} 301
+	{$TDS_SERVICE_DESK_HTTP}
 }
 '@
     }
@@ -902,6 +912,20 @@ admin off
         TDS_HTTPS_ORIGIN = "https://{http.request.host}:$($Ports.Https)"
     }
     if ($App -eq 'service-desk') {
+        $values.TDS_DEVICE_SETUP_IMPORT = ''
+        $values.TDS_SERVICE_DESK_HTTP = 'redir {$TDS_HTTPS_ORIGIN}{uri} 301'
+        if ($DeviceSetupRoot) {
+            $values.TDS_DEVICE_SETUP_IMPORT = 'import device_setup "{0}" {1}' -f $DeviceSetupRoot.Replace('\', '/'), $script:TdsCableAddress
+            $values.TDS_SERVICE_DESK_HTTP = @'
+{$TDS_DEVICE_SETUP_IMPORT}
+	handle {
+		redir {$TDS_HTTPS_ORIGIN}{uri} 301
+	}
+'@
+            if ($HostName) { $values.TDS_HTTP_SITES += ", http://${HostName}:$($Ports.Http)" }
+        }
+        # Render the optional Windows HTTP handlers before substituting their variables.
+        $template = $template.Replace('{$TDS_SERVICE_DESK_HTTP}', $values.TDS_SERVICE_DESK_HTTP)
         $values.TDS_MOCK_SITES = (Get-TdsOrigins $httpsHosts 'https' $Ports.Mock) -join ', '
         $values.TDS_KIOSK_ANCESTORS = (Get-TdsOrigins $httpsHosts 'https' $Ports.Https) -join ' '
         $values.TDS_MOCK_ROOT = (Join-Path $Paths.Project 'infra/mock-form').Replace('\', '/')
@@ -1148,34 +1172,43 @@ function Get-TdsLocalCA([string]$Certificate) {
         [IO.File]::ReadAllText($Certificate))
     try {
         $constraints = $cert.Extensions['2.5.29.19']
-        if ($cert.Subject -cnotmatch '^CN=Caddy Local Authority - \d{4} ECC Root$' -or
+        if ($cert.Subject -clike 'CN=TDS Site CA *') {
+            Assert-TdsSiteCA $cert
+        } elseif ($cert.Subject -cnotmatch '^CN=Caddy Local Authority - \d{4} ECC Root$' -or
             $constraints -isnot [Security.Cryptography.X509Certificates.X509BasicConstraintsExtension] -or
-            !$constraints.CertificateAuthority -or
-            [Convert]::ToHexString($cert.SubjectName.RawData) -ne [Convert]::ToHexString($cert.IssuerName.RawData) -or
-            $cert.SignatureAlgorithm.Value -ne '1.2.840.10045.4.3.2') {
+            !$constraints.CertificateAuthority) {
             throw 'Expected the self-signed Caddy ECC local CA.'
+        } else {
+            Assert-TdsSelfSignedCA $cert
         }
-        # Verify the certificate's actual signature with its own key.
-        $encoded = [System.Formats.Asn1.AsnReader]::new($cert.RawData, 'DER')
-        $sequence = $encoded.ReadSequence()
-        $tbs = $sequence.ReadEncodedValue().ToArray()
-        $null = $sequence.ReadSequence()
-        $unusedBits = 0
-        $signature = $sequence.ReadBitString([ref]$unusedBits)
-        $sequence.ThrowIfNotEmpty()
-        $encoded.ThrowIfNotEmpty()
-        $key = [Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPublicKey($cert)
-        try {
-            if (!$key -or $unusedBits -ne 0 -or !$key.VerifyData($tbs, $signature,
-                [Security.Cryptography.HashAlgorithmName]::SHA256, 'Rfc3279DerSequence')) {
-                throw 'The Caddy local CA signature does not verify.'
-            }
-        } finally { if ($key) { $key.Dispose() } }
         $cert
     } catch {
         $cert.Dispose()
         throw
     }
+}
+
+function Assert-TdsSelfSignedCA($Certificate) {
+    if (![Linq.Enumerable]::SequenceEqual([byte[]]$Certificate.SubjectName.RawData, [byte[]]$Certificate.IssuerName.RawData) -or
+        $Certificate.SignatureAlgorithm.Value -ne '1.2.840.10045.4.3.2') {
+        throw 'Expected a self-signed ECC local CA.'
+    }
+    # Verify the certificate's actual signature with its own key.
+    $encoded = [System.Formats.Asn1.AsnReader]::new($Certificate.RawData, 'DER')
+    $sequence = $encoded.ReadSequence()
+    $tbs = $sequence.ReadEncodedValue().ToArray()
+    $null = $sequence.ReadSequence()
+    $unusedBits = 0
+    $signature = $sequence.ReadBitString([ref]$unusedBits)
+    $sequence.ThrowIfNotEmpty()
+    $encoded.ThrowIfNotEmpty()
+    $key = [Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPublicKey($Certificate)
+    try {
+        if (!$key -or $unusedBits -ne 0 -or !$key.VerifyData($tbs, $signature,
+            [Security.Cryptography.HashAlgorithmName]::SHA256, 'Rfc3279DerSequence')) {
+            throw 'The Caddy local CA signature does not verify.'
+        }
+    } finally { if ($key) { $key.Dispose() } }
 }
 
 function Open-TdsCurrentUserRoot {
@@ -1186,10 +1219,9 @@ function Open-TdsCurrentUserRoot {
     } catch { $store.Dispose(); throw }
 }
 
-function Set-TdsCATrust($Paths, [switch]$Untrust) {
+function Get-TdsRecordedCATrust($Paths) {
     $state = Join-Path $Paths.Home 'trusted-ca.json'
     Assert-TdsNoReparsePoints $state
-    $thumbprints = @()
     if (Get-TdsItem $state) {
         Assert-TdsPrivateAcl $state
         $record = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json -AsHashtable
@@ -1197,7 +1229,13 @@ function Set-TdsCATrust($Paths, [switch]$Untrust) {
         if ($record['root_id'] -cne $Paths.RootId -or ($thumbprints | Where-Object { $_ -cnotmatch '^[A-F0-9]{40}$' })) {
             throw 'Invalid local CA trust record.'
         }
+        $thumbprints
     }
+}
+
+function Set-TdsCATrust($Paths, [switch]$Untrust) {
+    $state = Join-Path $Paths.Home 'trusted-ca.json'
+    $thumbprints = @(Get-TdsRecordedCATrust $Paths)
     if ($Untrust -and !$thumbprints.Count) { return }
     $cert = if (!$Untrust) {
         Assert-TdsPrivateTree $Paths.Caddy

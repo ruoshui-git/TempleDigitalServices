@@ -117,15 +117,19 @@ function New-TdsKioskSettings {
     ($values.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)`n" }) -join ''
 }
 
+function Assert-TdsKioskMaintenanceHash([string]$MaintenanceHash) {
+    if ($MaintenanceHash -cnotmatch '^\$6\$(rounds=[0-9]+\$)?[a-zA-Z0-9./]{1,16}\$[a-zA-Z0-9./]{86}$') {
+        throw 'The maintenance secret must be one SHA-512 crypt hash (openssl passwd -6).'
+    }
+}
+
 function Get-TdsKioskPublicMaterial {
     param(
         [Parameter(Mandatory)][string]$MaintenanceHash,
         [Parameter(Mandatory)][string]$CertificatePath
     )
 
-    if ($MaintenanceHash -cnotmatch '^\$6\$(rounds=[0-9]+\$)?[a-zA-Z0-9./]{1,16}\$[a-zA-Z0-9./]{86}$') {
-        throw 'The maintenance secret must be one SHA-512 crypt hash (openssl passwd -6).'
-    }
+    Assert-TdsKioskMaintenanceHash $MaintenanceHash
     $validatedCA = Get-TdsLocalCA $CertificatePath
     try { $certificate = $validatedCA.ExportCertificatePem() } finally { $validatedCA.Dispose() }
     [pscustomobject]@{ Certificate = $certificate; MaintenanceHash = $MaintenanceHash }

@@ -109,6 +109,14 @@ if ($fileBacked) {
 }
 $action = if ($SettingsOnly) { 'Replace the CIDATA settings partition' } else { 'Build the TDS kiosk installer' }
 if (!$PSCmdlet.ShouldProcess($description, $action)) { return }
+$ca = if (Test-Path -LiteralPath $paths.CA -PathType Leaf) { Get-TdsLocalCA $paths.CA }
+try {
+    if (!$ca -or !(Test-TdsSiteCA $ca)) {
+        throw 'Kiosk USB media requires a site CA. Run New-SiteCA.ps1 -BackupPath <file.pfx> once, then Install-Runtime.ps1 -SiteCA <file.pfx>.'
+    }
+    # Stage the same public certificate that passed the site CA check.
+    $siteCertificate = $ca.ExportCertificatePem()
+} finally { if ($ca) { $ca.Dispose() } }
 if (!$fileBacked) {
     $message = if ($SettingsOnly) { 'Erase and replace CIDATA on this USB disk?' } else { 'Erase this USB disk and build the kiosk installer?' }
     if (!$PSCmdlet.ShouldContinue($message, $description)) { return }
@@ -118,7 +126,7 @@ $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.Wind
 if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Build kiosk installer media from an elevated PowerShell window.'
 }
-foreach ($inputPath in $paths.CA, $MaintenanceHashFile, $grubKey) {
+foreach ($inputPath in $MaintenanceHashFile, $grubKey) {
     Assert-TdsNoReparsePoints ([IO.Path]::GetFullPath($inputPath))
 }
 Assert-TdsPrivateAcl $MaintenanceHashFile
@@ -128,8 +136,9 @@ if (!(Test-Path -LiteralPath $grubKey -PathType Leaf)) {
 Assert-TdsPrivateAcl $grubKey
 $grubHash = [IO.File]::ReadAllText($grubKey).Trim()
 Assert-TdsKioskGrubHash $grubHash
-$material = Get-TdsKioskPublicMaterial -CertificatePath $paths.CA `
-    -MaintenanceHash ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $MaintenanceHashFile).ProviderPath).Trim())
+$maintenanceHash = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $MaintenanceHashFile).ProviderPath).Trim()
+Assert-TdsKioskMaintenanceHash $maintenanceHash
+$material = [pscustomobject]@{ Certificate = $siteCertificate; MaintenanceHash = $maintenanceHash }
 
 Initialize-TdsPrivateRoot $usbPaths
 $cache = Join-Path $usbPaths.Home 'cache'

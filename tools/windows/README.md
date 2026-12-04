@@ -26,7 +26,19 @@ The mock form follows the primary kiosk address. For the live view-only form, se
 
 ## Host setup
 
-Install the runtime first. To trust the generated CA in the **demo operator’s** Windows user account, run this from that user’s regular PowerShell window. The root certificate is at `caddy\pki\authorities\local\root.crt` beneath the data root.
+Create the site CA once and keep its password-protected backup offline, outside the repository. The parent directory must already exist. Enter the same password of at least 12 characters twice when prompted. With the demo stopped, import that backup on each Windows host from the demo operator’s regular PowerShell window. Pass `-DataRoot` to the installer if the host uses a custom data root.
+
+~~~powershell
+.\tools\windows\New-SiteCA.ps1 -BackupPath 'D:\offline\site-ca.pfx' -WhatIf
+.\tools\windows\New-SiteCA.ps1 -BackupPath 'D:\offline\site-ca.pfx'
+.\tools\windows\Install-Runtime.ps1 -SiteCA 'D:\offline\site-ca.pfx'
+~~~
+
+The installer trusts the site CA in the operator’s Windows account. Importing the same backup again preserves the installed authority. Use `Install-Runtime.ps1 -SiteCA <file.pfx> -ReplaceSiteCA` when changing to a different site CA, then update trust on each kiosk and tablet. `New-KioskUsb.ps1` requires the site CA for both full media and `-SettingsOnly`. `New-KioskVM.ps1` can still build with a per-host CA and warns when it does.
+
+With the site CA installed, `Start-Demo.ps1` publishes the device setup link and SHA-256 fingerprint in Service Desk’s **Add a device** screen. A device opens the setup link over HTTP, compares the fingerprint with the staff screen, and downloads the public certificate or iPhone and iPad profile. The link on the setup page opens the kiosk over HTTPS. Use `-KioskHostLink lan` for the host’s `.local` name or `-KioskHostLink switch` for the Hyper-V Default Switch address. The direct cable provides the kiosk and mock form only.
+
+For a runtime using a per-host CA, install the runtime first. To trust the generated CA in the **demo operator’s** Windows user account, run this from that user’s regular PowerShell window. The root certificate is at `caddy\pki\authorities\local\root.crt` beneath the data root.
 
 ~~~powershell
 .\tools\windows\Install-Runtime.ps1 -TrustLocalCA
@@ -80,3 +92,5 @@ Acceptance builds the committed HEAD in a temporary detached worktree with dispo
 Before Playwright, acceptance sends 10 concurrent requests each to both staff sign-in pages and the active member page. Failed startup requests report the HTTP status and any available `error_id`. On failure, the runner stops the servers and preserves the private runtime at the path printed in the warning. Look up the ID in `data\<app>\storage\logs\security.jsonl` for the exception class and safe error code. Delete the retained runtime after diagnosis.
 
 Use `Install-Runtime.ps1 -IncludeDev` to install the locked Pest and PHP analysis dependencies for a manual test run.
+
+Run `Test-SiteCA.ps1` for the CA, backup and mocked Windows trust checks. Add `-WithWslOpenSsl` for independent OpenSSL checks and `-FrankenPhp <path-to-frankenphp.exe>` for loopback HTTP and HTTPS route checks on ports 8310–8312.
