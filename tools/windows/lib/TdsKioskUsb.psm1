@@ -326,6 +326,26 @@ public static class TdsKioskVolume {
     [TdsKioskVolume]::Lock($VolumePath.TrimEnd('\'))
 }
 
+function Lock-TdsKioskUsbVolume([string]$VolumePath) {
+    # Explorer, Defender, the search indexer or Disk Management can hold a
+    # volume briefly, for example right after drive letters change. Retry
+    # those sharing errors for about ten seconds before giving up.
+    for ($attempt = 1; ; $attempt++) {
+        try { return Open-TdsKioskVolumeLock $VolumePath }
+        catch {
+            $win32 = $_.Exception
+            while ($win32 -and $win32 -isnot [ComponentModel.Win32Exception]) { $win32 = $win32.InnerException }
+            # 5 access denied, 32 sharing violation, 33 lock violation.
+            if (!$win32 -or $win32.NativeErrorCode -notin 5, 32, 33 -or $attempt -ge 20) {
+                $reason = if ($win32) { $win32.Message } else { $_.Exception.Message }
+                throw ("Cannot lock and dismount every volume on the selected disk ($VolumePath): $reason " +
+                    'Close File Explorer windows, Disk Management and other programs using the USB disk, then retry.')
+            }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+}
+
 function Invoke-TdsKioskUsbWithVolumeLocks($Disk, [scriptblock]$Action) {
     $current = Get-Disk -Number $Disk.Number
     foreach ($field in 'UniqueId', 'Path', 'SerialNumber', 'Size') {
@@ -353,8 +373,7 @@ function Invoke-TdsKioskUsbWithVolumeLocks($Disk, [scriptblock]$Action) {
                     throw 'Cannot identify a volume on the selected disk by its volume GUID.'
                 }
                 if ($handles.ContainsKey($path)) { continue }
-                try { $handles.Add($path, (Open-TdsKioskVolumeLock $path)) }
-                catch { throw 'Cannot lock and dismount every volume on the selected disk. Close open files and retry.' }
+                $handles.Add($path, (Lock-TdsKioskUsbVolume $path))
             }
         }
         & $Action $handles

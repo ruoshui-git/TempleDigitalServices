@@ -132,8 +132,36 @@ $lockResult = & (Get-Module TdsKioskUsb) {
         Invoke-TdsKioskUsbWithVolumeLocks $fixtureDisk { throw 'Reached disk mutation.' }
     } catch { $_.Exception.Message }
 } $disk.Clone() $volumeId
-Assert-Condition ($lockResult -like 'Cannot lock and dismount every volume*') `
+Assert-Condition ($lockResult -like 'Cannot lock and dismount every volume*A process holds the volume open.*') `
     'A GUID-only volume lock failure aborts before the shared clear and format callback'
+
+$retryCase = {
+    param($fixtureDisk, $fixtureVolume, [int]$BusyFailures, [int]$Code)
+    $fixtureDisk.NumberOfPartitions = 1
+    $script:lockAttempts = 0
+    $script:sleeps = 0
+    function Get-Disk { $fixtureDisk }
+    function Get-Partition { @{ AccessPaths = @($fixtureVolume) } }
+    function Start-Sleep { $script:sleeps++ }
+    function Open-TdsKioskVolumeLock([string]$VolumePath) {
+        $script:lockAttempts++
+        if ($script:lockAttempts -le $BusyFailures) { throw [ComponentModel.Win32Exception]::new($Code) }
+        [IO.MemoryStream]::new()
+    }
+    $outcome = try {
+        Invoke-TdsKioskUsbWithVolumeLocks $fixtureDisk { param($locks) "locked $($locks.Count)" }
+    } catch { $_.Exception.Message }
+    @{ Outcome = $outcome; Attempts = $script:lockAttempts; Sleeps = $script:sleeps }
+}
+$retry = & (Get-Module TdsKioskUsb) $retryCase $disk.Clone() $volumeId 3 32
+Assert-Condition ($retry.Outcome -ceq 'locked 1' -and $retry.Attempts -eq 4 -and $retry.Sleeps -eq 3) `
+    'A volume briefly held by another process is locked after retries'
+$retry = & (Get-Module TdsKioskUsb) $retryCase $disk.Clone() $volumeId 100 5
+Assert-Condition ($retry.Outcome -like 'Cannot lock and dismount every volume*' -and $retry.Attempts -eq 20) `
+    'A volume that stays in use fails after about ten seconds of retries'
+$retry = & (Get-Module TdsKioskUsb) $retryCase $disk.Clone() $volumeId 100 2
+Assert-Condition ($retry.Outcome -like 'Cannot lock and dismount every volume*' -and $retry.Attempts -eq 1) `
+    'A lock error other than a sharing conflict fails without retrying'
 
 $grub = Get-TdsKioskGrubConfiguration
 $entries = [regex]::Matches($grub, '(?ms)^menuentry "(?<name>[^"]+)" \{\n(?<body>.*?)^\}')
