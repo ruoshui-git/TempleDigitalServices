@@ -107,6 +107,26 @@ The Windows Service Desk walkthrough at `4f4317a` exposed a stale workstation re
 - **SD-17–19, DEMO-1.** The public ChMeetings form and demo notice rendered in the managed guest and host Veyon Remote view. Staff received the return request and restored welcome. The live form was viewed without input or submission. The seeded mock walkthrough remains the evidence for completion, correction, signing and PDF. [Managed guest follow-up](KIOSK_SETUP.md#public-chmeetings-form-follow-up-on-2026-12-03)
 - **T-3, SD-24/25.** After the managed guest checks above, the regenerated Chromium policy admitted the exact public origin and showed the administrative block page for a forbidden destination. Staff ended the session and revoked pairing. The offline `validated-kiosk` checkpoint was created and verified alongside `base-OS`. [Managed guest follow-up](KIOSK_SETUP.md#public-chmeetings-form-follow-up-on-2026-12-03)
 
+## M10 physical kiosk install
+
+Rehearsed on Windows Hyper-V with WSL for the guest and installer checks. The final installer image was built after `feab2d3`, the last source change to the media. `c56cf6b` and the subsequent M10 evidence commits changed documentation.
+
+| Gate | Result |
+| --- | --- |
+| Windows `Test-KioskPreparation.ps1 -WithWslSchema` | 41 preparation checks and 30 USB assertions passed. The schema path also ran all 31 guest and all 18 installer tests. |
+| Windows `Test-DemoSafety.ps1` | 123 checks passed. |
+| Windows `Test-KioskUsb.ps1` | 28 standalone assertions passed. The schema-enabled preparation run adds two assertions. |
+| WSL with a Linux-only `PATH` | Bash syntax and ShellCheck passed for four guest scripts. `python3 -B -m unittest discover -s infra/kiosk/tests -v` passed 31 tests. The same command for `infra/kiosk/install` passed 17 tests and skipped the Subiquity schema test, which passed when the Windows script supplied its rendered fixture. |
+| Source checks | PowerShell parsed all 11 changed scripts and modules. `git diff --check main...HEAD` and the publication scan passed. The asset lock contains public verification hashes and signing references. |
+
+The slice ledger records 30 guest tests, 30 schema-enabled USB assertions with 17 installer tests, and 122 demo safety checks. The integrated branch adds one guest test, one installer test and one demo safety check. [Slice and handoff records](project/TASK_LEDGER.md#m10-physical-kiosk-install)
+
+- The final Gen2 hardware-profile guest used Secure Boot with the Microsoft UEFI CA and a blank target disk. The explicit entry installed with the NIC disconnected. The host-link and network screens appeared on tty1. After wired DHCP connected through the Default Switch, provisioning finished unattended and Chromium reached Service Desk pairing over trusted HTTPS using the Windows `.local` name. With the media still first in the boot order, the default entry timed out and returned to pairing from the installed disk. The installed GRUB maintenance entry opened a text console and `sudo tds-kiosk status` exited zero.
+- The rebuilt switch-profile guest reached Chromium pairing under Secure Boot. The maintenance status returned a failure after a temporary host change and recovered when the address was restored. The default X11 configuration blocked console switching. The opt-in LAN guest opened tty3, and the switch guest refused suspend.
+- In the cable rehearsal, Windows allowed only the scoped HTTPS rule on the test adapter. The guest kept Service Desk and Veyon on the cable and moved internet traffic to the backup Ethernet NIC after three failed cable probes. Veyon Remote View showed the pairing screen. The attempt from a client with an empty key directory exited without opening a view.
+
+Physical Wi-Fi scan and connection, laptop UEFI and lid behavior, the temple network, and live Windows Internet Connection Sharing remain unverified. The VM used wired DHCP for LAN and an Ethernet NIC to simulate the cable backup. The Windows safety suite used mocked ICS. Screenshots and logs are stored in the private M10 evidence directory. [Physical kiosk acceptance matrix](project/ACCEPTANCE_CRITERIA.md#physical-kiosk-install)
+
 ## Outstanding acceptance
 
 | Requirement | Owner or release check |
