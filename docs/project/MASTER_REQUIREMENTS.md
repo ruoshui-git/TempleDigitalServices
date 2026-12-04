@@ -23,7 +23,7 @@ _Authoritative synthesis of the owner's mission brief (received 2026-11-30). IDs
 - **SD-6** Mirror the application-level kiosk state (what the visitor currently sees, and in-progress or submitted input).
 - **SD-7** Receive visitor responses, request corrections, approve workflow steps.
 - **SD-8** Open an approved external application (configured allowlist) on the kiosk and return from it.
-- **SD-9** Initiate or access Veyon remote assistance (a link/instructions in the console; Veyon Master itself is a separate Windows app).
+- **SD-9** ~~Veyon remote assistance~~ Retired by D-026. Staff assist through the console mirror (SD-6) and in person.
 - **SD-10** View session history (sessions, events, documents) for authorized staff.
 
 ### Kiosk (MUST)
@@ -47,32 +47,33 @@ _Authoritative synthesis of the owner's mission brief (received 2026-11-30). IDs
 - **SD-16** No drag-and-drop workflow designer.
 
 ### ChMeetings (MUST)
-- **SD-17** The employee launches the configured ChMeetings form and can supervise via Veyon. The visitor can view the owner-approved public form and request return. The employee can restore the kiosk to Service Desk. D-011 governs view-only operation, and D-021 records the supported form URLs.
-- **SD-18** Embedding: use an iframe if it works reliably; otherwise top-level launch with a reset/return mechanism.
+- **SD-17** The employee launches the configured ChMeetings form and can supervise in person. The visitor can view the owner-approved public form and request return. The employee can restore the kiosk to Service Desk. D-011 governs view-only operation, and D-021 records the supported form URLs.
+- **SD-18** Embedding: external apps open in the sandboxed iframe only. Top-level launch is retired by D-026.
 - **SD-19** No inspection or modification of third-party content; no private APIs; no DOM automation; **no submissions to the real form without explicit owner authorization**. Manual "external form completed" indication is acceptable. ChMeetings API integration is out of scope (mock member data MAY be shown).
 
 ### Signatures (MUST)
 - **SD-20** Browser-canvas signature (mouse, touch, pen), with clear/redraw and explicit signing intent.
 - **SD-21** Bound to the specific reviewed document version (ID + hash), with server timestamp, session/transaction association and integrity metadata.
 - **SD-22** Never store a reusable signature in a profile. The employee app MUST NOT be able to sign on a visitor's behalf; there is no signature-submission path from the employee console.
-- **SD-23** Document the Veyon remote-control limitation and the procedure during signing. No claim of production e-signature compliance or identity verification.
+- **SD-23** The console shows that the visitor is signing (D-026 retired the Veyon remote-control limitation). No claim of production e-signature compliance or identity verification.
 
-### Kiosk OS and Veyon (MUST where infrastructure permits)
-- **SD-24** Veyon Master (Windows) → Veyon Service (kiosk) with key-file auth, the private key restricted, LAN only, one-way control.
+### Kiosk OS (MUST where infrastructure permits)
+- **SD-24** ~~Veyon Master → Veyon Service~~ Retired by D-026. The kiosk accepts no inbound connections except `lan` mDNS replies.
 - **SD-25** Dedicated unprivileged kiosk user, browser autostart, navigation restrictions, desktop restrictions, recovery after restart, safe admin access. Document the lockdown limits.
 - **SD-26** Real biometrics excluded. Simulated fingerprint is optional (MAY).
 
 ### Physical kiosk install (M10, SHOULD; contract: [kiosk-install.md](contracts/kiosk-install.md))
 - **KI-1** A single USB stick built on Windows installs the kiosk on a physical PC. The wipe-and-install boot entry is never the default.
-- **KI-2** One guest settings file (`kiosk.conf`) and one guest renderer produce the browser URL, Chromium policy, Veyon firewall rule and host mapping for every platform.
+- **KI-2** One guest settings file (`kiosk.conf`) and one guest renderer produce the browser URL, Chromium policy, firewall and host mapping for every platform.
 - **KI-3** Host link `lan`: the kiosk finds the Windows host by its `.local` name, with a manual address fallback.
 - **KI-4** Host link `cable`: a direct cable with fixed addresses. Internet goes through the host first, with optional Wi-Fi as an automatic backup.
 - **KI-5** First boot asks only for the host link and the network. The Wi-Fi picker lists networks, asks only for the password and allows retry.
 - **KI-6** Maintenance boot entry into a text console, and a root-only `tds-kiosk` command (status, wifi, set-host, restart-browser, logs, exit).
 - **KI-7** Ctrl+Alt+F-key console switching is an install option, off by default.
 - **KI-8** Real-hardware kernel, firmware and drivers. A laptop never suspends on lid close or battery.
-- **KI-9** The Windows demo supports the kiosk cable adapter, optional internet sharing, name-based certificates and Veyon registration by name.
-- **KI-10** The SD-24/SD-25 lockdown and the D-012 publication rules are unchanged.
+- **KI-9** The Windows demo supports the kiosk cable adapter, optional internet sharing, name-based certificates.
+- **KI-10** The SD-25 lockdown and the D-012 publication rules are unchanged.
+- **KI-11** The kiosk never stays on a browser error page. While Service Desk is unreachable it shows a local bilingual connecting screen and retries until the host answers (D-026).
 
 ## CC — Check Collect
 
@@ -189,7 +190,7 @@ _Authoritative synthesis of the owner's mission brief (received 2026-11-30). IDs
 
 - **T-1** Unit/feature tests: validation, authorization, transitions, money, totals, duplicates, report preparation and revision invalidation, immutability, correction/replacement links, signature binding, safe exports. Disposable DBs and factories.
 - **T-2** Playwright multi-context tests: employee, kiosk, member, collector, secretary and unauthorized roles. Real synchronization; reload, reconnect, reset, invalid transitions and authorization failures; mobile viewports; keyboard; screenshots inspected.
-- **T-3** Hyper-V kiosk VM tests: install/config, Veyon, kiosk account, browser startup, external app, networking, reboot recovery, restrictions. Browser automation ≠ OS lockdown.
+- **T-3** Hyper-V kiosk VM tests: install/config, kiosk account, browser startup, external app, networking, reboot recovery, restrictions. Browser automation ≠ OS lockdown.
 - **T-4** Physical devices where available (iPhone, Android, touch/pen, printer, LAN). Otherwise an exact owner procedure, marked **unverified**.
 - **T-5** Documents: CJK rendering, no clipping, pagination, totals, counts, revisions, safe spreadsheet values, contents match records, archive authorization.
 - **T-6** Independent reviews: architecture, security, correctness, data integrity, workflows, UX/a11y, tests, deployment, docs. Findings are recorded with disposition.
@@ -204,7 +205,7 @@ _Authoritative synthesis of the owner's mission brief (received 2026-11-30). IDs
 
 ## DOC — Documentation
 
-- **DOC-1** `START_HERE.md`, user guide, demo guide, development, kiosk setup, Veyon, security, testing and results, review findings, recovery, known limitations, production readiness, design system, decisions.
+- **DOC-1** `START_HERE.md`, user guide, demo guide, development, kiosk setup, security, testing and results, review findings, recovery, known limitations, production readiness, design system, decisions.
 - **DOC-2** Requirements-discovery checklist for the temple:
   - forms; Excel/PDF formats; purpose categories;
   - signature and photo requirements; custody procedures; permissions;

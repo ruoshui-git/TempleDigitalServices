@@ -177,3 +177,13 @@ Root approved [contract v1.2](contracts/kiosk-install.md#10-amendments-v12-d-025
   - the USB builder's lock release on its own new partition before formatting.
 
 The supervised single-disk install and the GUID-targeted format bound both.
+
+## D-026 — Retire Veyon (2026-12-04)
+
+The owner retired Veyon. With one host paired to one kiosk near the desk, remote control adds setup steps, a key and a listening port for little benefit. Staff supervise through the console mirror, which already shows what the visitor sees and types on Service Desk screens, and walk over for anything else.
+- **Kiosk:** no Veyon package, key, service or firewall allowance. UFW allows nothing inbound except the `lan` mDNS replies. Conntrack revocation and `nf_conntrack_tcp_loose` go with it. Host discovery, the HTTPS proof and the managed `/etc/hosts` block stay, because the browser still needs the host.
+- **Self-recovery (new, KI-11):** the kiosk never stays on a browser error page. While the host is unreachable it shows a local bilingual connecting screen and retries until Service Desk answers.
+- **Windows host:** `Install-VeyonMaster.ps1`, Veyon key generation and Veyon registration are retired. Root uninstalls Veyon Master from the demo host only on the owner's request; the existing `TDS-Kiosk` VM keeps Veyon until it is rebuilt.
+- **Service Desk (CONTRACTS v1.5):** the `top_level` external mode is retired, since its only return path was Veyon. The console's Veyon help panel goes. The signing banner reads `访客签名中` / `Visitor is signing.`.
+- **Unchanged:** SD-22 still holds: the console has no signature path, so staff cannot sign for a visitor. The kiosk lockdown (SD-25) and D-012 are unchanged.
+- **History:** earlier test results, reviews and research that mention Veyon stay as historical records.

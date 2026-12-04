@@ -472,7 +472,7 @@ export type DocumentSummary = GuidedDocumentRef & {
 export type ExternalApp = {
   key: string;
   names: Text;
-  mode: "iframe" | "top_level";
+  mode: "iframe"; // v1.5 (D-026): top_level retired; DB CHECK keeps it for old rows only
   status: "active" | "blocked";
   note: string | null;
   view_only: boolean;

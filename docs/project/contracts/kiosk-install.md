@@ -1,4 +1,4 @@
-# Physical kiosk install contract v1.2 (frozen 2026-12-03; amended by D-024, D-025)
+# Physical kiosk install contract v1.3 (frozen 2026-12-03; amended by D-024, D-025, D-026)
 
 This contract fixes the interfaces shared by the M10 slices: the USB stick, the guest settings, the network modes, the first-boot screens, the maintenance tools and the Windows host side. Requirements are KI-1 to KI-10 in [MASTER_REQUIREMENTS](../MASTER_REQUIREMENTS.md). Decisions are D-022 and D-023. Changing anything here needs root approval and a decision entry.
 
@@ -202,3 +202,19 @@ These override the earlier sections where they differ.
    - **Password rules:** the builder accepts only printable ASCII boot-menu passwords of 8–64 characters.
    - **Replacing the key:** the builder offers an explicit replace option for `grub.key`.
 4. **Veyon revocation (§9.4).** The kiosk disables conntrack loose TCP pickup (`net.netfilter.nf_conntrack_tcp_loose=0`), so a revoked established Veyon flow cannot be re-admitted after its conntrack entry is deleted.
+
+## 11. Amendments v1.3 (D-026, Veyon retired)
+
+These override every earlier section where they differ, including §9.4, §9.6 and §10.4.
+
+1. **No Veyon anywhere.** Neither platform installs, stages, configures or checks Veyon. Gone: the `veyon.deb` and `servicedesk-public.pem` payload files, the asset lock entries, the key import, the service, the UFW TCP 11100 rule and its interface binding, the conntrack flush, `nf_conntrack_tcp_loose`, the `conntrack` package, the restage step, and the Veyon lines in `status` and `logs`.
+2. **Firewall (§3).** UFW denies all inbound traffic on both platforms. The only exception is the existing `lan` mDNS reply allowance from the local subnet.
+3. **Host discovery stays (§3, §9.4).** `lan` keeps hostwatch, the HTTPS `/up` proof against the demo CA and the managed `/etc/hosts` block; they now feed only the browser. A lost or changed host address updates `/etc/hosts` and `TDS_HOST_ADDRESS` as before. When `lan` cannot resolve the host, `status` and the login banner warn that Service Desk is unreachable.
+4. **Connecting screen (KI-11).**
+   - **Behavior:** the kiosk never stays on a Chromium network error page. When the browser starts, and whenever Service Desk becomes unreachable and then answers again, the visitor sees either Service Desk or a local connecting screen that retries on its own, within 30 s of the host answering.
+   - **Screen:** a static local page, root-owned and read-only to the kiosk account, in zh-CN with English underneath (`正在连接服务台…` / `Connecting to Service Desk…`), using the design-system colors and the kiosk's large type. It shows no addresses, names or diagnostics.
+   - **Policy:** the Chromium allowlist gains only that exact local page; no other `file:` URL, directory listing or scheme is allowed. The page reaches only the Service Desk origin's `/up`, then replaces itself with the kiosk URL.
+   - **Mechanism:** the renderer produces it from `kiosk.conf` like the other browser files. Chromium's own error-page auto-reload may be relied on only if the VM test shows it recovers within the 30 s bound with the policy applied.
+5. **Windows host (§7).** `Install-VeyonMaster.ps1`, Veyon key generation and the `-RegisterKiosk` path are removed. `New-KioskUsb.ps1` and `New-KioskVM.ps1` need no Veyon key or package. The cable, certificate and ICS behavior is unchanged.
+6. **Invariants (§8).** Drop the Veyon bullet. The kiosk listens on no TCP port.
+7. **Existing installs.** Re-running provisioning, or a fresh install, removes Veyon packages, keys, units and the 11100 rule left by an earlier version. The owner's `TDS-Kiosk` VM is not touched by agents.
