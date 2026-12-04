@@ -124,6 +124,6 @@ Planned under D-022 and D-023 against [kiosk-install contract v1](contracts/kios
 | Task | Assignment | Delegate task identifier | State |
 | --- | --- | --- | --- |
 | 10.0 | Orchestrator, `codex_ws1` / `gpt-6.2-sol` (high) | `delegate-task:721804e5-b316-4e8e-923c-742b91c71e40` | Running. Workers on ws2–ws5, at most 3 at once and one test VM at a time. |
-| 10.1 | Guest provisioning, `codex_ws2` / `gpt-6.2-sol` | `delegate-task:ad590cdd-868c-4a30-992c-ff8a3eff4a65` | KI-2–KI-8 and KI-10 guest behavior and tests. |
-| 10.2 | Installer media, `codex_ws3` / `gpt-6.2-sol` | `delegate-task:7409a0c7-992a-40d6-93bc-ff9f8f5e32fe` | KI-1 offline installer, Windows builder and tests. |
-| 10.3 | Windows demo host, `codex_ws4` / `gpt-6.2-sol` | `delegate-task:e68a582a-ec37-46d2-b056-6f99bc05307e` | KI-9 cable, TLS, firewall and Veyon registration. |
+| 10.1 | Guest provisioning, `codex_ws2` / `gpt-6.2-sol` | `delegate-task:ad590cdd-868c-4a30-992c-ff8a3eff4a65` | Integrated `95a4f18`. Guest behavior and 30 mock tests. Six switch policy comparisons matched the legacy generator. |
+| 10.2 | Installer media, `codex_ws3` / `gpt-6.2-sol` | `delegate-task:7409a0c7-992a-40d6-93bc-ff9f8f5e32fe` | Integrated `1f9e45c`. Windows preparation passed 30 USB assertions and WSL passed 17 installer tests. Signed media and the P2-only rewrite passed on a private VHDX. |
+| 10.3 | Windows demo host, `codex_ws4` / `gpt-6.2-sol` | `delegate-task:e68a582a-ec37-46d2-b056-6f99bc05307e` | Integrated `980f203`. Windows safety passed 122 checks for cable, TLS, firewall and Veyon registration, including mocked ICS. |
