@@ -94,12 +94,14 @@ function Export-TdsSiteBackup($Certificate, [string]$Path, [securestring]$Passwo
             try {
                 $rounds = 200000
                 $parameters = [Security.Cryptography.PbeParameters]::new('Aes256Cbc', 'SHA256', $rounds)
-                $contents = [Security.Cryptography.Pkcs.Pkcs12SafeContents]::new()
                 $identifier = [Security.Cryptography.Pkcs.Pkcs9LocalKeyId]::new($Certificate.GetCertHash())
-                $null = $contents.AddShroudedKey($key, $plain, $parameters).Attributes.Add($identifier)
-                $null = $contents.AddCertificate($Certificate).Attributes.Add($identifier)
+                $keyContents = [Security.Cryptography.Pkcs.Pkcs12SafeContents]::new()
+                $null = $keyContents.AddShroudedKey($key, $plain, $parameters).Attributes.Add($identifier)
+                $certificateContents = [Security.Cryptography.Pkcs.Pkcs12SafeContents]::new()
+                $null = $certificateContents.AddCertificate($Certificate).Attributes.Add($identifier)
                 $builder = [Security.Cryptography.Pkcs.Pkcs12Builder]::new()
-                $builder.AddSafeContentsUnencrypted($contents)
+                $builder.AddSafeContentsUnencrypted($keyContents)
+                $builder.AddSafeContentsEncrypted($certificateContents, $plain, $parameters)
                 $builder.SealWithMac($plain, 'SHA256', $rounds)
                 $bytes = $builder.Encode()
             } finally { $key.Dispose() }

@@ -65,6 +65,8 @@ function Test-OpenSsl([string]$Directory) {
     $runner = @'
 set -eu
 cd "$1"
+mkdir nss-home
+export HOME="$PWD/nss-home"
 for chain in direct intermediate; do
     set -- -CAfile root.pem
     if [ "$chain" = intermediate ]; then
@@ -87,6 +89,17 @@ done
     foreach ($line in $result) {
         Assert-True ($line -match '^PASS WSL OpenSSL ') ($line -replace '^PASS ', '')
     }
+}
+
+function Test-BackupEncryption([string]$Backup) {
+    $bytes = [IO.File]::ReadAllBytes($Backup)
+    $consumed = 0
+    $info = [Security.Cryptography.Pkcs.Pkcs12Info]::Decode($bytes, [ref]$consumed, $false)
+    $contents = $info.AuthenticatedSafe
+    Assert-True ($consumed -eq $bytes.Length -and $info.IntegrityMode -eq 'Password' -and
+        $contents.Count -eq 2 -and $contents[0].ConfidentialityMode -eq 'None' -and
+        @($contents[0].GetBags())[0] -is [Security.Cryptography.Pkcs.Pkcs12ShroudedKeyBag] -and
+        $contents[1].ConfidentialityMode -eq 'Password') 'The PKCS#12 has a password MAC, shrouded key and encrypted certificate safe'
 }
 
 function Test-WindowsInstall($Ca, [string]$Backup) {
@@ -208,6 +221,7 @@ function Test-SetupListeners($Fixture, [string]$Config, [switch]$Cable) {
         $headers = Join-Path $root 'headers.txt'
         $body = Join-Path $root 'response.bin'
         $common = @('-q', '--silent', '--show-error', '--noproxy', '*', '--ssl-revoke-best-effort', '--cacert', $Fixture.CA,
+            '--resolve', 'fixture-host.local:8310:127.0.0.1', '--resolve', 'fixture-host.local:8311:127.0.0.1',
             '--dump-header', $headers, '--output', $body, '--write-out', '%{http_code}')
         if ($Cable) {
             $status = curl.exe @common 'https://127.0.0.1:8311/device-setup/site-ca.crt'
@@ -235,6 +249,14 @@ function Test-SetupListeners($Fixture, [string]$Config, [switch]$Cable) {
                 Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '200') "HEAD $origin$route is allowed"
             }
         }
+        $status = curl.exe @common 'http://fixture-host.local:8310/device-setup/'
+        Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '200') 'The named LAN setup link serves the page over HTTP'
+        $status = curl.exe @common 'https://fixture-host.local:8311/device-setup/'
+        Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '200') 'The named LAN setup link serves the page over trusted HTTPS'
+        $status = curl.exe @common 'http://fixture-host.local:8310/kiosk?probe=1'
+        $redirectHeaders = Get-Content -LiteralPath $headers -Raw
+        Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '301' -and
+            $redirectHeaders -match '(?im)^location: https://fixture-host\.local:8311/kiosk\?probe=1\s*$') 'Named LAN redirects preserve the host, path and query'
         foreach ($denied in '/device-setup', '/device-setup/index.html', '/device-setup/extra', '/DEVICE-SETUP/', '/device-setup/%73ite-ca.crt') {
             $status = curl.exe @common "http://127.0.0.1:8310$denied"
             Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '301') "HTTP still redirects $denied"
@@ -283,8 +305,9 @@ function Test-DeviceSetup {
     Copy-Item -LiteralPath (Join-Path $paths.Project 'infra/caddy/service-desk.Caddyfile') -Destination $infra
     Write-TdsAtomicText (Join-Path $public 'index.php') '<?php http_response_code(404); echo "fixture";'
     $ports = (Get-TdsPorts 8310 @('service-desk'))['service-desk']
-    $pem = New-TdsServiceDeskCertificate $paths @('127.0.0.1') ''
-    $config = New-TdsCaddyfile $fixture 'service-desk' $ports @('127.0.0.1') -Certificate $pem -DeviceSetupRoot $setup
+    $name = 'fixture-host.local'
+    $pem = New-TdsServiceDeskCertificate $paths @('127.0.0.1') $name
+    $config = New-TdsCaddyfile $fixture 'service-desk' $ports @('127.0.0.1') -HostName $name -Certificate $pem -DeviceSetupRoot $setup
     Test-SetupListeners $fixture $config
     # Exercise the same matcher on loopback without changing any adapter or binding to a LAN address.
     $rendered = (Get-Content -LiteralPath $config -Raw) -replace '(?m)(import device_setup "[^"]+" )[^\r\n]+', '${1}127.0.0.1'
@@ -314,6 +337,7 @@ try {
                 & $newCA -BackupPath $backup
             }
             Assert-Denied { & $newCA -BackupPath $backup -WhatIf } 'already exists' 'New-SiteCA refuses an existing backup'
+            Test-BackupEncryption $backup
             $installedCA = Read-TdsSiteBackup $backup $password
             try {
                 Assert-True $installedCA.HasPrivateKey 'Protected backup contains the matching site key'
