@@ -40,10 +40,12 @@ if ($LanAddress -and ($LanAddress -eq '127.0.0.1' -or $LanAddress -notin $addres
 $hasCheckCollect = 'check-collect' -in $paths.Apps
 $hasServiceDesk = 'service-desk' -in $paths.Apps
 $kioskAddress = ''
+$mockFormOrigin = ''
 $hostName = ''
 if (!$ConfigureFirewall -and $hasServiceDesk) {
     $hostName = if (!$LoopbackOnly) { Get-TdsHostName }
     $kioskAddress = Get-TdsKioskAddress $network $KioskHostLink $LanAddress $hostName
+    $mockFormOrigin = "https://${kioskAddress}:$($ports['service-desk'].Mock)"
 }
 if (!$ConfigureFirewall -and $hasCheckCollect) {
     $memberEnvironment = Get-TdsMemberEnvironment $network $ports['check-collect'] $LanAddress $MemberOrigin
@@ -58,7 +60,8 @@ if ($WhatIfPreference) {
     foreach ($app in $paths.Apps) {
         Write-Host "$app HTTP $($ports[$app].Http), HTTPS $($ports[$app].Https)"
     }
-    if ('service-desk' -in $paths.Apps) { Write-Host "Mock external form HTTPS $($ports['service-desk'].Mock)" }
+    if ($mockFormOrigin) { Write-Host "Mock external form: $mockFormOrigin" }
+    elseif ($hasServiceDesk) { Write-Host "Mock external form HTTPS $($ports['service-desk'].Mock)" }
     foreach ($entry in $plan) {
         Write-Host "Firewall: $($entry.InterfaceAlias) [$($entry.Profile)] $($entry.RemoteAddress) -> $($entry.LocalAddress) TCP $($entry.LocalPort -join ', ')"
     }
@@ -156,7 +159,7 @@ try {
                 $environment.APP_URL = "https://127.0.0.1:$($appPorts.Https)"
                 $httpsHosts = $secureAddresses
                 if ($hostName) { $httpsHosts += $hostName }
-                $environment.TDS_MOCK_FORM_ORIGIN = "https://${kioskAddress}:$($appPorts.Mock)"
+                $environment.TDS_MOCK_FORM_ORIGIN = $mockFormOrigin
                 $environment.TDS_KIOSK_ORIGINS = (Get-TdsOrigins $httpsHosts 'https' $appPorts.Https) -join ','
                 $environment.TDS_KIOSK_FRAME_ORIGINS = (@($environment.TDS_MOCK_FORM_ORIGIN) +
                     @($env:TDS_KIOSK_FRAME_ORIGINS -split ',' | Where-Object { $_ })) -join ','

@@ -251,12 +251,13 @@ try {
     } $paths
 
     & $module {
-        param($p)
+        param($p, $fixtureModule)
         $cableId = [guid]::NewGuid()
         $wifiId = [guid]::NewGuid()
         $otherId = [guid]::NewGuid()
         $script:net = @{
-            Cable = [pscustomobject]@{ Name = 'Kiosk Ethernet'; ifIndex = 41; InterfaceType = 6; NdisPhysicalMedium = 14; InterfaceGuid = $cableId; Status = 'Up' }
+            Paths = $p
+            Cable = [pscustomobject]@{ Name = 'Kiosk Ethernet'; ifIndex = 41; InterfaceType = 6; NdisPhysicalMedium = 14; InterfaceGuid = $cableId.ToString('B'); Status = 'Up' }
             WiFi = [pscustomobject]@{ Name = 'Test Wi-Fi'; ifIndex = 42; InterfaceType = 71; NdisPhysicalMedium = 9; InterfaceGuid = $wifiId; Status = 'Up' }
             Other = [pscustomobject]@{ Name = 'Unrelated Ethernet'; ifIndex = 43; InterfaceType = 6; NdisPhysicalMedium = 14; InterfaceGuid = $otherId; Status = 'Up' }
             Switch = [pscustomobject]@{ Name = 'vEthernet (Default Switch)'; ifIndex = 44; InterfaceType = 6; NdisPhysicalMedium = 0; InterfaceGuid = [guid]::NewGuid(); Status = 'Up' }
@@ -265,10 +266,31 @@ try {
                 [pscustomobject]@{ InterfaceIndex = 44; IPAddress = '203.0.113.1'; PrefixLength = 24; PrefixOrigin = 'Manual'; AddressFamily = 'IPv4'; AddressState = 'Preferred'; SkipAsSource = $false }
             )
             Dhcp = 'Enabled'; NetworkWrites = 0; IcsReads = 0; IcsWrites = 0; FailPrivate = $false
-            ExerciseDad = $false; TentativeReads = 0
+            ExerciseDad = $false; TentativeReads = 0; ChangeAt = ''; AdapterChange = ''
         }
-        function script:Get-NetAdapter { $net.Cable; $net.WiFi; $net.Other; $net.Switch }
+        function script:Invoke-TestCableChange($Checkpoint) {
+            if ($net.ChangeAt -cne $Checkpoint) { return }
+            $net.ChangeAt = ''
+            # Return a new snapshot, as Windows does when the adapter is re-enumerated.
+            $net.Cable = $net.Cable | Select-Object -Property *
+            switch ($net.AdapterChange) {
+                'recycled index' { $net.Cable.InterfaceGuid = [guid]::NewGuid() }
+                'renamed alias' { $net.Cable.Name = $net.Cable.Name.ToUpperInvariant() }
+                'wrong type' { $net.Cable.InterfaceType = 71 }
+            }
+        }
+        function script:Get-NetAdapter {
+            if ($net.ChangeAt -ceq 'publish pending record') {
+                $record = Get-TdsCableState $net.Paths
+                if ($record -and $record.phase -ceq 'pending') { Invoke-TestCableChange 'publish pending record' }
+            }
+            $net.Cable; $net.WiFi; $net.Other; $net.Switch
+        }
         function script:Get-NetIPAddress($InterfaceIndex, $AddressFamily, $PolicyStore) {
+            if ($PolicyStore -ceq 'PersistentStore') {
+                if ($InterfaceIndex) { Invoke-TestCableChange 'read recorded address' }
+                else { Invoke-TestCableChange 'read all persistent addresses' }
+            }
             if ($net.ExerciseDad -and $InterfaceIndex -eq $net.Cable.ifIndex -and !$net.TentativeReads) {
                 $tentative = $net.IPs | Where-Object InterfaceIndex -eq $InterfaceIndex | Select-Object -Property *
                 if ($tentative) {
@@ -283,6 +305,7 @@ try {
         function script:Get-NetRoute {}
         function script:Get-NetIPInterface($InterfaceIndex, $AddressFamily) {
             if ($InterfaceIndex -ne $net.Cable.ifIndex) { throw 'Unexpected IPv4 interface lookup.' }
+            Invoke-TestCableChange 'read DHCP'
             @{ Dhcp = $net.Dhcp }
         }
         function script:Set-NetIPInterface($InterfaceIndex, $AddressFamily, $Dhcp) {
@@ -308,7 +331,7 @@ try {
             $net.IPs = @($net.IPs | Where-Object InterfaceIndex -ne $net.Cable.ifIndex)
         }
         $script:connections = foreach ($adapter in $net.Cable, $net.WiFi, $net.Other) {
-            $connection = [pscustomobject]@{ Id = $adapter.InterfaceGuid; Role = $null }
+            $connection = [pscustomobject]@{ Id = [guid]$adapter.InterfaceGuid; Role = $null }
             $connection | Add-Member NoteProperty Configuration $connection
             $connection | Add-Member ScriptMethod EnableSharing {
                 param($role)
@@ -318,11 +341,20 @@ try {
                     New-NetIPAddress $net.Cable.ifIndex '192.168.137.1' 24
                 }
                 $this.Role = $role
+                if ($role -eq 0) { Invoke-TestCableChange 'enable upstream sharing' }
             }
-            $connection | Add-Member ScriptMethod DisableSharing { $net.IcsWrites++; $this.Role = $null }
+            $connection | Add-Member ScriptMethod DisableSharing {
+                $net.IcsWrites++
+                $this.Role = $null
+                Invoke-TestCableChange 'disable sharing'
+            }
             $connection
         }
-        function script:Get-TdsIcsConnections { $net.IcsReads++; $connections }
+        function script:Get-TdsIcsConnections {
+            $net.IcsReads++
+            Invoke-TestCableChange 'read sharing'
+            $connections
+        }
 
         Invoke-TdsCableSetup $p $net.Cable.Name $net.WiFi.Name -WhatIf
         Invoke-TdsCableSetup $p $net.Cable.Name -Remove -WhatIf
@@ -330,6 +362,7 @@ try {
         Assert-Denied { Invoke-TdsCableSetup $p $net.WiFi.Name -WhatIf } 'dedicated Ethernet' 'Wi-Fi cannot be the designated cable'
         Assert-Denied { Invoke-TdsCableSetup $p $net.Switch.Name -WhatIf } 'dedicated Ethernet' 'Default Switch cannot be the designated cable'
         Assert-Denied { Invoke-TdsCableSetup $p 'Unrelated*' -WhatIf } 'exact alias' 'wildcard cable selector is denied'
+        Assert-Denied { Invoke-TdsCableSetup $p $net.Cable.Name.ToUpperInvariant() -WhatIf } 'exact alias' 'case-changed cable selector is denied'
         Assert-Denied { Invoke-TdsCableSetup $p $net.Cable.Name $net.Cable.Name -WhatIf } 'different, connected' 'cable cannot also be the upstream'
         Assert-Denied { Invoke-TdsCableSetup $p $net.Cable.Name $net.WiFi.Name -Remove -WhatIf } 'Omit -ShareInternetFrom' 'Remove rejects a supplied upstream'
         $net.IPs[0].IPAddress = '192.168.136.5'
@@ -339,12 +372,34 @@ try {
         $net.IPs[0].PrefixLength = 24
         Assert-True (!(Get-TdsNetwork | Where-Object Kind -eq 'KioskCable')) 'Ethernet is never auto-designated'
 
+        $originalCable = $net.Cable
+        foreach ($change in 'recycled index', 'renamed alias', 'wrong type') {
+            $net.AdapterChange = $change
+            $net.ChangeAt = 'read DHCP'
+            Assert-Denied { Invoke-TdsCableSetup $p $originalCable.Name } 'no longer matches' "static setup aborts after $change"
+            Assert-True (!$net.NetworkWrites -and !(Get-TdsCableState $p)) "static setup makes no changes after $change"
+            $net.Cable = $originalCable
+
+            $net.ChangeAt = 'read sharing'
+            Assert-Denied { Invoke-TdsCableSetup $p $originalCable.Name $net.WiFi.Name } 'no longer matches' "ICS setup aborts after $change"
+            Assert-True (!$net.IcsWrites -and !$net.NetworkWrites -and !(Get-TdsCableState $p)) "ICS setup makes no changes after $change"
+            $net.Cable = $originalCable
+        }
+        foreach ($setup in @(@{ Mode = 'static'; Upstream = '' }, @{ Mode = 'ICS'; Upstream = $net.WiFi.Name })) {
+            $net.AdapterChange = 'recycled index'
+            $net.ChangeAt = 'publish pending record'
+            Assert-Denied { Invoke-TdsCableSetup $p $originalCable.Name $setup.Upstream } 'no longer matches' "$($setup.Mode) rechecks identity after recording ownership"
+            Assert-True (!$net.IcsWrites -and !$net.NetworkWrites -and !(Get-TdsCableState $p)) "$($setup.Mode) aborts before the first network write and clears the pending record"
+            $net.Cable = $originalCable
+        }
+
         $net.ExerciseDad = $true
         Invoke-TdsCableSetup $p $net.Cable.Name
         $net.ExerciseDad = $false
         Assert-True ($net.TentativeReads -eq 1) 'static setup waits until duplicate address detection completes'
         $state = Get-TdsCableState $p
-        Assert-True ($state.adapter -ceq $net.Cable.Name -and $state.dhcp -ceq 'Enabled' -and $state.phase -ceq 'ready') 'static cable and prior DHCP are recorded privately'
+        Assert-True ($state.adapter -ceq $net.Cable.Name -and $state.adapter_id -ceq $cableId.ToString() -and
+            $state.dhcp -ceq 'Enabled' -and $state.phase -ceq 'ready') 'cable GUID, exact alias and prior DHCP are recorded privately'
         $network = @(Get-TdsNetwork -Cable $state)
         $entry = $network | Where-Object Kind -eq 'KioskCable'
         Assert-True ($entry.Interface -ceq $net.Cable.Name -and $entry.Address -eq '192.168.137.1' -and $entry.PrefixLength -eq 24) 'only the designated adapter supplies the required cable address'
@@ -393,10 +448,55 @@ try {
             (Get-TdsKioskAddress $network switch '' $name) -eq '203.0.113.1') 'kiosk selects the cable, name-based LAN or Default Switch origin independently'
         Assert-Denied { Get-TdsKioskAddress @() lan '' $name } 'eligible Wi-Fi' 'LAN link requires an eligible LAN listener'
         Assert-Denied { Get-TdsKioskAddress @() cable '' $name } 'listener is unavailable' 'cable link requires its active listener'
+        Assert-True ((Get-TdsKioskAddress @($entry) '' '' $name) -ceq '127.0.0.1') 'a cable by itself does not replace the pre-M10 loopback fallback'
+        & {
+            # Run the launcher preview in the fixture module so it uses mocked adapters.
+            function Import-Module {}
+            function Get-TdsHostName { 'test-host.local' }
+            $startPath = Join-Path $p.Project 'tools/windows/Start-Demo.ps1'
+            $startAst = [System.Management.Automation.Language.Parser]::ParseFile($startPath, [ref]$null, [ref]$null)
+            $start = $fixtureModule.NewBoundScriptBlock($startAst.GetScriptBlock())
+            foreach ($mode in @(
+                @{ Label = 'default'; Arguments = @{}; HostAddress = '203.0.113.1' },
+                @{ Label = 'cable'; Arguments = @{ KioskHostLink = 'cable' }; HostAddress = '192.168.137.1' },
+                @{ Label = 'lan'; Arguments = @{ KioskHostLink = 'lan' }; HostAddress = $name }
+            )) {
+                $selection = $mode.Arguments
+                $preview = @(& $start -DataRoot $p.Home -MemberOrigin '' -WhatIf @selection 6>&1 |
+                    ForEach-Object ToString)
+                $hostAddress = $mode.HostAddress
+                Assert-True ("访客屏 · Visitor kiosk  https://${hostAddress}:8111/kiosk" -cin $preview) "$($mode.Label) preview launches the selected kiosk"
+                # Chromium allows only the selected host's exact kiosk and mock origins.
+                $allowed = @("https://.${hostAddress}:8111", "https://.${hostAddress}:8112")
+                $mock = $preview | Where-Object { $_ -clike 'Mock external form: https://*' }
+                Assert-True ($mock -and ($mock -creplace '^Mock external form: https://', 'https://.') -cin $allowed -and
+                    $mock.EndsWith(':8112')) "$($mode.Label) mock-form origin matches the selected kiosk allowlist"
+            }
+        }
+
+        foreach ($change in 'recycled index', 'renamed alias', 'wrong type') {
+            $net.AdapterChange = $change
+            $net.ChangeAt = 'read all persistent addresses'
+            Assert-Denied { Invoke-TdsCableSetup $p $originalCable.Name -Remove } 'no longer matches' "cable removal aborts after $change"
+            Assert-True ($net.NetworkWrites -eq 1 -and !$net.IcsWrites -and $fixture.Rules.ContainsKey($rule.Name) -and
+                (Get-TdsCableState $p).phase -ceq 'ready') "cable removal makes no changes after $change"
+            $net.Cable = $originalCable
+        }
         Invoke-TdsCableSetup $p $net.Other.Name -Remove -WhatIf
         Assert-True ($net.NetworkWrites -eq 1) 'static setup writes once and Remove WhatIf leaves it intact'
         Invoke-TdsCableSetup $p $net.Cable.Name
         Assert-True ($net.NetworkWrites -eq 1) 'same static setup is idempotent'
+
+        $net.ChangeAt = 'read recorded address'
+        Assert-Denied { Invoke-TdsCableSetup $p $originalCable.Name -Remove } 'no longer matches' 'removal rechecks identity after reading the address to delete'
+        Assert-True ($net.NetworkWrites -eq 1 -and $fixture.Rules.ContainsKey($rule.Name) -and
+            (Get-TdsCableState $p).phase -ceq 'removing') 'interrupted address removal preserves the network and can be retried'
+        $net.Cable = $originalCable
+        $net.ChangeAt = 'read DHCP'
+        Assert-Denied { Invoke-TdsCableSetup $p $originalCable.Name -Remove } 'no longer matches' 'removal rechecks identity before restoring DHCP'
+        Assert-True ($net.NetworkWrites -eq 2 -and $net.Dhcp -ceq 'Disabled' -and $fixture.Rules.ContainsKey($rule.Name) -and
+            (Get-TdsCableState $p).phase -ceq 'removing') 'identity change stops DHCP and firewall writes after the address was removed'
+        $net.Cable = $originalCable
         Invoke-TdsCableSetup $p $net.Cable.Name -Remove
         Assert-True (!(Get-TdsCableState $p) -and $net.Dhcp -eq 'Enabled' -and $net.IPs.Count -eq 2 -and
             !$fixture.Rules.ContainsKey($rule.Name) -and $fixture.Rules.ContainsKey($rules[1].Name)) 'static Remove restores DHCP, removes only its address and cable rule, and clears its record'
@@ -405,6 +505,16 @@ try {
         Assert-Denied { Invoke-TdsCableSetup $p $net.Cable.Name $net.WiFi.Name } 'already configured' 'ICS setup refuses to replace unrelated sharing'
         Assert-True (!$net.IcsWrites -and !(Get-TdsCableState $p)) 'ICS conflict does not change Windows sharing or persist ownership'
         $connections[2].Role = $null
+
+        $net.ChangeAt = 'enable upstream sharing'
+        $writes = $net.NetworkWrites
+        Assert-Denied { Invoke-TdsCableSetup $p $originalCable.Name $net.WiFi.Name } 'retained.*no longer matches' 'ICS setup and rollback stop when the cable changes after the upstream enable'
+        Assert-True ($net.IcsWrites -eq 1 -and $net.NetworkWrites -eq $writes -and $null -eq $connections[0].Role -and
+            $connections[1].Role -eq 0 -and (Get-TdsCableState $p).phase -ceq 'pending') 'identity change prevents further ICS or address writes and preserves the rollback record'
+        $net.Cable = $originalCable
+        Invoke-TdsCableSetup $p $originalCable.Name -Remove
+        Assert-True ($null -eq $connections[1].Role -and !(Get-TdsCableState $p)) 'removal recovers the interrupted ICS setup after reconnecting the original adapter'
+
         $net.FailPrivate = $true
         Assert-Denied { Invoke-TdsCableSetup $p $net.Cable.Name $net.WiFi.Name } 'Mock ICS private failure' 'ICS reports a failed private-side enable'
         Assert-True ($null -eq $connections[1].Role -and !(Get-TdsCableState $p)) 'ICS rollback disables the partially enabled upstream'
@@ -422,10 +532,18 @@ try {
         Assert-Denied { Invoke-TdsCableSetup $p $net.Cable.Name -Remove } 'changed outside' 'Remove preserves unrelated ICS configuration'
         Assert-True ($connections[0].Role -eq 1 -and $connections[1].Role -eq 0 -and $connections[2].Role -eq 1) 'ambiguous ICS teardown makes no sharing changes'
         $connections[2].Role = $null
+        $net.ChangeAt = 'disable sharing'
+        $writes = $net.NetworkWrites
+        $icsWrites = $net.IcsWrites
+        Assert-Denied { Invoke-TdsCableSetup $p $originalCable.Name -Remove } 'no longer matches' 'ICS removal rechecks identity between the cable and upstream disables'
+        Assert-True ($net.IcsWrites -eq ($icsWrites + 1) -and $net.NetworkWrites -eq $writes -and
+            $null -eq $connections[0].Role -and $connections[1].Role -eq 0 -and
+            (Get-TdsCableState $p).phase -ceq 'removing') 'identity change prevents further ICS or address removal and preserves the record for retry'
+        $net.Cable = $originalCable
         Invoke-TdsCableSetup $p $net.Cable.Name -Remove
         Assert-True (!(Get-TdsCableState $p) -and $net.Dhcp -eq 'Enabled' -and $net.IPs.Count -eq 2 -and
             $null -eq $connections[0].Role -and $null -eq $connections[1].Role) 'ICS Remove disables only its pair and restores static network state'
-    } $paths
+    } $paths $module
 
     foreach ($address in '192.168.137.2', 'tds-kiosk.local', 'k.local') {
         Assert-True ((ConvertTo-TdsVeyonAddress $address) -ceq $address) "Veyon accepts $address"
