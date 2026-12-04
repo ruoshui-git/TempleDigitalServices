@@ -4,9 +4,9 @@
 
 Updated 2026-12-04.
 
-## Current milestone: M12 portable host trust and browser kiosks (started 2026-12-04)
+## Latest milestone: M12 portable host trust and browser kiosks (closed 2026-12-04)
 
-One site certificate authority shared by every Windows host lets a kiosk move between hosts with `tds-kiosk set-host` and a fresh pairing code. `tds-kiosk import-settings` updates the trusted authority without reinstalling. iPhone, iPad and Android devices run the kiosk as a home-screen web app with its own connecting page, and a console page helps staff set them up (D-027, CONTRACTS v1.6, kiosk-install v1.4). The owner has no tablets yet and will test with an iPhone and a spare Lenovo laptop; the laptop install waits for M12. See [TASK_LEDGER.md](TASK_LEDGER.md#m12-portable-host-trust-and-browser-kiosks).
+One site certificate authority shared by every Windows host lets a Linux kiosk move between hosts with `tds-kiosk set-host` and a fresh pairing code. `tds-kiosk import-settings` replaces the trusted authority without reinstalling, and `-ReplaceSiteCA` retires the old root on Windows (D-027, D-028, CONTRACTS v1.6.1, kiosk-install v1.4.1). iPhone, iPad and Android devices run the kiosk as a home-screen web app with an offline connecting page and a screen wake lock. The console page **添加设备 · Add a device** and the host's `/device-setup/` page guide staff to verify the site CA before installing it. The fresh-media VM gate verified host-name confirmation, a same-authority host move, settings import and recovery. Owner checks remain: create the real site CA, build and install the Lenovo stick, and run the brief iPhone test (profile screen before install, Safari scroll, then remove the profile). Android is unverified. [M12 test results](../TEST_RESULTS.md#m12-portable-host-trust-and-browser-kiosks)
 
 ## M11 retire Veyon (closed 2026-12-04)
 

@@ -198,10 +198,10 @@ M12 adds the shared site CA, the hardware LAN host-name prompt and guest setting
 
 | Gate | Result |
 | --- | --- |
-| WSL app, contract and source checks | ROOT-GATE |
-| Playwright | ROOT-GATE |
-| Windows and WSL kiosk preparation and unit tests | ROOT-GATE |
-| Windows isolated setup routes | Four HTTP and trusted-HTTPS requests passed across the setup page and DER certificate. All returned `Cache-Control: no-store`. Both certificate downloads had the expected media type and matched the rig root's SHA-256 fingerprint. D-028 route changes belong to ROOT-GATE because the VM rig used `ca19d96`. |
+| WSL app, contract and source checks | Root gate at `e1ff68e`: `tools/dev/check.sh all` passed lint, formatting, type checks, Mago and Larastan. Service Desk passed 202 Pest tests (2,216 assertions) and Check Collect 172 (6,139). |
+| Playwright | Root gate at `bdb3731`: 34 passed and 2 skipped (the Chromium-only wake-lock fixture on both WebKit projects), with one retry allowed and none used. Three earlier full runs on `e1ff68e` each failed one or two different tests while another workload loaded the host: the Check Collect approval label, a 90-second external-form timeout, a guided-download wait and the offline slow-probe count. Each passed on rerun. The offline assertion now checks that probes never overlap (`bdb3731`). |
+| Windows and WSL kiosk preparation and unit tests | Root gate at `aa21bcf`: 43 preparation and 53 USB assertions, both cloud-init seeds and the Subiquity schema passed. WSL passed 71 guest and 29 installer tests. `Test-DemoSafety.ps1` passed 148 assertions and `Test-KioskUsb.ps1` 51. `Test-SiteCA.ps1 -WithWslOpenSsl -FrankenPhp` passed 114 assertions at `b98b591` with `-RoutePortBase 8380`, because another project held ports 8340–8341. |
+| Windows isolated setup routes | Four HTTP and trusted-HTTPS requests passed across the setup page and DER certificate. All returned `Cache-Control: no-store`. Both certificate downloads had the expected media type and matched the rig root's SHA-256 fingerprint. The VM rig used `ca19d96`. The root site CA gate at `b98b591` covered the D-028 routes: the setup page and DER certificate only, no profile path, and nothing on the cable listener. |
 
 ### Fresh-media hardware-profile VM
 
@@ -215,7 +215,7 @@ M12 adds the shared site CA, the hardware LAN host-name prompt and guest setting
 - In maintenance, `ss -ltn` showed two TCP listeners, both loopback DNS on port 53. The provisioning completion marker was present.
 - Cleanup took **9.01 s**. Both disposable VMs were off, the temporary firewall rule and rig processes were gone, and `Get-NetTCPConnection` found zero listeners on ports 8110–8112. The stopped VMs, media and private evidence were retained for root.
 
-Guest status output is recorded with the subject, fingerprints, host names and IP addresses omitted. The VM used media from `ca19d96`. D-028 rollback recovery and Windows root retirement belong to ROOT-GATE.
+Guest status output is recorded with the subject, fingerprints, host names and IP addresses omitted. The VM used media from `ca19d96`. The root site CA gate covered D-028 rollback recovery and Windows root retirement, including failure after retirement restoring the previous site root and its trust record.
 
 See [physical kiosk setup](KIOSK_PHYSICAL_SETUP.md) and [browser device setup](DEVICE_KIOSK_SETUP.md) for owner procedures.
 
