@@ -192,6 +192,33 @@ Four guest tests were added. They cover both probe timeouts with forced Chromium
 - After a cold boot into maintenance, `sudo tds-kiosk status` exited zero and verified mDNS and the demo certificate. `ss -ltnu` showed only loopback DNS for TCP. UFW was active with deny incoming and one LAN-subnet mDNS allowance. The system CUPS units were inactive, and both CUPS snap services were disabled and inactive. The installed browser supervisor matched the source SHA-256. The maintenance status warned that the display manager was stopped, as expected for that boot entry.
 - A normal boot reached the Service Desk pairing screen and paired a fictional workstation. The bilingual connecting page was visible by **7.040 s** after starting the Hyper-V adapter disconnect (**15 s** limit). The paired Service Desk welcome page returned without input by **5.396 s** after starting the reconnect (**30 s** limit). Both measurements include screenshot capture time. The pairing was revoked and the VM powered off. `review-link-timing.log`, `review-unplug-04.png`, `review-replug-03.png` and `review-status-firewall-cups.png` are in the private M11 evidence directory.
 
+## M12 portable host trust and browser kiosks
+
+M12 adds the shared site CA, the hardware LAN host-name prompt and guest settings import (KI-12, KI-13), and the home-screen kiosk and staff device setup page (SD-27, SD-28). The VM gate used integrated source `ca19d96`, disposable site CAs, fictional Service Desk fixtures and the Hyper-V Default Switch.
+
+| Gate | Result |
+| --- | --- |
+| WSL app, contract and source checks | ROOT-GATE |
+| Playwright | ROOT-GATE |
+| Windows and WSL kiosk preparation and unit tests | ROOT-GATE |
+| Windows isolated setup routes | Four HTTP and trusted-HTTPS requests passed across the setup page and DER certificate. All returned `Cache-Control: no-store`. Both certificate downloads had the expected media type and matched the rig root's SHA-256 fingerprint. D-028 route changes belong to ROOT-GATE because the VM rig used `ca19d96`. |
+
+### Fresh-media hardware-profile VM
+
+- `New-KioskUsb.ps1 -VhdPath` built fresh `hardware` / `lan` media with the first test site CA in **108.53 s**. A blank Gen2 VM with Secure Boot enabled reached the host-link prompt by **320 s** after selecting the offline install. The wired-network menu appeared with the adapter still disconnected. Attaching it to the Default Switch let wired DHCP reach the host-name prompt with the media's label prefilled. A console-input error entered an extra letter on the first pass. Replaying the stock picker rejected a label with a period and saved the corrected label. The guest initially ran out of memory while unpacking packages. The retry used a 1.5 GiB dynamic memory floor, 4 GiB of temporary swap in addition to the installer swap, and repaired the interrupted package transaction with `dpkg --configure -a` and `apt-get --fix-broken install` before restarting provisioning.
+- Provisioning completed. The first paired Chromium welcome screen was captured **222.56 s** after the provisioning retry marker. In maintenance, `sudo tds-kiosk status` reported `OK Trusted root` with the SHA-256 fingerprint and subject, reported `OK Service Desk HTTPS` and exited **0**. The guest used a manual IPv4 pin on the Default Switch and paired with a fresh code over trusted HTTPS.
+- The rig switched to a second host name under the same authority. In maintenance, `set-host --lan <name>` followed by `set-host <ipv4>` selected the new name and pinned the Default Switch address. Status verified the manual address and Service Desk HTTPS with the original root and exited **0**. After reboot, the kiosk requested a fresh code. The fixture workstation reported `paired: true` and `presence: online` by **12.41 s** from the start of code issuance, with the existing kiosk trust.
+- The second site's `-SettingsOnly` rewrite took **8.29 s** with the verified package cache. On the guest, `import-settings` displayed the old and proposed root fingerprints by the **5.36 s** capture. Typing `n` cancelled the import. Before and after digests matched for the kiosk settings, the native probe CA and the system trust anchor. Typing `y` on the next attempt produced `Settings imported.` by the **7.41 s** capture. While the rig still served the old chain, status reported `FAIL Service Desk HTTPS`. An OpenSSL test using the new probe CA returned `certificate signature failure`.
+- With the replacement authority serving the same origin, the guest probe CA matched the replacement fingerprint, the system trust store verified that CA, and `sudo tds-kiosk status` verified HTTPS and exited **0** by the **4.41 s** capture. After a normal reboot, Chromium showed the paired welcome screen and the fixture workstation reported online. The replacement rig needed an ACL repair on its isolated authority directory before it could start. The retry reached health in **23.88 s**. The test roots had zero matching entries in the Windows user and machine root stores.
+- The stale-manifest copy returned `CIDATA file checksum mismatch.` by the **3.41 s** capture and exited **1**. The installed settings and both trust-file digests still matched the post-import baseline.
+- KI-11 passed on the original pairing. The local bilingual connecting page appeared by **7.394 s** from the start of the Default Switch adapter disconnect. The paired Service Desk welcome screen returned without input by **13.532 s** from the start of reconnect. Both times include capture time. The limits were 15 s and 30 s respectively.
+- In maintenance, `ss -ltn` showed two TCP listeners, both loopback DNS on port 53. The provisioning completion marker was present.
+- Cleanup took **9.01 s**. Both disposable VMs were off, the temporary firewall rule and rig processes were gone, and `Get-NetTCPConnection` found zero listeners on ports 8110–8112. The stopped VMs, media and private evidence were retained for root.
+
+Guest status output is recorded with the subject, fingerprints, host names and IP addresses omitted. The VM used media from `ca19d96`. D-028 rollback recovery and Windows root retirement belong to ROOT-GATE.
+
+See [physical kiosk setup](KIOSK_PHYSICAL_SETUP.md) and [browser device setup](DEVICE_KIOSK_SETUP.md) for owner procedures.
+
 ## Outstanding acceptance
 
 | Requirement | Owner or release check |
@@ -199,5 +226,6 @@ Four guest tests were added. They cover both probe timeouts with forced Chromium
 | T-4, CC-5, DEMO-2/5 | Use physical iPhone Safari and Android Chrome to scan the correct LAN QR, capture both sides, test retry, sign and submit, then find the reference as collector. Exercise pen/touch and the staff-assisted route. Test reachability from the approved network and denial from outside it. [Physical device rehearsal](DEMO_GUIDE.md#physical-device-rehearsal) |
 | T-4/5, CC-21/24 | Print a multi-page Chinese batch report and check legibility, clipping, repeated headers, revision, totals and space for the collector signature. Rehearse signing and handing over the printed revision with the fictional originals, then recording that revision digitally. [Handover procedure](DEMO_GUIDE.md#demo-2--check-collect) |
 | G-4 | Operator acceptance with coding tools closed remains a separate rehearsal. [Owner procedure](DEMO_GUIDE.md#rehearsal-with-coding-tools-closed) |
+| SD-27, SD-28, KI-12 | Verify iPhone certificate trust, the Home Screen app, Guided Access, finger signing without page scroll in real Safari and profile removal after the test. Install on the Lenovo and repeat the trusted host move. Verify Android when a tablet is available. [Owner procedures](project/ACCEPTANCE_CRITERIA.md#owner-procedures-for-t-4) |
 
 Use fictional fixtures for all reruns. Record the SHA, runtime and device/browser versions, the command or operator steps, expected and actual results, pass/fail/skip counts, and where sanitized evidence is stored. Automated commands and the ignored artifact locations are in the development guide. [Reproduction commands](DEVELOPMENT.md#run-the-gates)
