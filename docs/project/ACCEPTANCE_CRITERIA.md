@@ -47,6 +47,23 @@ Each row tracks its full requirement in the [Master Requirements](MASTER_REQUIRE
 | SD-25 | Unprivileged kiosk, autostart, lockdown, recovery and safe admin access | Secure Boot, maintenance login, LightDM autologin to the locked kiosk account, browser restrictions and trusted HTTPS passed. The guest recovered after a Chromium kill and full reboot. [Managed guest rehearsal](../KIOSK_SETUP.md#managed-guest-rehearsal-on-2026-12-03) | Verified for the documented supervised kiosk configuration. |
 | SD-26 | Exclude real biometrics | The reviewed registration route uses a document-bound canvas signature. The [security guide](../SECURITY.md#threat-model-and-operating-limits) excludes real biometrics. | Verified for the reviewed POC scope. |
 
+## Physical kiosk install
+
+The [physical kiosk runbook](../KIOSK_PHYSICAL_SETUP.md) covers the owner’s acceptance steps. Track VM results separately from laptop, Wi-Fi and temple network results.
+
+| ID | Short requirement | Evidence or acceptance step | Status |
+|---|---|---|---|
+| KI-1 | Windows-built USB with a safe boot default and offline install | Check disk selection, CIDATA and autoinstall. Rehearse default and install entries under Gen2 Secure Boot with the NIC disconnected during installation. | VM and physical acceptance pending. |
+| KI-2 | Shared guest settings and render path | Check settings validation, each mode’s origins and equality with the previously verified Hyper-V Chromium policy. | Runtime regression acceptance pending. |
+| KI-3 | LAN host discovery and IPv4 fallback | Check hostwatch updates and Veyon rule removal on lookup failure. Use a Gen2 guest to test trusted HTTPS by name or a manual IPv4 pin. | Default Switch and physical LAN discovery pending. |
+| KI-4 | Fixed direct cable and Wi-Fi backup | Check the watchdog thresholds and route transitions. Rehearse direct-cable HTTPS and Veyon with a second VM NIC standing in for Wi-Fi. | VM routing and owner ICS acceptance pending. |
+| KI-5 | First-boot host link and network screens | Exercise the picker with scan output, wrong password, retry, hidden network and an absent adapter. Check the first-boot prompts on a VM and actual laptop. | Physical Wi-Fi acceptance pending. |
+| KI-6 | Maintenance boot and commands | Boot the maintenance entry, sign in, test status including a failure, change the host, and reboot into the kiosk. | VM acceptance pending. |
+| KI-7 | Optional X11 console switching | Try Ctrl+Alt+F3 with default settings and on an opt-in build. | VM interaction pending. |
+| KI-8 | Hardware kernel, firmware, and no suspend | Inspect the installed package set and logind policy. Verify suspend is refused in a VM and test the lid on the laptop. | Guest and laptop acceptance pending. |
+| KI-9 | Windows cable adapter, TLS name and Veyon registration | Exercise the D-023 scope, certificate names and allowed address forms. Verify live Veyon Remote view from the Windows host. | VM acceptance and owner ICS pending. |
+| KI-10 | Existing restriction and publication controls | Repeat kiosk pairing, Chromium policy checks and Veyon key denial. Scan tracked changes for private artifacts and settings. | M10 guest acceptance pending. |
+
 ## Check Collect
 
 | ID | Short requirement | Recorded evidence | Status |

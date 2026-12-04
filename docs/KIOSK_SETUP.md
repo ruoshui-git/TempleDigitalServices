@@ -85,7 +85,9 @@ The [generic Noble cloud image](https://cloud-images.ubuntu.com/releases/noble/r
 
 ### Refresh the form origin on an existing guest
 
-On a guest built with `kiosk.conf`, sign in at the maintenance console and update `TDS_CHMEETINGS_ORIGIN` in `/etc/tds-kiosk/kiosk.conf` with the new exact HTTPS origin. Run `sudo tds-kiosk render`, then `sudo tds-kiosk restart-browser` (or reboot into the kiosk from maintenance). Check that the configured form renders and that a forbidden destination still shows Chromium's administrative block page. End the test session and revoke test pairing before saving the offline checkpoint. Rebuild older guests that lack `kiosk.conf` when adopting this procedure.
+On a guest built with `kiosk.conf`, sign in at the maintenance console and update `TDS_CHMEETINGS_ORIGIN` in `/etc/tds-kiosk/kiosk.conf` with the new exact HTTPS origin. Run `sudo tds-kiosk render`, then `sudo tds-kiosk restart-browser` or reboot into the kiosk from maintenance. For a legacy guest without `kiosk.conf`, edit `URLAllowlist` in `/etc/tds-kiosk/chromium-policy.json`, preserving the two demo origins. Use `https://.<tenant>.chmeetings.com:443` for the exact form host. Install the resulting policy at `/etc/chromium-browser/policies/managed/tds-kiosk.json` as `root:root` with mode `0644` and restart with `sudo -u kiosk /usr/local/bin/kiosk-return`.
+
+Check that the configured form renders and that a forbidden destination still shows Chromium's administrative block page. End the test session and revoke test pairing before saving the offline checkpoint.
 
 ### Recover from a guest Snap Store timeout
 
