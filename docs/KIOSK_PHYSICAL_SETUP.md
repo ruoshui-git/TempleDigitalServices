@@ -4,7 +4,7 @@ Use an x64 UEFI PC with one internal disk of at least 16 GiB, a keyboard, and at
 
 ## Prepare the Windows host
 
-1. Prepare the demo runtime and trust its local CA. Use the default Service Desk and mock HTTPS ports, 8111 and 8112. Stage the maintenance SHA-512 crypt hash in the private kiosk directory using the same [build inputs](KIOSK_SETUP.md#build-inputs) as the Hyper-V kiosk. Create `grub.key` before building the stick. Run `./tools/windows/New-KioskUsb.ps1 -CreateGrubKey` if the file is absent. The current private `grub.key` is an agent test key and must be replaced before the first physical build. Preview `./tools/windows/New-KioskUsb.ps1 -CreateGrubKey -ReplaceGrubKey -WhatIf`, then repeat without `-WhatIf` and accept the replacement prompt. Enter a GRUB password of 8–64 printable ASCII characters twice. You may reuse the maintenance password if it meets these rules. The command saves the PBKDF2 hash in the private kiosk directory.
+1. [Create the site CA once and import it](../tools/windows/README.md#site-certificate-authority) into the demo runtime on every Windows host that will serve the kiosk. The USB builder requires a site CA. Use the default Service Desk and mock HTTPS ports, 8111 and 8112. Stage the maintenance SHA-512 crypt hash in the private kiosk directory using the same [build inputs](KIOSK_SETUP.md#build-inputs) as the Hyper-V kiosk. Create `grub.key` before building the stick. Run `./tools/windows/New-KioskUsb.ps1 -CreateGrubKey` if the file is absent. The current private `grub.key` is an agent test key and must be replaced before the first physical build. Preview `./tools/windows/New-KioskUsb.ps1 -CreateGrubKey -ReplaceGrubKey -WhatIf`, then repeat without `-WhatIf` and accept the replacement prompt. Enter a GRUB password of 8–64 printable ASCII characters twice. You may reuse the maintenance password if it meets these rules. The command saves the PBKDF2 hash in the private kiosk directory.
 2. Choose a host connection.
    - **Local network.** Connect the Windows host to the approved Private Wi-Fi network. The kiosk can join the same local link over Wi-Fi or Ethernet. Windows Firewall’s `MDNS-In-UDP-Private-Active` rule permits local-subnet mDNS queries to the Windows DNS Client. The kiosk uses `<computername>.local`; use the Windows host’s current demo IPv4 as the fallback if the network does not carry mDNS.
    - **Direct cable.** Stop the demo before changing the cable setup. Identify the dedicated Ethernet adapter by its Windows InterfaceAlias. Preview `Set-KioskCable.ps1 -Adapter '<cable alias>' -WhatIf`, then run it without `-WhatIf`. The host uses `192.168.137.1/24` and the kiosk uses `192.168.137.2/24`. The owner may add `-ShareInternetFrom '<internet adapter alias>'` to enable Windows Internet Connection Sharing. Without sharing, select a Wi-Fi backup on the kiosk so it can download its desktop and browser dependencies. If the host LAN already uses `192.168.137.0/24`, use Local network instead of Direct cable.
@@ -23,13 +23,13 @@ Get-Disk
 
 Review the target and confirm the erase. If Windows mounted a volume on the expendable stick, close files on it and remove that volume’s drive letter or mount path in Disk Management before retrying. The builder verifies the Ubuntu installer and packages and creates `TDSINSTALL` plus `CIDATA`. Use `-SettingsOnly` to rewrite the settings partition on a stick built by this script. Use `-HostName` with a lowercase Windows DNS label if you need to override the default. `-PersistPairing`, `-ChMeetingsOrigin` and `-AllowConsoleSwitch` configure browser behavior and maintenance access. `-SnapBundle <dir>` stages the signed Chromium recovery packages and assertions described in [the snap recovery procedure](KIOSK_SETUP.md#recover-from-a-guest-snap-store-timeout).
 
-Keep the stick private. It contains the demo CA certificate, kiosk settings and the maintenance and GRUB password hashes. Enter Wi-Fi credentials only at the kiosk.
+Keep the stick private. It contains the public site CA certificate, kiosk settings and the maintenance and GRUB password hashes. Enter Wi-Fi credentials only at the kiosk.
 
 ## Install and pair
 
 1. Disconnect any extra internal drives you do not want the installer to consider. Plug in the stick and use the PC’s one-time UEFI boot menu. The firmware must trust the Microsoft third-party UEFI CA used by Ubuntu’s signed shim.
 2. Select **Install TDS kiosk - ERASES this computer's disk**. The installer erases the disk only when exactly one candidate exists and it reports a serial number or WWN. A candidate is a writable, non-removable, non-USB disk of at least 16 GiB, excluding the installer stick. Hot-pluggable internal disks count. If the installer stops, check the listed candidates, disconnect extra disks, or use a disk with a stable identifier. The default entry, **Boot from this computer's disk**, hands control back to the firmware after 10 seconds. If the firmware returns to its boot menu, select the internal disk there.
-3. On the installed system’s first boot, pick **Local network** or **Direct cable**. Local network accepts a connected wired LAN or asks you to select a Wi-Fi network. Enter only its password if prompted. The picker can retry, rescan, or accept a hidden network name. Direct cable offers Wi-Fi as an optional backup.
+3. On the installed system’s first boot, pick **Local network** or **Direct cable**. Local network accepts a connected wired LAN or asks you to select a Wi-Fi network. Enter only its password if prompted. The picker can retry, rescan, or accept a hidden network name. After the network step, confirm the prefilled Windows host name or enter a new lowercase DNS label. Enter only the label, leaving off `.local`. Direct cable offers Wi-Fi as an optional backup and skips host-name confirmation.
 4. Wait for provisioning on the console. The installed system needs a package source reachable from the network after the first-boot screens. Remove the stick after installation and reboot from the internal disk. At the installed GRUB menu, highlight the normal entry and press `e`. Use the laptop keyboard to enter `tds-grub` and the new GRUB password. When the editor opens, press `Esc` to return to the menu.
 5. Boot **TDS kiosk maintenance (text console)**. Sign in as `tds-maint` and run `sudo tds-kiosk status` to verify maintenance access, `sudo`, and the installed kiosk settings. If LAN host discovery fails, run `sudo tds-kiosk set-host <ipv4>` with the current Windows demo IPv4 before pairing. Run `sudo tds-kiosk status` again and confirm the Service Desk HTTPS certificate and health check pass. Run `sudo tds-kiosk exit` to reboot into the visitor kiosk.
 6. Pair over trusted HTTPS using a fresh code from the [employee console procedure](KIOSK_SETUP.md#pairing-and-acceptance). Verify that the employee console shows the paired kiosk online and mirrors its welcome screen.
@@ -43,14 +43,25 @@ The normal kiosk and maintenance entries boot without a GRUB password. GRUB entr
 
 | Command | Action |
 | --- | --- |
-| `sudo tds-kiosk status` | Show the kiosk IPv4 per interface and check host resolution, trusted HTTPS and browser state. The command exits nonzero if a check reports `FAIL`. |
+| `sudo tds-kiosk status` | Show the kiosk IPv4 per interface, the trusted root subject and SHA-256 fingerprint, and the host resolution, HTTPS and browser checks. A non-site root shows `WARN`. The command exits nonzero if a check reports `FAIL`. |
 | `sudo tds-kiosk wifi` | Change or retry the Wi-Fi connection. |
 | `sudo tds-kiosk set-host --lan <name>` | Use a Windows host by its DNS label and resume mDNS discovery. |
 | `sudo tds-kiosk set-host <ipv4>` | Pin the current host address when discovery fails. LAN keeps the named HTTPS origin for certificate validation. |
 | `sudo tds-kiosk set-host --cable` | Select the fixed direct-cable connection. |
+| `sudo tds-kiosk import-settings` | Verify settings on a connected stick, show the proposed changes and replace trust and browser settings after you confirm. |
 | `sudo tds-kiosk restart-browser` | Restart the kiosk browser. |
 | `sudo tds-kiosk logs` | Inspect recent service logs. |
 | `sudo tds-kiosk exit` | Reboot into normal kiosk mode. |
+
+### Move to another Windows host
+
+Start the destination Windows demo with `-KioskHostLink lan`. On the kiosk’s maintenance console run `sudo tds-kiosk set-host --lan <name>`, using the destination’s lowercase DNS label. If mDNS is unavailable, pin the host’s address with `sudo tds-kiosk set-host <ipv4>`. Use `status` to confirm trusted HTTPS, then return to the kiosk and pair with a fresh code. Both hosts share the same site CA, so this move requires only the host change and pairing.
+
+### Import a replacement CA or browser settings
+
+On a host with the desired site CA, refresh the stick using `New-KioskUsb.ps1 -SettingsOnly` and the intended host name, form origin and browser flags. Boot the kiosk into maintenance, connect only that settings stick, and run `sudo tds-kiosk import-settings`. Compare the old and new root fingerprints, host name, form origin, pairing persistence and console-switching setting. Enter `y` to apply, then check `status`. Changing the console-switching setting reboots the kiosk. When the host name changes, pair again with a fresh code. Remove the stick once the import has finished.
+
+### Recover provisioning or retire a cable connection
 
 When changing the host link, start the Windows demo with the matching `-KioskHostLink` and pair again with a fresh code. If provisioning stalls, use `status` and `logs` and restore the network. Retry with `sudo systemctl restart tds-kiosk-provision.service`. Rebuild the stick with a signed snap bundle or use the [snap recovery procedure](KIOSK_SETUP.md#recover-from-a-guest-snap-store-timeout) if the Snap Store repeatedly times out. To retire the host’s direct-cable configuration, stop the demo and preview `Set-KioskCable.ps1 -Adapter '<cable alias>' -Remove -WhatIf`, then apply it and reconcile the demo firewall through the normal runbook. Removal requires the original Windows interface GUID and exact alias. Reconnect the original adapter and restore its alias if either check fails.
 

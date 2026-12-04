@@ -35,6 +35,24 @@ Install the runtime first. To trust the generated CA in the **demo operator’s*
 
 Untrust uses the thumbprints recorded under the runtime root, so it also works after the CA file has been removed. If the CA was trusted before these scripts recorded thumbprints, remove that earlier trust through the Windows certificate manager.
 
+### Site certificate authority
+
+Create the site CA once for all the Windows hosts that serve visitor kiosks. Run `New-SiteCA.ps1` with a new path outside the repository, and keep the encrypted `.pfx` backup offline. The hidden prompt asks for a password of at least 12 characters twice. Keep the password separate from the backup.
+
+```powershell
+.\tools\windows\New-SiteCA.ps1 -BackupPath '<private backup path>.pfx'
+```
+
+Stop the demo on each host before importing. Run the import as the Windows user who runs the demo. `-SiteCA` installs the certificate and key into that host's private runtime and trusts the site CA in the operator's Windows account. Use the same `-DataRoot` as usual if you installed into a custom root.
+
+```powershell
+.\tools\windows\Install-Runtime.ps1 -SiteCA '<private backup path>.pfx'
+```
+
+Re-importing the same site CA is safe. Use `-ReplaceSiteCA` with `-SiteCA` when intentionally moving a runtime to a different site authority. Restart the demo when the import finishes. It issues a new short-lived leaf for its host names and IPs. The authority permits `.local`, `localhost` and the agreed private IPv4 ranges. If start rejects an address, use a supported network address before restarting.
+
+For browser kiosks on the LAN, start with `Start-Demo.ps1 -KioskHostLink lan`. Use **添加设备 · Add a device** in the signed-in console for the setup QR and the fingerprint. Staff verify the certificate fingerprint before enabling trust on a device. [Device setup guide](../../docs/DEVICE_KIOSK_SETUP.md)
+
 Apply the scoped inbound firewall rules from an **elevated** PowerShell window. With a custom root or port block, supply the same `-DataRoot` and `-PortBase` used to start the demo. Run the rule command again if the adapter addresses change. Normal start and stop run from the operator’s regular shell.
 
 ~~~powershell

@@ -309,12 +309,14 @@ Every file (image, signature, report, export) is authorized **through its parent
   - Builds both apps (`composer install --no-dev`, `npm ci && npm run build`).
   - Creates per-app data directories under `%LOCALAPPDATA%\TempleDigitalServices\data\<app>\`, each with a `.tds-demo-data` marker file.
   - Writes `.env` with distinct cookie names and keys.
+  - With `-SiteCA`, imports the shared site root and private key from the owner's encrypted backup into the private Caddy authority directory and trusts the root in the demo operator's Windows account. `-ReplaceSiteCA` authorizes a change from one site authority to another.
 - `Start-Demo.ps1`:
   - **Preflight:** runtime present; ports free; ≥ 3 GB free RAM (warn) / ≥ 5 GB with the kiosk VM; Chrome present.
   - Detects the Wi-Fi and Default Switch adapters and their current IPv4/prefix, then binds listeners to loopback plus those IPs only.
   - Checks firewall rules scoped to the **detected** subnets (prints the elevated `-ConfigureFirewall` command if they're missing).
   - Starts both apps hidden with PID and log files, and polls `/up`.
   - Opens the localhost-only **Demo Launcher** (interface URLs, demo accounts, member QR, kiosk pairing code).
+  - With a site CA, checks the leaf certificate names against the site constraints, issues a short-lived server certificate, and prepares the bilingual `/device-setup/` page, the public DER root and the unsigned Apple profile. Caddy serves these files with `no-store` over Service Desk HTTP and HTTPS. The console receives the setup URL and root fingerprint from the runtime environment.
 - `Reset-DemoData.ps1`:
   - Stops the app processes first.
   - Resolves each data path and refuses unless it is under `%LOCALAPPDATA%\TempleDigitalServices\data\` **and** contains the marker.
@@ -324,12 +326,14 @@ Every file (image, signature, report, export) is authorized **through its parent
 - **Integration WSL profile** (`memory=7GB`) is applied before kiosk-VM sessions (D-009 procedure). Browser-heavy suites run serially.
 - **Tested edge cases:** paths with spaces and CJK characters, LF/CRLF handling of `.sh` and `.ps1`, Windows file-handle locks during reset.
 
-## 8. Kiosk runtime (SD-25, KI-2, KI-10, KI-11, T-3)
+## 8. Kiosk runtime (SD-25, SD-27, SD-28, KI-2, KI-10–KI-13, T-3)
 
 - The Hyper-V reference guest uses Gen2 Secure Boot, 2 vCPU, 2 GiB RAM and Xubuntu 24.04. The same guest renderer supports the physical installer.
 - `provision.sh` installs Chromium kiosk policy, the demo CA and a locked Xfce/Xorg session with LightDM autologin. Chromium can load the configured HTTPS destinations and one local connecting page.
 - UFW denies incoming traffic. The `lan` profile allows local-subnet mDNS replies. Hostwatch proves the discovered Service Desk endpoint over trusted HTTPS before updating the managed host mapping. Provisioning disables the distribution and snap printing services to close their TCP listener.
 - The guest checks the Service Desk `/up` endpoint and shows the bilingual connecting screen during a sustained outage. It returns to Service Desk automatically within 30 seconds of recovery. See [kiosk-install §11](contracts/kiosk-install.md#11-amendments-v13-d-026-veyon-retired).
+- A site CA lets kiosk trust follow the host selected in maintenance. `import-settings` verifies the settings media and applies trust and browser settings as one operation with rollback. The guest trusts the imported authority for native host probes and Chromium. See [kiosk-install §12](contracts/kiosk-install.md#12-amendments-v14-d-027-portable-host-trust).
+- The home-screen web app uses the same pairing and session protocol. Its service worker uses the network for navigation and caches only the static bilingual connecting screen. That screen polls `/up` to return to the kiosk. A visible, paired page requests a screen wake lock. Staff set up devices using `/console/devices` and the host-served CA files. See [device setup](../DEVICE_KIOSK_SETUP.md).
 - Hyper-V checkpoints preserve the offline base and validated guest. See [VM acceptance](../KIOSK_SETUP.md#pairing-and-acceptance) and [physical setup](../KIOSK_PHYSICAL_SETUP.md).
 
 ## 9. Testing and evidence (T-1–T-6; AR-19)
