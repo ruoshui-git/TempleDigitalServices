@@ -265,9 +265,18 @@ try {
                 [pscustomobject]@{ InterfaceIndex = 44; IPAddress = '203.0.113.1'; PrefixLength = 24; PrefixOrigin = 'Manual'; AddressFamily = 'IPv4'; AddressState = 'Preferred'; SkipAsSource = $false }
             )
             Dhcp = 'Enabled'; NetworkWrites = 0; IcsReads = 0; IcsWrites = 0; FailPrivate = $false
+            ExerciseDad = $false; TentativeReads = 0
         }
         function script:Get-NetAdapter { $net.Cable; $net.WiFi; $net.Other; $net.Switch }
         function script:Get-NetIPAddress($InterfaceIndex, $AddressFamily, $PolicyStore) {
+            if ($net.ExerciseDad -and $InterfaceIndex -eq $net.Cable.ifIndex -and !$net.TentativeReads) {
+                $tentative = $net.IPs | Where-Object InterfaceIndex -eq $InterfaceIndex | Select-Object -Property *
+                if ($tentative) {
+                    $net.TentativeReads++
+                    $tentative.AddressState = 'Tentative'
+                    return $tentative
+                }
+            }
             $net.IPs | Where-Object { !$InterfaceIndex -or $_.InterfaceIndex -eq $InterfaceIndex }
         }
         function script:Get-NetConnectionProfile {}
@@ -330,7 +339,10 @@ try {
         $net.IPs[0].PrefixLength = 24
         Assert-True (!(Get-TdsNetwork | Where-Object Kind -eq 'KioskCable')) 'Ethernet is never auto-designated'
 
+        $net.ExerciseDad = $true
         Invoke-TdsCableSetup $p $net.Cable.Name
+        $net.ExerciseDad = $false
+        Assert-True ($net.TentativeReads -eq 1) 'static setup waits until duplicate address detection completes'
         $state = Get-TdsCableState $p
         Assert-True ($state.adapter -ceq $net.Cable.Name -and $state.dhcp -ceq 'Enabled' -and $state.phase -ceq 'ready') 'static cable and prior DHCP are recorded privately'
         $network = @(Get-TdsNetwork -Cable $state)

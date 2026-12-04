@@ -629,8 +629,16 @@ function Invoke-TdsCableSetup {
                 } else {
                     New-NetIPAddress -InterfaceIndex $cable.ifIndex -IPAddress $script:TdsCableAddress -PrefixLength 24 | Out-Null
                 }
-                if (!(Get-NetIPAddress -InterfaceIndex $cable.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-                        Where-Object { (Test-TdsCableAddress $_) -and $_.AddressState -ne 'Duplicate' })) {
+                # New static addresses can remain Tentative while duplicate
+                # address detection runs. The next demo command needs a usable address.
+                $timer = [Diagnostics.Stopwatch]::StartNew()
+                do {
+                    $address = Get-NetIPAddress -InterfaceIndex $cable.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+                        Where-Object { Test-TdsCableAddress $_ } | Select-Object -First 1
+                    if ($address -and $address.AddressState -in 'Preferred', 'Duplicate') { break }
+                    Start-Sleep -Milliseconds 250
+                } while ($timer.Elapsed.TotalSeconds -lt 8)
+                if (!$address -or $address.AddressState -ne 'Preferred' -or $address.SkipAsSource) {
                     throw "Windows did not assign $script:TdsCableAddress/24 to the designated adapter."
                 }
                 $state.phase = 'ready'
