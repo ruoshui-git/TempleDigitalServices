@@ -149,6 +149,8 @@ function Get-TdsKioskGuestFiles {
     $paths = @(
         '/etc/NetworkManager/dispatcher.d/90-tds-kiosk',
         '/etc/grub.d/41_tds_maintenance',
+        '/etc/modules-load.d/90-tds-kiosk.conf',
+        '/etc/sysctl.d/90-tds-kiosk.conf',
         '/etc/systemd/logind.conf.d/90-tds-kiosk.conf',
         '/etc/systemd/system/tds-kiosk-hostwatch.service',
         '/etc/systemd/system/tds-kiosk-hostwatch.timer',

@@ -148,11 +148,16 @@ function Assert-TdsKioskGrubHash([string]$Hash) {
 }
 
 function ConvertFrom-TdsSecurePassword([Security.SecureString]$Password) {
+    $message = 'Use 8 to 64 printable ASCII characters for the GRUB password (space through ~).'
+    if ($Password.Length -lt 8 -or $Password.Length -gt 64) { throw $message }
     $pointer = [Runtime.InteropServices.Marshal]::SecureStringToGlobalAllocUnicode($Password)
     $characters = [char[]]::new($Password.Length)
     try {
         [Runtime.InteropServices.Marshal]::Copy($pointer, $characters, 0, $characters.Length)
-        ,([Text.Encoding]::UTF8.GetBytes($characters))
+        foreach ($character in $characters) {
+            if ([int]$character -lt 0x20 -or [int]$character -gt 0x7e) { throw $message }
+        }
+        ,([Text.Encoding]::ASCII.GetBytes($characters))
     } finally {
         [Array]::Clear($characters)
         [Runtime.InteropServices.Marshal]::ZeroFreeGlobalAllocUnicode($pointer)
@@ -160,17 +165,15 @@ function ConvertFrom-TdsSecurePassword([Security.SecureString]$Password) {
 }
 
 function New-TdsKioskGrubHash([Security.SecureString]$Password, [Security.SecureString]$Confirmation) {
-    if (!$Password.Length -or $Password.Length -ne $Confirmation.Length) {
-        throw 'Enter the same nonempty GRUB password twice.'
-    }
     $first = ConvertFrom-TdsSecurePassword $Password
-    $second = ConvertFrom-TdsSecurePassword $Confirmation
+    $second = $null
     try {
+        $second = ConvertFrom-TdsSecurePassword $Confirmation
         $difference = $first.Length -bxor $second.Length
         for ($i = 0; $i -lt [Math]::Min($first.Length, $second.Length); $i++) {
             $difference = $difference -bor ($first[$i] -bxor $second[$i])
         }
-        if ($difference) { throw 'Enter the same nonempty GRUB password twice.' }
+        if ($difference) { throw 'Enter the same GRUB password twice.' }
         $salt = [Security.Cryptography.RandomNumberGenerator]::GetBytes(64)
         $iterations = 100000
         $derived = [Security.Cryptography.Rfc2898DeriveBytes]::Pbkdf2(
@@ -178,7 +181,7 @@ function New-TdsKioskGrubHash([Security.SecureString]$Password, [Security.Secure
         "grub.pbkdf2.sha512.$iterations.$([Convert]::ToHexString($salt)).$([Convert]::ToHexString($derived))"
     } finally {
         [Array]::Clear($first)
-        [Array]::Clear($second)
+        if ($null -ne $second) { [Array]::Clear($second) }
     }
 }
 
@@ -212,6 +215,7 @@ function New-TdsKioskUsbSeed {
     [IO.File]::WriteAllText((Join-Path $payload 'kiosk.conf'), $Settings)
     [IO.File]::WriteAllText((Join-Path $payload 'demo-root.crt'), ($Material.Certificate.TrimEnd() + "`n"))
     [IO.File]::WriteAllText((Join-Path $payload 'servicedesk-public.pem'), ($Material.PublicKey.TrimEnd() + "`n"))
+    [IO.File]::WriteAllText((Join-Path $payload 'grub.key'), ($GrubHash + "`n"))
     Copy-Item -LiteralPath $Veyon -Destination (Join-Path $payload 'veyon.deb')
     if ($Debs.Count) {
         $packageDir = Join-Path $payload 'debs'
@@ -247,7 +251,6 @@ function New-TdsKioskUsbSeed {
     $files = @(
         (ConvertTo-TdsKioskUsbWriteFile "$installRoot/install.py" $installer '0700')
         (ConvertTo-TdsKioskUsbWriteFile "$installRoot/maintenance.hash" $Material.MaintenanceHash '0600')
-        (ConvertTo-TdsKioskUsbWriteFile "$installRoot/grub.key" $GrubHash '0600')
     )
     foreach ($entry in $GuestFiles.GetEnumerator()) {
         if ($entry.Key -cnotmatch '^/(?:etc|usr/local)(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+$') {
@@ -378,7 +381,7 @@ function Copy-TdsKioskUsbPartition($Disk, $Partition, [string]$Label, [string]$S
     Invoke-TdsKioskUsbWithVolumeLocks $Disk {
         param($locks)
         if (!$locks.ContainsKey($volumePath)) { throw 'The format target was not locked.' }
-        # Storage needs its own exclusive access to format the target. Hand off
+        # D-025 permits this handoff. Storage needs exclusive access. Hand off
         # only the dismounted target, by GUID, without forcing the format.
         # Keep every other volume locked until the formatter returns.
         $locks[$volumePath].Dispose()

@@ -252,6 +252,8 @@ def status(settings):
           "Installed key matches the staged key", "Check the installed Veyon public key")
     interface = RUN / "veyon-interface"
     desired = veyon_rules(settings, interface.read_text() if interface.is_file() else "")
+    check(lambda: Path("/proc/sys/net/netfilter/nf_conntrack_tcp_loose").read_text().strip() == "0",
+          "Conntrack TCP loose pickup", "Off", "Check nf_conntrack and the kiosk sysctl drop-in")
     check(lambda: sorted(text for _, text in ufw_rules(VEYON_COMMENT)) == sorted(desired),
           "Veyon firewall", "Scoped to the configured host" if desired else "Closed while the host is unknown",
           "Run tds-kiosk render and check UFW")

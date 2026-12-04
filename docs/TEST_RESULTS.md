@@ -140,6 +140,19 @@ Physical Wi-Fi scan and connection, laptop UEFI and lid behavior, the temple net
 - The installed GRUB prompted for credentials when editing the kiosk entry and accepted the private test GRUB password. Normal boot and maintenance boot reached the kiosk and text login without GRUB authentication. The installed configuration had two unrestricted entries and zero recovery entries. The saved maintenance password fixture did not match the installed hash. An authorized one-boot console ran `sudo tds-kiosk status` and `tds-kiosk logs`. Status printed the kiosk IPv4 and exited zero after hostwatch reconciliation, and logs showed the provisioning and hostwatch messages. Hyper-V switch-profile media still uses its existing GRUB configuration.
 - A temporary internal switch and scoped D-023 rule supported the cable rehearsal. The guest reached the Ubuntu archive over a backup Ethernet NIC standing in for Wi-Fi after three failed cable probes. Disconnecting and reconnecting the cable vNIC left the main cable default absent throughout fallback. The watchdog restored the route after the third simulated positive probe, with the probe result substituted because no live internet sharing was configured. The timer and a hostwatch reconcile produced zero routine journal lines.
 
+### M10 re-review fixes (contract v1.2)
+
+| Gate | Result |
+| --- | --- |
+| Windows `Test-KioskPreparation.ps1 -WithWslSchema` | 42 preparation checks, 52 USB assertions, 37 guest tests and 26 installer tests passed. Both rendered cloud-init seeds and Subiquity’s schema passed. |
+| Windows `Test-KioskUsb.ps1` | 50 standalone assertions passed, including printable ASCII bounds, explicit replacement, preservation on denial and preview, and GRUB hash isolation from cloud-init data. |
+| Source checks | Five PowerShell files parsed. PSScriptAnalyzer reported zero errors, 13 warnings and 39 informational diagnostics. `bash -n infra/kiosk/provision.sh` passed in WSL, and the round-two diff passed `git diff --check`. |
+
+- Installer tests cover serial-only and WWN-only disk configurations, a sole disk without either identifier, path and identity enforcement in the curtin resolver, and verified GRUB payload handling. The boot-time conntrack drop-ins are covered for both seed paths. Guest tests check that status reports loose TCP pickup as off, on, or unavailable.
+- A fresh Windows `-VhdPath` LAN stick installed to a blank disk under Gen2 Secure Boot with 2 GiB static RAM. The virtual NIC stayed disconnected through both first-boot pickers. After the virtual NIC was connected, provisioning used the signed Chromium bundle and the kiosk paired a fictional workstation over trusted `.local` HTTPS. The workstation came online and its pairing was revoked.
+- Pressing `e` on the installed normal GRUB entry prompted for and accepted the replacement private test boot-menu password. The authentication script and generated GRUB configuration were root-only after provisioning. A scan of 23 installed installer files, including two cloud-init logs, found no raw, Base64 or hexadecimal GRUB hash patterns.
+- The staged maintenance hash did not match the saved test password. An authorized one-boot GRUB console applied the matching existing private maintenance fixture to the rehearsal VM. The `tds-maint` login and `sudo tds-kiosk status` then passed. Status exited zero, verified mDNS, HTTPS and Veyon, and reported conntrack TCP loose pickup off. The v1.2 switch path was checked through its rendered seed and guest tests. Physical Wi-Fi, laptop keyboard and firmware behavior, direct cable and an in-place GRUB rotation were outside this rerun.
+
 ## Outstanding acceptance
 
 | Requirement | Owner or release check |
