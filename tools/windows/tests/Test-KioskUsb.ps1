@@ -86,7 +86,7 @@ Assert-Condition ($entries[1].Groups['name'].Value -ceq "Install TDS kiosk - ERA
     $entries[1].Groups['body'].Value -match 'hwe-vmlinuz .*autoinstall tds-kiosk-install' -and
     $entries[1].Groups['body'].Value -match '/casper/hwe-initrd') 'Only the explicit erase entry loads the unattended HWE installer'
 
-$fixture = Join-Path $env:LOCALAPPDATA "TempleDigitalServices/m10/usb-test-$([guid]::NewGuid())"
+$fixture = Join-Path ([IO.Path]::GetTempPath()) "usb-test-$([guid]::NewGuid())"
 $fixturePaths = Get-TdsPaths $fixture
 Initialize-TdsPrivateRoot $fixturePaths
 
@@ -132,10 +132,8 @@ try {
     }
     $settings = New-TdsKioskSettings -Platform hardware -HostLink lan -HostName 'fixture-host'
     $caPath = Join-Path $fixture 'fixture-root.crt'
-    $publicPath = Join-Path $fixture 'fixture-public.pem'
     $privatePath = Join-Path $fixture 'fixture-private.pem'
     $ecc = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
-    $rsa = [Security.Cryptography.RSA]::Create(2048)
     try {
         $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
             'CN=Caddy Local Authority - 2026 ECC Root', $ecc, [Security.Cryptography.HashAlgorithmName]::SHA256)
@@ -144,16 +142,12 @@ try {
         $certificate = $request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1), [DateTimeOffset]::UtcNow.AddDays(1))
         try { [IO.File]::WriteAllText($caPath, $certificate.ExportCertificatePem()) }
         finally { $certificate.Dispose() }
-        [IO.File]::WriteAllText($publicPath, $rsa.ExportRSAPublicKeyPem())
-        [IO.File]::WriteAllText($privatePath, $rsa.ExportRSAPrivateKeyPem())
+        [IO.File]::WriteAllText($privatePath, $ecc.ExportECPrivateKeyPem())
     } finally {
         $ecc.Dispose()
-        $rsa.Dispose()
     }
-    $material = Get-TdsKioskPublicMaterial -CertificatePath $caPath -PublicKeyPath $publicPath -MaintenanceHash $hash
-    Assert-Rejected { Get-TdsKioskPublicMaterial -CertificatePath $caPath -PublicKeyPath $privatePath -MaintenanceHash $hash } `
-        '*public PEM key*' 'Reject a Veyon private key as stick input'
-    Assert-Rejected { Get-TdsKioskPublicMaterial -CertificatePath $caPath -PublicKeyPath $publicPath -MaintenanceHash 'fixture-plaintext' } `
+    $material = Get-TdsKioskPublicMaterial -CertificatePath $caPath -MaintenanceHash $hash
+    Assert-Rejected { Get-TdsKioskPublicMaterial -CertificatePath $caPath -MaintenanceHash 'fixture-plaintext' } `
         '*SHA-512 crypt hash*' 'Reject a plaintext maintenance password as stick input'
 
     $whatIfTarget = Join-Path $fixture 'm10/usb/fixture.vhdx'
@@ -187,9 +181,7 @@ try {
     Assert-Condition ($replacementHash -cne $grubHash -and @(Get-ChildItem -LiteralPath $keyDirectory -Force).Count -eq 1) `
         'Explicit replacement saves a new compatible private key and removes staging'
 
-    $veyon = Join-Path $fixture 'fixture-veyon.deb'
     $deb = Join-Path $fixture 'fixture-network.deb'
-    [IO.File]::WriteAllText($veyon, 'Fixture package')
     [IO.File]::WriteAllText($deb, 'Fixture dependency package')
     $snaps = Join-Path $fixture 'snap-bundle'
     $null = New-Item -ItemType Directory -Path $snaps
@@ -197,7 +189,7 @@ try {
     $assets = Get-TdsKioskUsbAssetLock
     $inputs = @{
         Settings = $settings; Material = $material; GuestFiles = Get-TdsKioskGuestFiles
-        Veyon = $veyon; Debs = @($deb); SnapBundle = $snaps
+        Debs = @($deb); SnapBundle = $snaps
         GrubHash = $grubHash
         MediaManifestSha256 = $assets.ubuntuInstaller.mediaManifestSha256
     }
@@ -215,8 +207,8 @@ try {
     $seedEntries = @(Get-ChildItem -LiteralPath $seed -Recurse -File | ForEach-Object {
         [IO.Path]::GetRelativePath($seed, $_.FullName).Replace('\', '/')
     })
-    $expected = @('meta-data', 'user-data', 'tds/kiosk.conf', 'tds/demo-root.crt', 'tds/servicedesk-public.pem',
-        'tds/grub.key', 'tds/veyon.deb', 'tds/manifest.sha256', 'tds/debs/fixture-network.deb',
+    $expected = @('meta-data', 'user-data', 'tds/kiosk.conf', 'tds/demo-root.crt',
+        'tds/grub.key', 'tds/manifest.sha256', 'tds/debs/fixture-network.deb',
         'tds/snaps/chromium.snap', 'tds/snaps/chromium.assert')
     Assert-Condition ($seedEntries.Count -eq $expected.Count -and !(Compare-Object $expected $seedEntries -CaseSensitive)) `
         'CIDATA stages exactly the contract paths and selected packages'
@@ -237,7 +229,7 @@ try {
         'Only the SHA-512 crypt maintenance hash is staged, with root-only permissions in the live system'
     $text = @($seedEntries | ForEach-Object { [IO.File]::ReadAllText((Join-Path $seed $_)) }) +
         @($cloud.write_files | ForEach-Object { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_.content)) })
-    Assert-Condition (($text -join "`n") -cnotmatch 'BEGIN (?:RSA )?PRIVATE KEY|fixture-plaintext' -and
+    Assert-Condition (($text -join "`n") -cnotmatch 'BEGIN (?:RSA |EC )?PRIVATE KEY|fixture-plaintext' -and
         !$install['user-data'].users.Count) 'CIDATA and its decoded files omit the private key and plaintext credentials'
     $grubKey = Join-Path $seed 'tds/grub.key'
     $fileHash = (Get-FileHash -LiteralPath $grubKey).Hash.ToLowerInvariant()
@@ -255,12 +247,8 @@ try {
     $guestUnit = $cloud.write_files | Where-Object path -eq '/run/tds-kiosk-install/guest/etc/systemd/system/tds-kiosk-provision.service'
     Assert-Condition ($guestProvision.permissions -ceq '0755' -and $guestUnit.permissions -ceq '0644') `
         'Trusted guest executables and units have their installed modes'
-    $installedModule = $cloud.write_files | Where-Object path -ceq '/run/tds-kiosk-install/guest/etc/modules-load.d/90-tds-kiosk.conf'
-    $installedSysctl = $cloud.write_files | Where-Object path -ceq '/run/tds-kiosk-install/guest/etc/sysctl.d/90-tds-kiosk.conf'
-    Assert-Condition ($installedModule.permissions -ceq '0644' -and $installedSysctl.permissions -ceq '0644' -and
-        [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($installedModule.content)).Trim() -ceq 'nf_conntrack' -and
-        [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($installedSysctl.content)).Trim() -ceq
-            'net.netfilter.nf_conntrack_tcp_loose = 0') 'The hardware seed installs the conntrack boot settings'
+    Assert-Condition (!($cloud.write_files.path -match 'veyon|servicedesk-public\.pem|/guest/etc/(modules-load|sysctl)\.d/')) `
+        'The hardware seed omits the retired helper and conntrack overrides'
 
     if ($WithWslSchema) {
         $schema = Get-TdsKioskUsbAssetFile $assets.subiquitySchema $fixture
