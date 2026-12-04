@@ -237,3 +237,12 @@ Reviewer: `codex_ws5` / `gpt-6.2-sol`, task `delegate-task:625acdac-aa6f-4be6-b2
 | M10R2-04 | Medium | Loose conntrack pickup can re-admit a revoked Veyon flow | Accepted. `nf_conntrack_tcp_loose=0` (v1.2 §10.4). |
 | M10R2-05 | Medium | GRUB can't type arbitrary UTF-8; no replace path for the test `grub.key` | Accepted. Printable ASCII 8–64, explicit replace and runbook (v1.2 §10.3). |
 | M10R2-06 | Medium | Runbook order and missing RAM baseline | Accepted. Verify maintenance, GRUB and the LAN fallback before hardening the firmware. IPv4 pin before pairing. 2 GiB tested baseline. |
+
+## M10 final focused review
+
+Reviewer: `codex_ws3` / `gpt-6.2-sol`, task `delegate-task:6e1fbd94-1c36-41d4-9eab-f6968d0b20f1`, at `8a4d181`. Verdict: approve with fixes. M10R2-01 to -05 are fixed (02 per D-025). M10R2-06 was partly fixed, pending M10R3-01. There were no new High or Critical findings, and the D-012 check passed.
+
+| ID | Sev | Finding (short) | Disposition |
+| --- | --- | --- | --- |
+| M10R3-01 | Low | GRUB password rollback restores the script but not the generated menu | Fixed by root in the runbook: regenerate with `update-grub` and `chmod 0600`, then verify the previous password |
+

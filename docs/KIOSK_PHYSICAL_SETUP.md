@@ -59,7 +59,7 @@ To rotate the boot-menu password in place, boot into maintenance and sign in as 
 1. Back up the current authentication script with `sudo install -m 0700 /etc/grub.d/09_tds_auth /root/tds-grub-auth.bak`.
 2. Run `sudo grub-mkpasswd-pbkdf2` on the private maintenance console. Enter the new 8–64 character printable ASCII password twice. Keep the displayed hash private and out of shell history.
 3. Run `sudoedit /etc/grub.d/09_tds_auth`. Replace only the hash on the `password_pbkdf2 tds-grub` line. Then run `sudo update-grub && sudo chmod 0600 /boot/grub/grub.cfg`. If generation fails, restore the backup with `sudo install -m 0700 /root/tds-grub-auth.bak /etc/grub.d/09_tds_auth` and regenerate the menu.
-4. Reboot and try `e` with the new password on the laptop keyboard. If authentication fails, boot the unrestricted maintenance entry and restore the backup. Once the new password works, remove the backup with `sudo rm /root/tds-grub-auth.bak`.
+4. Reboot and try `e` with the new password on the laptop keyboard. If authentication fails, boot the unrestricted maintenance entry and restore the backup with `sudo install -m 0700 /root/tds-grub-auth.bak /etc/grub.d/09_tds_auth`. Then regenerate the menu with `sudo update-grub && sudo chmod 0600 /boot/grub/grub.cfg`, because the generated menu still holds the replacement hash until then. Reboot and check that `e` accepts the previous password. Once a password works, remove the backup with `sudo rm /root/tds-grub-auth.bak`.
 
 Replace `grub.key` and refresh the stick’s CIDATA separately if future installations should use the new password.
 
