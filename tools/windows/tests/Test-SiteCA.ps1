@@ -13,7 +13,7 @@ $script:assertions = 0
 function Assert-True([bool]$Condition, [string]$Description) {
     if (!$Condition) { throw "Failed: $Description" }
     $script:assertions++
-    Write-Host "PASS $Description"
+    Write-Information "PASS $Description" -InformationAction Continue
 }
 
 function Assert-Denied([scriptblock]$Action, [string]$Pattern, [string]$Description) {
@@ -23,6 +23,13 @@ function Assert-Denied([scriptblock]$Action, [string]$Pattern, [string]$Descript
         return
     }
     throw "Expected denial: $Description"
+}
+
+function Get-FixturePassword {
+    $value = [securestring]::new()
+    foreach ($character in [guid]::NewGuid().ToString('N').ToCharArray()) { $value.AppendChar($character) }
+    $value.MakeReadOnly()
+    $value
 }
 
 function New-ChainCertificate($Issuer, $Key, [string]$Name, [switch]$Intermediate) {
@@ -118,6 +125,148 @@ function Test-BackupEncryption([string]$Backup) {
     }
 }
 
+function Test-WindowsStart($LegacyCA) {
+    $starter = Join-Path $scripts 'Start-Demo.ps1'
+    $fixture = $paths.Clone()
+    $fixture.Apps = @('service-desk')
+    $fixture.Project = Join-Path $root 'start-fixture'
+    $infra = Join-Path $fixture.Project 'infra/caddy'
+    $build = Join-Path $fixture.Project 'apps/service-desk/public/build'
+    $null = New-Item -ItemType Directory -Force -Path $infra, $build, $fixture.BinaryDir
+    Copy-Item -LiteralPath (Join-Path $paths.Project 'infra/caddy/service-desk.Caddyfile') -Destination $infra
+    $data = Assert-TdsDataDirectory $fixture 'service-desk' -Initialize
+    foreach ($file in $fixture.FrankenPhp, $fixture.Php, $fixture.Ini, (Join-Path $build 'manifest.json'),
+        (Join-Path $data '.env'), (Join-Path $data 'demo.sqlite'), (Join-Path $data '.demo-seeded')) {
+        Write-TdsAtomicText $file 'fixture'
+    }
+    $site = Get-TdsLocalCA $paths.CA
+    try {
+        $result = & $module {
+            param($starter, $fixture, $site, $legacy, $fixtureModule)
+            function Import-Module {}
+            function Get-TdsPaths([string]$DataRoot) {
+                if ($DataRoot -cne $fixture.Home) { throw 'Unexpected startup root.' }
+                $fixture
+            }
+            function Get-TdsNetwork($Cable, [switch]$LoopbackOnly) {
+                if (!$LoopbackOnly) { $lan }
+            }
+            function Get-TdsHostName { 'example-host.local' }
+            function Get-TdsFirewallPlan {}
+            function Get-TdsChrome { 'fixture.exe' }
+            function Get-CimInstance { @{ FreePhysicalMemory = 6MB } }
+            function Get-NetTCPConnection {}
+            function Invoke-TdsNative {}
+            function Start-TdsServer($Paths, $App, $Config, $Environment) {
+                @{ Environment = $Environment; Config = Get-Content -LiteralPath $Config -Raw }
+            }
+            function Wait-TdsHealth {}
+            function Stop-TdsServers { throw 'The fixture never starts a real server.' }
+            function Write-TdsLauncher { 'fixture' }
+
+            $ast = [Management.Automation.Language.Parser]::ParseFile($starter, [ref]$null, [ref]$null)
+            $start = $fixtureModule.NewBoundScriptBlock($ast.GetScriptBlock())
+            $argsForStart = @{ DataRoot = $fixture.Home; PortBase = 8310; NoOpen = $true }
+            $lan = @([pscustomobject]@{ Kind = 'WiFi'; Address = '10.1.2.3' },
+                [pscustomobject]@{ Kind = 'DefaultSwitch'; Address = '10.1.2.4' })
+            & $start @argsForStart -LoopbackOnly -WhatIf
+            $previewClean = !(Get-TdsItem (Join-Path $fixture.Run 'device-setup'))
+            $named = & $start @argsForStart -KioskHostLink lan
+            $leafPem = [IO.File]::ReadAllText((Join-Path $fixture.Run 'service-desk.crt'))
+            $switch = & $start @argsForStart -KioskHostLink switch
+            $lan[0].Address = '203.0.113.7'
+            $rejection = try { $null = & $start @argsForStart -KioskHostLink lan } catch { $_.Exception.Message }
+            Write-TdsAtomicText $fixture.CA $legacy.ExportCertificatePem()
+            try { $perHost = & $start @argsForStart -LoopbackOnly }
+            finally { Write-TdsAtomicText $fixture.CA $site.ExportCertificatePem() }
+            @{ PreviewClean = $previewClean; Named = $named; LeafPem = $leafPem; Switch = $switch;
+                Rejection = $rejection; PerHost = $perHost }
+        } $starter $fixture $site $LegacyCA $module
+        Assert-True $result.PreviewClean 'Start-Demo WhatIf writes no setup files'
+        $fingerprint = $site.GetCertHashString('SHA256')
+        Assert-True ($result.Named.Environment.TDS_DEVICE_SETUP_URL -ceq 'http://example-host.local:8310/device-setup/' -and
+            $result.Named.Environment.TDS_SITE_CA_SHA256 -ceq $fingerprint -and $result.Named.Config.Contains('import device_setup')) `
+            'Start-Demo passes the LAN setup URL and fingerprint to Service Desk'
+        $leaf = [Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPem($result.LeafPem)
+        try {
+            $hostname = $leaf.Extensions['2.5.29.17']
+            $dns = @($hostname.EnumerateDnsNames())
+            $ips = @($hostname.EnumerateIPAddresses() | ForEach-Object IPAddressToString)
+            Assert-True ($dns.Count -eq 1 -and $dns[0] -ceq 'example-host.local' -and $ips.Count -eq 3 -and
+                !(Compare-Object $ips @('127.0.0.1', '10.1.2.3', '10.1.2.4')) -and
+                ($leaf.NotAfter.ToUniversalTime() - $leaf.NotBefore.ToUniversalTime()).TotalDays -eq 7) `
+                'Start-Demo mints the seven-day Service Desk leaf with the exact bind addresses and LAN name'
+            Test-Chain $leaf $site $null $true 'accepts the Service Desk startup leaf'
+        } finally { $leaf.Dispose() }
+        Assert-True ($result.Switch.Environment.TDS_DEVICE_SETUP_URL -ceq 'http://10.1.2.4:8310/device-setup/') `
+            'Start-Demo advertises the switch address when selected'
+        Assert-True ($result.Rejection -match 'cannot issue.*IP address') `
+            'Start-Demo rejects a listener outside the site CA name constraints'
+        Assert-True ($null -eq $result.PerHost.Environment.TDS_DEVICE_SETUP_URL -and
+            $null -eq $result.PerHost.Environment.TDS_SITE_CA_SHA256 -and !$result.PerHost.Config.Contains('import device_setup')) `
+            'A per-host CA leaves both environment values unset and serves no setup assets'
+    } finally { $site.Dispose() }
+}
+
+function Test-KioskVmPolicy($LegacyCA) {
+    $builder = Join-Path $scripts 'New-KioskVM.ps1'
+    $maintenance = Join-Path $root 'maintenance.key'
+    Write-TdsAtomicText $maintenance 'fixture'
+    $sitePem = [IO.File]::ReadAllText($paths.CA)
+    $result = & $module {
+        param($builder, $fixture, $maintenance, $legacy, $sitePem)
+        function Import-Module {}
+        function Get-TdsChMeetingsFilter {}
+        function Assert-TdsKioskMemory {}
+        function Get-TdsManagedKioskVM {}
+        function Get-VMSwitch {}
+        function Get-TdsKioskHostAddress { '10.1.2.4' }
+        function Assert-TdsFirewallAdministrator {}
+        function New-TdsKioskUserData { throw 'Reached VM seed staging.' }
+        $buildArgs = @{ DataRoot = $fixture.Home; MaintenanceHashFile = $maintenance; Confirm = $false }
+        $site = & {
+            try { & $builder @buildArgs } catch { $_.Exception.Message }
+        } 3>&1
+        Write-TdsAtomicText $fixture.CA $legacy.ExportCertificatePem()
+        try {
+            $messages = @(& {
+                try { & $builder @buildArgs } catch { $_.Exception.Message }
+            } 3>&1)
+        } finally { Write-TdsAtomicText $fixture.CA $sitePem }
+        @{ Site = $site; Legacy = $messages }
+    } $builder $paths $maintenance $LegacyCA $sitePem
+    Assert-True ($result.Site -ceq 'Reached VM seed staging.') 'The VM builder accepts the site CA without a per-host warning'
+    Assert-True ($result.Legacy.Count -eq 2 -and $result.Legacy[0].Message -match 'trust the per-host CA' -and
+        $result.Legacy[1] -ceq 'Reached VM seed staging.') 'The VM builder warns about a per-host CA and continues to seed staging'
+}
+
+function Test-ExpiredSiteReplacement($Certificate, $Store) {
+    $key = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+    try {
+        $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new($Certificate.SubjectName, $key, 'SHA256')
+        foreach ($extension in $Certificate.Extensions) { $request.CertificateExtensions.Add($extension) }
+        $end = [DateTimeOffset]::UtcNow.AddDays(-1)
+        $expired = $request.CreateSelfSigned($end.AddYears(-10), $end)
+        try {
+            $expiredBackup = Join-Path $root 'expired.pfx'
+            Export-TdsSiteBackup $expired $expiredBackup $password $password
+            Assert-Denied { Read-TdsSiteBackup $expiredBackup $password } 'not currently valid' 'Import refuses an expired backup'
+            Write-TdsAtomicText $paths.CA $expired.ExportCertificatePem()
+            Write-TdsAtomicText (Join-Path (Split-Path -Parent $paths.CA) 'root.key') $key.ExportPkcs8PrivateKeyPem()
+            $rejected = & $module {
+                param($fixture, $newRoot, $mockStore)
+                function Open-TdsCurrentUserRoot { return ,$mockStore }
+                try { Install-TdsSiteCA $fixture $newRoot } catch { $_.Exception.Message }
+                Install-TdsSiteCA $fixture $newRoot -ReplaceSiteCA
+            } $paths $Certificate $Store
+            Assert-True ($rejected -match 'different site CA.*-ReplaceSiteCA') 'An expired installed site CA still requires explicit replacement'
+            $installed = Get-TdsLocalCA $paths.CA
+            try { Assert-True ($installed.Thumbprint -ceq $Certificate.Thumbprint) 'An expired installed site CA can be rotated explicitly' }
+            finally { $installed.Dispose() }
+        } finally { $expired.Dispose() }
+    } finally { $key.Dispose() }
+}
+
 function Test-WindowsInstall($Ca, [string]$Backup) {
     $installer = Join-Path $scripts 'Install-Runtime.ps1'
     $replaceBackup = Join-Path $root 'replacement.pfx'
@@ -141,10 +290,6 @@ function Test-WindowsInstall($Ca, [string]$Backup) {
             $vhd = Join-Path $root 'm10/usb/fixture.vhdx'
             $usb = { & $usbBuilder -DataRoot $root -VhdPath $vhd -HostName fixture-host -Confirm:$false }
             Assert-Denied $usb 'requires a site CA.*New-SiteCA.ps1.*Install-Runtime.ps1' 'USB creation rejects the per-host CA before staging media'
-            $previewRoot = Join-Path $root 'preview'
-            & $installer -DataRoot $previewRoot -SiteCA $Backup -WhatIf
-            Assert-True (!(Get-TdsItem $previewRoot)) 'Install-Runtime WhatIf skips prompting, installing and trusting the site CA'
-            Assert-Denied { & $installer -DataRoot $root -ReplaceSiteCA -WhatIf } 'requires -SiteCA' 'Install-Runtime rejects replacement without a site backup'
             $intermediate = Join-Path $authorityDir 'intermediate.crt'
             $cached = Join-Path $paths.Caddy 'certificates/local/old.crt'
             Write-TdsAtomicText $intermediate 'fixture old intermediate'
@@ -172,7 +317,7 @@ function Test-WindowsInstall($Ca, [string]$Backup) {
             $store | Add-Member ScriptMethod Remove { param($Cert) $this.Entries.Remove($Cert); $this.Removed++ }
             $store | Add-Member ScriptMethod Dispose {}
             $stages = & $module {
-                param($installer, $backup, $replaceBackup, $root, $secure, $store, $paths, $intermediate, $cached)
+                param($installer, $backup, $replaceBackup, $root, $secure, $incorrect, $store, $paths, $intermediate, $cached)
                 function Import-Module {}
                 function Open-TdsCurrentUserRoot { return ,$store }
                 function Get-TdsChrome { 'fixture.exe' }
@@ -186,10 +331,21 @@ function Test-WindowsInstall($Ca, [string]$Backup) {
                         '-C' { 'fixture' }
                     }
                 }
-                function Read-Host { ConvertTo-SecureString ([guid]::NewGuid().ToString()) -AsPlainText -Force }
+                $previewRoot = Join-Path $root 'preview'
+                function Read-Host { throw 'The installer preview must skip the password prompt.' }
+                & $installer -DataRoot $previewRoot -SiteCA $backup -WhatIf
+                (!(Get-TdsItem $previewRoot) -and $store.Added -eq 0)
+                try { & $installer -DataRoot $root -ReplaceSiteCA -WhatIf } catch { $_.Exception.Message }
+                function Read-Host($Prompt, [switch]$AsSecureString) {
+                    if (!$Prompt -or !$AsSecureString) { throw 'The installer must hide the password prompt.' }
+                    $incorrect.Copy()
+                }
                 try { & $installer -DataRoot $root -SiteCA $backup } catch { $_.Exception.Message }
                 $store.Added
-                function Read-Host { $secure.Copy() }
+                function Read-Host($Prompt, [switch]$AsSecureString) {
+                    if (!$Prompt -or !$AsSecureString) { throw 'The installer must hide the password prompt.' }
+                    $secure.Copy()
+                }
                 $oldFingerprint = (Get-FileHash -LiteralPath $paths.CA).Hash
                 $store.FailAdd = $true
                 try { & $installer -DataRoot $root -SiteCA $backup } catch { $_.Exception.Message }
@@ -211,25 +367,32 @@ function Test-WindowsInstall($Ca, [string]$Backup) {
                 $null = & $installer -DataRoot $root -SiteCA $replaceBackup -ReplaceSiteCA
                 $installed = Get-TdsLocalCA $paths.CA
                 try { $installed.Thumbprint } finally { $installed.Dispose() }
-            } $installer $Backup $replaceBackup $root $password $store $paths $intermediate $cached
+            } $installer $Backup $replaceBackup $root $password $wrong $store $paths $intermediate $cached
 
-            Assert-True ($stages[0] -match 'Check the password' -and $stages[1] -eq 0) 'Install-Runtime rejects the wrong backup password before trusting a key'
-            Assert-True ($stages[2] -match 'Fixture trust store failure' -and $stages[3]) 'A failed Windows trust update restores the old root, intermediate and cached leaves'
-            Assert-True ($stages[4] -eq 1 -and $stages[5] -eq 1 -and $stages[6] -ceq $Ca.Thumbprint) 'Install-Runtime imports and trusts a site CA and removes the exact old per-host CA'
-            Assert-True ($stages[7] -eq 1 -and $stages[8]) 'Install-Runtime re-import of the same CA preserves files and does not call store Add again'
-            Assert-True ($stages[9] -match 'different site CA.*-ReplaceSiteCA' -and $stages[10]) 'Install-Runtime guards a different site CA and preserves the root on an ordinary install'
-            Assert-True ($stages[11] -ceq $replacement.Thumbprint -and $store.Removed -eq 1 -and
+            Assert-True $stages[0] 'Install-Runtime WhatIf skips prompting, installing and trusting the site CA'
+            Assert-True ($stages[1] -match 'requires -SiteCA') 'Install-Runtime rejects replacement without a site backup'
+            Assert-True ($stages[2] -match 'Check the password' -and $stages[3] -eq 0) 'Install-Runtime rejects the wrong backup password before trusting a key'
+            Assert-True ($stages[4] -match 'Fixture trust store failure' -and $stages[5]) 'A failed Windows trust update restores the old root, intermediate and cached leaves'
+            Assert-True ($stages[6] -eq 1 -and $stages[7] -eq 1 -and $stages[8] -ceq $Ca.Thumbprint) 'Install-Runtime imports and trusts a site CA and removes the exact old per-host CA'
+            Assert-True ($stages[9] -eq 1 -and $stages[10]) 'Install-Runtime re-import of the same CA preserves files and does not call store Add again'
+            Assert-True ($stages[11] -match 'different site CA.*-ReplaceSiteCA' -and $stages[12]) 'Install-Runtime guards a different site CA and preserves the root on an ordinary install'
+            Assert-True ($stages[13] -ceq $replacement.Thumbprint -and $store.Removed -eq 1 -and
                 $store.Entries.Contains($Ca) -and $store.Entries.Contains($replacement) -and
                 $store.Entries.Contains($unrelated) -and !$store.Entries.Contains($old)) `
                 'Explicit site replacement preserves site trust and unrelated per-host trust with the same subject'
             Assert-True (!(Get-TdsItem $intermediate) -and !(Get-TdsItem $cached)) 'Import invalidates the previous intermediate and its cached leaves'
+            Assert-Denied $usb 'elevated PowerShell|Cannot find path.*maintenance\.key' `
+                'USB creation accepts the installed site CA and reaches the next media preflight guard'
+            Test-WindowsStart $old
+            Test-KioskVmPolicy $old
+            Test-ExpiredSiteReplacement $replacement $store
         } finally { $old.Dispose(); $unrelated.Dispose() }
     } finally { $replacement.Dispose() }
 }
 
-function Test-SetupListeners($Fixture, [string]$Config, [switch]$Cable) {
+function Test-SetupListener($Fixture, [string]$Config, [string]$Fingerprint, [string]$Executable, [switch]$Cable) {
     $start = @{
-        FilePath = $FrankenPhp
+        FilePath = $Executable
         ArgumentList = @('run', '--config', ('"{0}"' -f $Config), '--adapter', 'caddyfile')
         WorkingDirectory = $root
         WindowStyle = 'Hidden'
@@ -240,14 +403,14 @@ function Test-SetupListeners($Fixture, [string]$Config, [switch]$Cable) {
     try {
         $ready = $false
         for ($attempt = 0; $attempt -lt 40 -and !$server.HasExited; $attempt++) {
-            $null = curl.exe -q --silent --noproxy '*' --connect-timeout 1 'http://127.0.0.1:8310/up'
+            $null = curl.exe -q --silent --noproxy '*' --max-time 1 'http://127.0.0.1:8310/up'
             if ($LASTEXITCODE -eq 0) { $ready = $true; break }
             Start-Sleep -Milliseconds 250
         }
         if (!$ready) { throw (Get-Content -LiteralPath $start.RedirectStandardError -Raw) }
         $headers = Join-Path $root 'headers.txt'
         $body = Join-Path $root 'response.bin'
-        $common = @('-q', '--silent', '--show-error', '--noproxy', '*', '--ssl-revoke-best-effort', '--cacert', $Fixture.CA,
+        $common = @('-q', '--silent', '--show-error', '--noproxy', '*', '--max-time', '5', '--ssl-revoke-best-effort', '--cacert', $Fixture.CA,
             '--resolve', 'fixture-host.local:8310:127.0.0.1', '--resolve', 'fixture-host.local:8311:127.0.0.1',
             '--dump-header', $headers, '--output', $body, '--write-out', '%{http_code}')
         if ($Cable) {
@@ -266,11 +429,11 @@ function Test-SetupListeners($Fixture, [string]$Config, [switch]$Cable) {
                 $responseHeaders = Get-Content -LiteralPath $headers -Raw
                 $valid = $LASTEXITCODE -eq 0 -and $status -eq '200' -and
                     $responseHeaders -match '(?im)^cache-control: no-store\s*$' -and
-                    $responseHeaders -match "(?im)^content-type: $expectedType"
+                    $responseHeaders -match "(?im)^content-type: $([regex]::Escape($expectedType))(?:;[^\r\n]*)?\s*$"
                 if (!$valid) { throw "Unexpected response for GET $origin$route. $status $responseHeaders" }
                 Assert-True $valid "GET $origin$route returns the exact asset type with no-store"
                 if ($route -eq '/device-setup/site-ca.crt') {
-                    Assert-True ((Get-FileHash -LiteralPath $body).Hash -ceq $fixtureFingerprint) "DER response at $origin matches the site CA fingerprint"
+                    Assert-True ((Get-FileHash -LiteralPath $body).Hash -ceq $Fingerprint) "DER response at $origin matches the site CA fingerprint"
                 }
                 $status = curl.exe @common --head "$origin$route"
                 Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '200') "HEAD $origin$route is allowed"
@@ -292,6 +455,8 @@ function Test-SetupListeners($Fixture, [string]$Config, [switch]$Cable) {
         }
         $status = curl.exe @common -X POST 'https://127.0.0.1:8311/device-setup/site-ca.crt'
         Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '404') 'HTTPS denies a setup POST'
+        $status = curl.exe @common -X POST 'http://127.0.0.1:8310/device-setup/site-ca.crt'
+        Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '301') 'HTTP redirects a setup POST without disclosing assets'
         $status = curl.exe @common 'https://127.0.0.1:8312/device-setup/site-ca.crt'
         Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '404') 'The mock form listener never exposes setup'
     } finally {
@@ -300,7 +465,7 @@ function Test-SetupListeners($Fixture, [string]$Config, [switch]$Cable) {
     }
 }
 
-function Test-DeviceSetup {
+function Test-DeviceSetup([string]$Executable) {
     $authority = Get-TdsLocalCA $paths.CA
     try {
         $fixtureFingerprint = $authority.GetCertHashString('SHA256')
@@ -314,16 +479,32 @@ function Test-DeviceSetup {
             $profile.SelectSingleNode('//array/dict/string[1]').InnerText -ceq 'com.apple.security.root' -and
             $profile.SelectSingleNode('//data').InnerText -ceq [Convert]::ToBase64String($authority.RawData)
         Assert-True $validProfile 'The unsigned Apple profile contains one stable root payload with the public DER'
+        $uuids = @($profile.SelectNodes('//key[.="PayloadUUID"]/following-sibling::string[1]') | ForEach-Object InnerText)
+        Assert-True ($uuids.Count -eq 2 -and $uuids[0] -cne $uuids[1] -and
+            @($uuids -cnotmatch '^[0-9A-F]{8}-[0-9A-F]{4}-8[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}$').Count -eq 0 -and
+            $uuids[0].StartsWith($fixtureFingerprint.Substring(0, 8)) -and
+            $uuids[1].StartsWith($fixtureFingerprint.Substring(32, 8))) 'Profile and payload UUIDs derive from the public SHA-256 fingerprint'
         $html = Get-Content -LiteralPath (Join-Path $setup 'index.html') -Raw
         Assert-True ($html -match '添加设备' -and $html -match 'Add a device' -and $html -match 'https://127.0.0.1:8311/kiosk' -and
             $html -match 'site-ca\.crt' -and $html -match 'site-ca\.mobileconfig') 'The private setup page is bilingual and links both formats and the kiosk'
+        $fileNames = @(Get-ChildItem -LiteralPath $setup -Force -Name)
+        $der = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $setup 'site-ca.crt'))
+        try {
+            Assert-True ($fileNames.Count -eq 3 -and !(Compare-Object $fileNames @('index.html', 'site-ca.crt', 'site-ca.mobileconfig')) -and
+                !$der.HasPrivateKey -and $der.GetCertHashString('SHA256') -ceq $fixtureFingerprint -and
+                $html.Contains(($fixtureFingerprint -creplace '(..)(?!$)', '$1 ')) -and $html -cnotmatch 'PRIVATE KEY') `
+                'Device setup publishes exactly three public assets and the root fingerprint'
+        } finally { $der.Dispose() }
         $net = @(@{ Kind = 'WiFi'; Address = '10.1.2.3' }, @{ Kind = 'DefaultSwitch'; Address = '10.1.2.4' })
         Assert-True ((Get-TdsDeviceSetupHost $net 'lan' 'sample.local') -ceq 'sample.local' -and
             (Get-TdsDeviceSetupHost $net 'switch' 'sample.local') -ceq '10.1.2.4' -and
             (Get-TdsDeviceSetupHost $net 'cable' 'sample.local') -ceq 'sample.local' -and
             (Get-TdsDeviceSetupHost @() '' '') -ceq '127.0.0.1') 'Setup link chooses the LAN name, switch address or loopback without advertising the cable'
     } finally { $authority.Dispose() }
-    if (!$FrankenPhp) { return }
+    if (!$Executable) { return }
+    if (Get-NetTCPConnection -State Listen -LocalPort 8310, 8311, 8312 -ErrorAction SilentlyContinue) {
+        throw 'The site CA route test requires free loopback ports 8310–8312.'
+    }
     $fixture = $paths.Clone()
     $fixture.Project = Join-Path $root 'caddy-fixture'
     $infra = Join-Path $fixture.Project 'infra/caddy'
@@ -332,14 +513,23 @@ function Test-DeviceSetup {
     Copy-Item -LiteralPath (Join-Path $paths.Project 'infra/caddy/service-desk.Caddyfile') -Destination $infra
     Write-TdsAtomicText (Join-Path $public 'index.php') '<?php http_response_code(404); echo "fixture";'
     $ports = (Get-TdsPorts 8310 @('service-desk'))['service-desk']
+    $internalConfig = New-TdsCaddyfile $fixture 'service-desk' $ports @('127.0.0.1')
+    $null = Invoke-TdsNative $Executable @('validate', '--config', $internalConfig, '--adapter', 'caddyfile') 2>&1
+    $rootCA = Get-TdsLocalCA $paths.CA
+    $intermediateCA = [Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPem(
+        [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $paths.CA) 'intermediate.crt')))
+    try {
+        Assert-True ($rootCA.GetCertHashString('SHA256') -ceq $fixtureFingerprint) 'Caddy provisions its intermediate without rotating the imported root'
+        Test-Chain $intermediateCA $rootCA $null $true 'accepts the Caddy-provisioned intermediate under the site CA'
+    } finally { $intermediateCA.Dispose(); $rootCA.Dispose() }
     $name = 'fixture-host.local'
     $pem = New-TdsServiceDeskCertificate $paths @('127.0.0.1') $name
     $config = New-TdsCaddyfile $fixture 'service-desk' $ports @('127.0.0.1') -HostName $name -Certificate $pem -DeviceSetupRoot $setup
-    Test-SetupListeners $fixture $config
+    Test-SetupListener $fixture $config $fixtureFingerprint $Executable
     # Exercise the same matcher on loopback without changing any adapter or binding to a LAN address.
     $rendered = (Get-Content -LiteralPath $config -Raw) -replace '(?m)(import device_setup "[^"]+" )[^\r\n]+', '${1}127.0.0.1'
     Write-TdsAtomicText $config $rendered
-    Test-SetupListeners $fixture $config -Cable
+    Test-SetupListener $fixture $config $fixtureFingerprint $Executable -Cable
 }
 
 try {
@@ -352,26 +542,38 @@ try {
         Assert-TdsSiteCA $ca
         $backup = Join-Path $root 'site.pfx'
         $newCA = Join-Path $scripts 'New-SiteCA.ps1'
-        $password = ConvertTo-SecureString ([guid]::NewGuid().ToString()) -AsPlainText -Force
-        $wrong = ConvertTo-SecureString ([guid]::NewGuid().ToString()) -AsPlainText -Force
+        $password = Get-FixturePassword
+        $wrong = Get-FixturePassword
         try {
             Assert-Denied { & $newCA -BackupPath (Join-Path $paths.Project 'fixture.pfx') -WhatIf } 'outside the repository' 'New-SiteCA refuses a path in the repository'
             & $newCA -BackupPath $backup -WhatIf
             Assert-True (!(Get-TdsItem $backup)) 'New-SiteCA WhatIf writes nothing'
+            $short = [securestring]::new()
+            try {
+                Assert-Denied { Export-TdsSiteBackup $ca $backup $short $short } 'at least 12 characters' 'Backup creation rejects a short password'
+            } finally { $short.Dispose() }
             Assert-Denied { Export-TdsSiteBackup $ca $backup $password $wrong } 'do not match' 'Backup requires matching hidden passwords'
+            $prompts = [pscustomobject]@{ Count = 0 }
             & {
-                function Read-Host { $password.Copy() }
+                function Read-Host($Prompt, [switch]$AsSecureString) {
+                    if (!$Prompt -or !$AsSecureString) { throw 'Backup creation must hide each password prompt.' }
+                    $prompts.Count++
+                    $password.Copy()
+                }
                 & $newCA -BackupPath $backup
             }
+            Assert-True ($prompts.Count -eq 2) 'Backup creation prompts twice with hidden input'
             Assert-Denied { & $newCA -BackupPath $backup -WhatIf } 'already exists' 'New-SiteCA refuses an existing backup'
             Test-BackupEncryption $backup
             $installedCA = Read-TdsSiteBackup $backup $password
             try {
                 Assert-True $installedCA.HasPrivateKey 'Protected backup contains the matching site key'
+                Assert-True ($installedCA.NotAfter.ToUniversalTime() -eq $installedCA.NotBefore.ToUniversalTime().AddYears(10)) `
+                    'The site CA validity is ten years'
                 Test-WindowsInstall $installedCA $backup
                 Assert-Denied { New-TdsServiceDeskCertificate $paths @('127.0.0.1') 'example.com' } 'cannot issue.*DNS' 'SAN preflight rejects a public DNS name'
                 Assert-Denied { New-TdsServiceDeskCertificate $paths @('203.0.113.7') 'sample.local' } 'cannot issue.*IP' 'SAN preflight rejects a public address'
-                Test-DeviceSetup
+                Test-DeviceSetup $FrankenPhp
             } finally { $installedCA.Dispose() }
         } finally { $wrong.Dispose(); $password.Dispose() }
         $intermediatePublic = New-ChainCertificate $ca $intermediateKey 'TDS Test Intermediate' -Intermediate
@@ -416,4 +618,4 @@ try {
         Remove-Item -LiteralPath $root -Force -Recurse
     }
 }
-Write-Host "$script:assertions site CA assertions passed."
+Write-Information "$script:assertions site CA assertions passed." -InformationAction Continue

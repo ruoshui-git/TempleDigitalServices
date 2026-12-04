@@ -283,9 +283,13 @@ function Write-TdsDeviceSetup($Paths, $Certificate, [string]$KioskUrl) {
 </main>
 </html>
 "@
-    # Format the two halves of the SHA-256 fingerprint as distinct, stable UUIDs.
-    $profileUuid = [guid]::ParseExact($fingerprint.Substring(0, 32), 'N').ToString().ToUpperInvariant()
-    $payloadUuid = [guid]::ParseExact($fingerprint.Substring(32, 32), 'N').ToString().ToUpperInvariant()
+    # Format each half of the fingerprint as a UUID with version 8 and the RFC variant.
+    $profileUuid, $payloadUuid = foreach ($offset in 0, 32) {
+        $half = $fingerprint.Substring($offset, 32)
+        $variant = ([Convert]::ToInt32($half.Substring(16, 1), 16) -band 3) -bor 8
+        $uuid = $half.Substring(0, 12) + '8' + $half.Substring(13, 3) + $variant.ToString('X') + $half.Substring(17)
+        [guid]::ParseExact($uuid, 'N').ToString().ToUpperInvariant()
+    }
     $der = $Certificate.RawData
     $encoded = [Convert]::ToBase64String($der)
     $derPath = Join-Path $root 'site-ca.crt'

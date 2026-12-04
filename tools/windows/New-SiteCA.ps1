@@ -23,4 +23,4 @@ try {
         finally { $certificate.Dispose() }
     } finally { $confirmation.Dispose() }
 } finally { $password.Dispose() }
-Write-Host "Site CA backup created at $path. Keep it offline."
+Write-Information "Site CA backup created at $path. Keep it offline." -InformationAction Continue
