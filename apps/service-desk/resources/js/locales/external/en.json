@@ -5,7 +5,6 @@
     "key": "Application key",
     "nameZh": "Chinese name",
     "nameEn": "English name",
-    "displayMode": "Display mode",
     "availability": "Availability",
     "note": "Note",
     "url": "Form URL",
@@ -28,15 +27,9 @@
     },
     "markCompleted": "Mark mock form completed",
     "completed": "Mock form completion recorded.",
-    "veyon": "Veyon assistance",
-    "veyonHelp": "If the visitor kiosk navigates away from Service Desk, select the kiosk in Veyon Master and run the following action.",
     "status": {
         "active": "Active",
         "blocked": "Blocked"
-    },
-    "mode": {
-        "iframe": "Embedded form",
-        "top_level": "Full-page form"
     },
     "visitorReturnRequested": "You’ve requested to return to Service Desk. Please wait."
 }

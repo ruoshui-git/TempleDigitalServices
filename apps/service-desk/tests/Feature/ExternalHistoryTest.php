@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\StaffRole;
+use App\Models\ServiceSession;
 use App\Models\User;
 use App\ServiceDesk\Devices;
 use Illuminate\Support\Facades\DB;
@@ -11,6 +12,7 @@ use Inertia\Testing\AssertableInertia as Assert;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Integration\FileBackedSqliteTestCase;
 
+// @mago-expect lint:too-many-methods
 final class ExternalHistoryTest extends FileBackedSqliteTestCase
 {
     private const string ROOT = 'https://localhost';
@@ -33,6 +35,7 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
             ->postJson($path . '/screen', self::presentation('mock-form'))
             ->assertOk()
             ->assertJsonPath('kiosk.screen.payload.phase', 'ready')
+            ->assertJsonPath('kiosk.screen.payload.mode', 'iframe')
             ->assertJsonMissingPath('kiosk.screen.payload.url')
             ->json('kiosk.screen');
         $screen = $initial['screen_id'];
@@ -71,6 +74,8 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
             ->assertOk()
             ->assertHeader('Cache-Control', 'no-store, private')
             ->assertJsonPath('result', 'launch')
+            ->assertJsonPath('mode', 'iframe')
+            ->assertJsonPath('state.screen.payload.mode', 'iframe')
             ->assertJsonPath('url', self::MOCK_ORIGIN . '/mock-form')
             ->assertJsonPath('state.revision', 3)
             ->assertJsonMissingPath('state.screen.launch_consumed_at');
@@ -142,6 +147,71 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
         self::assertDatabaseHas('audit_events', ['action' => 'external.completed', 'reason' => 'admin_intervention']);
     }
 
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function test_legacy_screens_use_iframe_state_and_never_reveal_a_launch_url(bool $consumed): void
+    {
+        $this->actingAs(User::factory()->create(['role' => StaffRole::Admin]));
+        $session = $this->start(self::STATION, pair: true);
+        $path = self::ROOT . '/console/sessions/' . $session;
+        $this->installMock();
+        $app = DB::table('external_apps')->where('key', 'mock-form');
+        $app->update(['mode' => 'top_level']);
+        $this
+            ->postJson($path . '/screen', self::presentation('mock-form'))
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED');
+        $app->update(['mode' => 'iframe', 'status' => 'blocked']);
+        $this
+            ->postJson($path . '/screen', self::presentation('mock-form'))
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED');
+
+        $settings = self::ROOT . '/console/external-apps/mock-form';
+        $this->patchJson($settings, ['status' => 'active'])->assertStatus(303);
+        $screen = $this
+            ->postJson($path . '/screen', self::presentation('mock-form'))
+            ->assertOk()
+            ->json('kiosk.screen.screen_id');
+
+        // Simulate a persisted screen from before the data migration for an app that has since been reactivated.
+        $saved = ServiceSession::query()->where('public_id', $session)->firstOrFail();
+        $snapshot = $saved->screen;
+        $snapshot->payload->mode = 'top_level';
+        $snapshot->launch_consumed_at = $consumed ? '2026-12-03 00:00:00' : null;
+        $saved->screen = $snapshot;
+        $saved->save();
+
+        $kiosk = self::ROOT . '/kiosk/screens/' . $screen;
+        $this->withCredentials();
+        $phase = $consumed ? 'return_pending' : 'ready';
+        $this
+            ->getJson(self::ROOT . '/kiosk/state')
+            ->assertOk()
+            ->assertJsonPath('screen.payload.mode', 'iframe')
+            ->assertJsonPath('screen.payload.phase', $phase)
+            ->assertJsonMissingPath('screen.payload.url');
+        $this
+            ->getJson($path . '/state')
+            ->assertOk()
+            ->assertJsonPath('kiosk.screen.payload.mode', 'iframe')
+            ->assertJsonPath('kiosk.screen.payload.phase', $phase);
+        $launch = $this->postJson($kiosk . '/external-launch', ['expected_revision' => 2])->assertJsonMissingPath(
+            'url',
+        );
+        if ($consumed) {
+            $launch->assertOk()->assertJsonPath('result', 'return_pending');
+        } else {
+            $launch->assertConflict()->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED');
+        }
+        $this
+            ->postJson($kiosk . '/external-return-request', ['expected_revision' => 2])
+            ->assertOk()
+            ->assertJsonPath('screen.payload.mode', 'iframe')
+            ->assertJsonPath('screen.payload.return_requested', true);
+        self::assertDatabaseMissing('session_events', ['type' => 'external.launched']);
+    }
+
     public function test_external_settings_and_live_launch_enforce_independent_allowlists_and_never_store_the_live_address(): void
     {
         $path = self::ROOT . '/console/external-apps';
@@ -151,7 +221,7 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
             'names' => ['zh' => '示例', 'en' => 'Sample'],
             'url' => self::MOCK_ORIGIN . ':443/sample',
             'origin' => self::MOCK_ORIGIN,
-            'mode' => 'top_level',
+            'mode' => 'iframe',
             'status' => 'active',
             'note' => null,
         ];
@@ -169,6 +239,10 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
         $this->patchJson($path . '/mock-form', ['status' => 'blocked'])->assertForbidden();
 
         $this->actingAs(User::factory()->create(['role' => StaffRole::Admin]));
+        $this
+            ->postJson($path, [...$create, 'mode' => 'top_level'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('mode');
         foreach ([
             ['origin' => 'https://other.example.test'],
             ['url' => 'https://user@mock.example.test/sample'],
@@ -191,6 +265,10 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
         $this->postJson($path, $create)->assertStatus(303)->assertRedirect(route('desk.external.index'));
         $this->postJson($path, $create)->assertUnprocessable()->assertJsonValidationErrors('key');
         $this
+            ->patchJson($path . '/sample-app', ['mode' => 'top_level'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('mode');
+        $this
             ->patchJson($path . '/sample-app', ['url' => 'https://other.example.test/sample'])
             ->assertConflict()
             ->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED');
@@ -198,6 +276,7 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
         $appId = DB::table('external_apps')->where('key', 'sample-app')->value('public_id');
         self::assertTrue(Str::isUlid($appId));
         $this->patchJson($path . '/sample-app', [
+            'mode' => 'iframe',
             'status' => 'blocked',
             'note' => 'Fictional private configuration note',
         ])->assertStatus(303);
@@ -215,7 +294,7 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
         $live = $path . '/chmeetings-test';
         $this->patchJson($live, ['status' => 'active'])->assertConflict();
         $this->patchJson($live, ['url' => $create['url']])->assertConflict();
-        $this->patchJson($live, ['mode' => 'top_level'])->assertConflict();
+        $this->patchJson($live, ['mode' => 'top_level'])->assertUnprocessable()->assertJsonValidationErrors('mode');
         $fixedOrigin = 'https://app.chmeetings.com';
         // These deliberately fictional path segments only exercise URL parsing in PHP.
         $fixturePath = '/TDS_FIXTURE_NOT_A_TENANT/forms/TDS_FIXTURE_NOT_A_FORM';
@@ -234,6 +313,7 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
                     ->where('apps.0.key', 'chmeetings-test')
                     ->where('apps.0.url', null)
                     ->where('apps.0.origin', null)
+                    ->where('apps.0.mode', 'iframe')
                     ->where('apps.0.view_only', true),
             );
         self::assertDatabaseHas('external_apps', ['key' => 'chmeetings-test', 'url' => null, 'origin' => null]);

@@ -18,7 +18,6 @@ const page = usePage();
 const form = useForm({
     key: props.app?.key ?? '',
     names: { zh: props.app?.names.zh ?? '', en: props.app?.names.en ?? '' },
-    mode: props.app?.mode ?? 'iframe',
     status: props.app?.status ?? 'blocked',
     note: props.app?.note ?? '',
     url: props.app?.url ?? '',
@@ -41,7 +40,6 @@ const title = computed(() =>
 function save() {
     const base = {
         names: form.names,
-        mode: form.mode,
         status: form.status,
         note: form.note.trim() || null,
     };
@@ -59,6 +57,7 @@ function save() {
     } else {
         const data: ExternalAppCreate = {
             ...base,
+            mode: 'iframe',
             key: form.key,
             url: form.url,
             origin: form.origin,
@@ -116,25 +115,6 @@ function save() {
                     required
                 />
                 <InputError :message="form.errors['names.en']" />
-            </div>
-            <div class="space-y-1">
-                <Label for="external-mode">{{
-                    t('external.displayMode')
-                }}</Label>
-                <select
-                    id="external-mode"
-                    v-model="form.mode"
-                    :class="selectClass"
-                    :disabled="live"
-                >
-                    <option value="iframe">
-                        {{ t('external.mode.iframe') }}
-                    </option>
-                    <option v-if="!live" value="top_level">
-                        {{ t('external.mode.top_level') }}
-                    </option>
-                </select>
-                <InputError :message="form.errors.mode" />
             </div>
             <div class="space-y-1">
                 <Label for="external-status">{{

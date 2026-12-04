@@ -408,9 +408,7 @@ async function externalAction(action: 'launch' | 'return-request') {
         etag = null;
         poll.restart();
         if ('result' in result && result.result === 'launch') {
-            if (result.mode === 'top_level')
-                window.location.replace(result.url);
-            else iframeUrl.value = result.url;
+            iframeUrl.value = result.url;
         }
     } catch (error) {
         if (version === epoch) handleWriteError(error);

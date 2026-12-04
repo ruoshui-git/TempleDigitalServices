@@ -386,7 +386,10 @@ test("guides registration, review, signing and historical downloads in separate 
 
     await acknowledge(first.pages);
     await expect(heading(kiosk, "请签署您的登记协议")).toBeVisible();
-    await expect(staff.getByText("访客签名中——请勿使用 Veyon 远程控制")).toBeVisible();
+    await expect(staff.getByText("访客签名中", { exact: true })).toBeVisible();
+    await staff.getByTestId("locale-toggle").click();
+    await expect(staff.getByText("Visitor is signing.", { exact: true })).toBeVisible();
+    await staff.getByTestId("locale-toggle").click();
     await expect(staff.getByTestId("document-pdf-page")).toBeVisible();
     await expect(button(staff, "确认签名")).toHaveCount(0);
     const signature = await kioskState();

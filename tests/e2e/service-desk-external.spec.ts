@@ -116,6 +116,7 @@ test("isolates the iframe, keeps return state after reload, and mirrors draft an
     expect(launched).toMatchObject({ result: "launch", url: `${mock}/mock-form`, mode: "iframe" });
 
     const iframe = kiosk.getByTestId("external-frame");
+    await expect(kiosk).toHaveURL(`${serviceDesk}/kiosk`);
     await expect(iframe).toHaveAttribute("sandbox", "allow-forms allow-scripts allow-same-origin");
     await expect(iframe).toHaveAttribute("credentialless", "");
     const form = iframe.contentFrame();
@@ -156,14 +157,12 @@ test("isolates the iframe, keeps return state after reload, and mirrors draft an
       path: measurements, contentType: "application/json",
     });
     await iframe.screenshot({ path: `${evidence}zh-CN-mock-form.png` });
-    await staff.getByText("Veyon 远程协助").click();
-    await expect(staff.getByText("Start application", { exact: true })).toBeVisible();
-    await expect(staff.getByText("启动应用程序", { exact: true })).toBeVisible();
-    await expect(staff.getByText("kiosk-return", { exact: true })).toBeVisible();
+    await expect(staff.getByText("Veyon 远程协助", { exact: true })).toHaveCount(0);
     await shot(staff, "zh-CN-console-external");
     await shot(kiosk, "zh-CN-kiosk-external");
     await staff.getByTestId("locale-toggle").click();
     await expect(staff.getByRole("heading", { name: "Employee console" })).toBeVisible();
+    await expect(staff.getByText("Veyon assistance", { exact: true })).toHaveCount(0);
     await scan(staff, "English console with external mirror");
     await staff.getByTestId("locale-toggle").click();
     await expect(staff.getByRole("heading", { name: "员工工作台" })).toBeVisible();
@@ -297,7 +296,7 @@ test("isolates the iframe, keeps return state after reload, and mirrors draft an
   }
 });
 
-test("admin can configure the mock's full-page mode and return to the paired kiosk", async ({ browser, page: staff }) => {
+test("admin can edit mock settings and the kiosk stays on Service Desk during launch and return", async ({ browser, page: staff }) => {
   test.setTimeout(90_000);
   const visitor = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
   try {
@@ -307,11 +306,12 @@ test("admin can configure the mock's full-page mode and return to the paired kio
     await expect(staff.getByRole("heading", { name: "外部表单", exact: true })).toBeVisible();
     await staff.getByRole("button", { name: "编辑ChMeetings 表单" }).click();
     await expect(staff.locator("#external-url")).toHaveCount(0);
-    await expect(staff.locator("#external-mode")).toBeDisabled();
+    await expect(staff.locator("#external-mode")).toHaveCount(0);
     await staff.getByRole("button", { name: "编辑外部表单演示" }).click();
-    await staff.locator("#external-mode").selectOption("top_level");
+    await expect(staff.locator("#external-mode")).toHaveCount(0);
+    await staff.locator("#external-note").fill("演示备注");
     await staff.getByRole("button", { name: "保存设置" }).click();
-    await expect(staff.getByRole("paragraph").filter({ hasText: "整页显示" })).toBeVisible();
+    await expect(staff.getByText("演示备注", { exact: true })).toBeVisible();
     const notice = staff.locator("[data-sonner-toast]").filter({ hasText: "外部表单设置已保存。" });
     await expect(notice).toHaveCSS("opacity", "1");
     await scan(staff, "Chinese external settings");
@@ -325,10 +325,15 @@ test("admin can configure the mock's full-page mode and return to the paired kio
     await chooseScreen(staff, "外部表单");
     await expect(staff.locator("#desk-external")).toHaveText("外部表单演示");
     await staff.getByRole("button", { name: "在访客屏打开表单" }).click();
-    await expect(kiosk).toHaveURL(`${mock}/mock-form`);
-    await expect(kiosk.getByRole("heading", { name: "外部表单演示" })).toBeVisible();
-    await kiosk.goto(`${serviceDesk}/kiosk`);
-    await expect(kiosk.getByText("表单已打开。请联系员工返回服务台。")).toBeVisible();
+    const form = kiosk.getByTestId("external-frame").contentFrame();
+    await expect(form.getByRole("heading", { name: "外部表单演示" })).toBeVisible();
+    await expect(kiosk).toHaveURL(`${serviceDesk}/kiosk`);
+    await kiosk.getByRole("button", { name: "请求返回服务台" }).click();
+    await expect(staff.getByText("访客已请求返回。")).toBeVisible();
+    await chooseScreen(staff, "欢迎光临");
+    await staff.getByRole("button", { name: "显示画面" }).click();
+    await expect(kiosk.getByRole("heading", { name: "欢迎光临" })).toBeVisible();
+    await expect(kiosk).toHaveURL(`${serviceDesk}/kiosk`);
     await expect(kiosk.getByTestId("external-frame")).toHaveCount(0);
     await expect(kiosk.getByRole("button", { name: "打开表单" })).toHaveCount(0);
     await staff.goto(`${serviceDesk}/admin/audit?filter%5Bsubject_type%5D=external_app`);

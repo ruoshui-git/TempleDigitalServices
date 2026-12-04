@@ -24,7 +24,7 @@ final class ExternalPresentation
         return (object) [
             'app_key' => $app->key,
             'names' => ['zh' => $app->name_zh, 'en' => $app->name_en],
-            'mode' => $app->mode,
+            'mode' => 'iframe',
             'banner' => $app->key === self::LIVE_KEY
                 ? ['zh' => __('desk.external_demo', locale: 'zh_CN'), 'en' => __('desk.external_demo', locale: 'en')]
                 : null,
@@ -45,7 +45,8 @@ final class ExternalPresentation
     {
         [$url, $origin] = self::address($app);
         if (
-            $url === null
+            $app->mode !== 'iframe'
+            || $url === null
             || $origin === null
             || ExternalOrigins::origin($url) !== $origin
             || !in_array($origin, ExternalOrigins::frameOrigins(), true)
@@ -87,7 +88,7 @@ final class ExternalPresentation
     private static function eligible(ExternalApp $app, string $origin): bool
     {
         return match ($app->key) {
-            self::LIVE_KEY => $app->mode === 'iframe',
+            self::LIVE_KEY => true,
             self::MOCK_KEY => !self::usesLiveHost($origin)
                 && (str_starts_with($origin, 'https://') || $origin === config('tds.mock_form_origin')),
             default => !self::usesLiveHost($origin) && str_starts_with($origin, 'https://'),

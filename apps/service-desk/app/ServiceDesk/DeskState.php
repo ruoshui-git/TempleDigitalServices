@@ -107,6 +107,7 @@ final class DeskState
             $payload = $screen->payload;
             $wire->payload = (object) [
                 ...((array) $payload),
+                'mode' => 'iframe',
                 'phase' => ($screen->launch_consumed_at ?? null) === null ? 'ready' : 'return_pending',
                 'return_requested' => ($screen->return_requested_at ?? null) !== null,
             ];

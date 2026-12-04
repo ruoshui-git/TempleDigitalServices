@@ -99,7 +99,7 @@
         "responseSaved": "Response received",
         "networkError": "Connection interrupted. Check the network and try again.",
         "fileUnavailable": "This file is unavailable. Please ask the employee for assistance.",
-        "signatureNotice": "Visitor is signing. Please do not use Veyon remote control.",
+        "signatureNotice": "Visitor is signing.",
         "screens": {
             "welcome": "Welcome",
             "waiting": "Please wait",

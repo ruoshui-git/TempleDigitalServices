@@ -908,23 +908,6 @@ function finish() {
                         t('history.viewTimeline')
                     }}</Link>
                 </Button>
-                <details class="space-y-2 border-t pt-3">
-                    <summary class="cursor-pointer font-medium">
-                        {{ t('external.veyon') }}
-                    </summary>
-                    <p class="text-sm text-muted-foreground">
-                        {{ t('external.veyonHelp') }}
-                    </p>
-                    <p
-                        class="flex flex-wrap items-center gap-2 text-sm font-medium"
-                    >
-                        <span lang="en">Start application</span>
-                        <span aria-hidden="true">/</span>
-                        <span lang="zh-CN">启动应用程序</span>
-                        <span aria-hidden="true">→</span>
-                        <code>kiosk-return</code>
-                    </p>
-                </details>
             </section>
         </div>
     </div>

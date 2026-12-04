@@ -99,7 +99,7 @@
         "responseSaved": "已收到您的答复",
         "networkError": "连接中断。请检查网络后重试。",
         "fileUnavailable": "此文件不可用，请向员工寻求帮助。",
-        "signatureNotice": "访客签名中——请勿使用 Veyon 远程控制",
+        "signatureNotice": "访客签名中",
         "screens": {
             "welcome": "欢迎光临",
             "waiting": "请稍候",

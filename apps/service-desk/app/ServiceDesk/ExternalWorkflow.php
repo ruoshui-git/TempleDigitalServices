@@ -54,16 +54,16 @@ final class ExternalWorkflow
             return ['result' => 'return_pending', 'state' => DeskState::active($session)];
         }
 
-        $app = ExternalPresentation::active($screen->payload->app_key);
-        $url = ExternalPresentation::destination($app);
-        if ($app->mode !== $screen->payload->mode) {
+        if ($screen->payload->mode !== 'iframe') {
             throw new DeskError('E-EXTERNAL-BLOCKED');
         }
+        $app = ExternalPresentation::active($screen->payload->app_key);
+        $url = ExternalPresentation::destination($app);
 
         $screen->launch_consumed_at = DeskState::now();
         self::record($station, $session, $screen, 'external.launched');
 
-        return ['result' => 'launch', 'url' => $url, 'mode' => $app->mode, 'state' => DeskState::active($session)];
+        return ['result' => 'launch', 'url' => $url, 'mode' => 'iframe', 'state' => DeskState::active($session)];
     }
 
     /** @return array<string, mixed> */
