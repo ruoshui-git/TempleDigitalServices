@@ -155,19 +155,7 @@ EOF
 cat >/usr/local/libexec/tds-kiosk-trust <<'EOF'
 #!/usr/bin/env bash
 set -eu
-[[ $(id -un) == kiosk ]]
-revision=$(basename "$(readlink -f /snap/chromium/current)")
-for home in "$HOME" "$HOME/snap/chromium/common" "$HOME/snap/chromium/$revision"; do
-    for db in "$home/.pki/nssdb" "$home/.local/share/pki/nssdb"; do
-        install -d -m 0700 "$db"
-        if [[ ! -f $db/cert9.db ]]; then
-            certutil -N --empty-password -d "sql:$db"
-        fi
-        certutil -D -d "sql:$db" -n 'TDS Demo Root' 2>/dev/null || true
-        certutil -A -d "sql:$db" -n 'TDS Demo Root' -t 'C,,' \
-            -i /usr/local/share/ca-certificates/tds-demo-root.crt
-    done
-done
+exec /usr/bin/python3 -B -E -s /usr/local/libexec/tds_kiosk_config.py trust
 EOF
 
 cat >/etc/systemd/user/kiosk-browser.service <<'EOF'

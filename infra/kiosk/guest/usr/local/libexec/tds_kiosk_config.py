@@ -1,8 +1,13 @@
+import hashlib
 import ipaddress
 import json
 import os
+import pwd
 import re
+import shutil
+import ssl
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -29,18 +34,26 @@ DEFAULTS = {
 }
 BEGIN = "# BEGIN TDS HOST"
 END = "# END TDS HOST"
+PUBLIC_CONFIG = {"kiosk.conf", "demo-root.crt"}
+REQUIRED_PAYLOAD = PUBLIC_CONFIG | {"grub.key"}
+PACKAGE_FILES = re.compile(r"debs/[a-z0-9][a-z0-9A-Z_.+~%-]*\.deb")
+SNAP_FILES = re.compile(r"snaps/[a-z0-9][a-z0-9_.+-]*\.(snap|assert)")
+TRUST_ANCHOR = Path("/usr/local/share/ca-certificates/tds-demo-root.crt")
+SITE_CONSTRAINTS = {
+    "DNS:local", "DNS:localhost", "IP:10.0.0.0/255.0.0.0", "IP:172.16.0.0/255.240.0.0",
+    "IP:192.168.0.0/255.255.0.0", "IP:127.0.0.0/255.0.0.0",
+}
 
 
-class KioskError(Exception):
+class KioskError(ValueError):
     pass
 
 
-def cmd(*args, check=True, timeout=45):
+def cmd(*args, check=True, timeout=45, input: str | None = None):
     # Captured diagnostics can contain SSIDs, machine names and upstream URLs.
-    return subprocess.run(args, text=True, encoding="utf-8", errors="replace",
-                          stdin=subprocess.DEVNULL, capture_output=True,
-                          check=check, timeout=timeout,
-                          env={**os.environ, "LC_ALL": "C.UTF-8"})
+    return subprocess.run(args, text=True, encoding="utf-8", errors="replace", capture_output=True,
+                          stdin=subprocess.DEVNULL if input is None else None, input=input,
+                          check=check, timeout=timeout, env={**os.environ, "LC_ALL": "C.UTF-8"})
 
 
 def succeeds(*args, **kwargs):
@@ -57,14 +70,14 @@ def ipv4(value):
                      or address.is_multicast or address.is_reserved))
 
 
-def validate(settings):
+def validate(settings, *, before_firstboot=False):
     platform = settings["TDS_PLATFORM"]
     link = settings["TDS_HOST_LINK"]
     address = settings["TDS_HOST_ADDRESS"]
     if (platform, link) not in {("hardware", "lan"), ("hardware", "cable"), ("hyperv", "switch")}:
         raise KioskError("Invalid kiosk platform or host link.")
     name = settings["TDS_HOST_NAME"]
-    if (name or link == "lan") and not re.fullmatch(LABEL, name):
+    if (name or (link == "lan" and not before_firstboot)) and not re.fullmatch(LABEL, name):
         raise KioskError("Enter a lowercase host DNS label.")
     if not re.fullmatch(LABEL, settings["TDS_KIOSK_HOSTNAME"]):
         raise KioskError("Invalid kiosk DNS label.")
@@ -86,10 +99,10 @@ def validate(settings):
     return settings
 
 
-def read_settings(path):
+def parse_settings(contents, *, before_firstboot=False):
     settings = DEFAULTS.copy()
     seen = set()
-    for line in path.read_text(encoding="ascii").splitlines():
+    for line in contents.splitlines():
         if not line or line.startswith("#"):
             continue
         key, sep, value = line.partition("=")
@@ -97,17 +110,106 @@ def read_settings(path):
             raise KioskError("Invalid or duplicate kiosk configuration key.")
         settings[key] = value
         seen.add(key)
-    return validate(settings)
+    return validate(settings, before_firstboot=before_firstboot)
+
+
+def read_settings(path, *, before_firstboot=False):
+    return parse_settings(path.read_text(encoding="ascii"), before_firstboot=before_firstboot)
+
+
+def read_payload_file(path, limit):
+    if path.is_symlink() or not path.is_file():
+        raise KioskError("CIDATA must contain regular payload files.")
+    with path.open("rb") as stream:
+        contents = stream.read(limit + 1)
+    if len(contents) > limit:
+        raise KioskError("A CIDATA metadata file is too large.")
+    return contents
+
+
+def payload_hashes(source, manifest_digest):
+    if source.is_symlink() or not source.is_dir():
+        raise KioskError("CIDATA is missing its payload directory.")
+    manifest = read_payload_file(source / "manifest.sha256", 1024 * 1024)
+    if hashlib.sha256(manifest).hexdigest() != manifest_digest:
+        raise KioskError("CIDATA manifest checksum mismatch.")
+    hashes = {}
+    for line in manifest.decode("ascii", errors="replace").splitlines():
+        match = re.fullmatch(r"([0-9a-f]{64})  (\S+)", line)
+        if not match:
+            raise KioskError("Invalid CIDATA manifest.")
+        digest, name = match.groups()
+        if name in hashes or (name not in REQUIRED_PAYLOAD and not PACKAGE_FILES.fullmatch(name)
+                              and not SNAP_FILES.fullmatch(name)):
+            raise KioskError("Unexpected or duplicate CIDATA payload entry.")
+        hashes[name] = digest
+    if not REQUIRED_PAYLOAD.issubset(hashes) or not any(PACKAGE_FILES.fullmatch(name) for name in hashes):
+        raise KioskError("Missing required CIDATA files.")
+    snaps = {Path(name).stem for name in hashes if name.endswith(".snap")}
+    assertions = {Path(name).stem for name in hashes if name.endswith(".assert")}
+    if snaps != assertions:
+        raise KioskError("CIDATA snap pairs are incomplete.")
+    return hashes
+
+
+def payload_file(source, name):
+    path = source / name
+    if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+        raise KioskError("CIDATA must contain regular payload files.")
+    return path
+
+
+def verify_digest(actual, expected):
+    if actual != expected:
+        raise KioskError("CIDATA file checksum mismatch.")
+
+
+def verify_file(path, digest):
+    with path.open("rb") as stream:
+        verify_digest(hashlib.file_digest(stream, "sha256").hexdigest(), digest)
+
+
+def certificate_info(pem):
+    # OpenSSL accepts the first certificate in a bundle. The kiosk must trust
+    # exactly the certificate shown in the confirmation.
+    if not re.fullmatch(r"\s*-----BEGIN CERTIFICATE-----\r?\n(?:[A-Za-z0-9+/=]+\r?\n)+"
+                        r"-----END CERTIFICATE-----\s*", pem, flags=re.ASCII):
+        raise KioskError("Expected exactly one PEM CA certificate.")
+    result = cmd("openssl", "x509", "-noout", "-sha256", "-fingerprint", "-subject",
+                 "-nameopt", "RFC2253", "-ext", "basicConstraints,nameConstraints",
+                 input=pem, check=False)
+    lines = result.stdout.splitlines()
+    fingerprint = re.search(r"(?im)^sha256 fingerprint=((?:[0-9A-F]{2}:){31}[0-9A-F]{2})$", result.stdout)
+    subject = next((line.removeprefix("subject=") for line in lines if line.startswith("subject=")), "")
+    constraints = next((lines[i + 1].strip() for i, line in enumerate(lines[:-1])
+                        if line.startswith("X509v3 Basic Constraints:")), "")
+    if result.returncode or not fingerprint or not subject or constraints.split(",")[0] != "CA:TRUE":
+        raise KioskError("Expected exactly one PEM CA certificate.")
+    match = re.search(r"(?m)^X509v3 Name Constraints:[ \t]*\n[ \t]*Permitted:[ \t]*\n"
+                      r"((?:[ \t]*(?:DNS|IP):[^\n]+\n)+)(?=X509v3|\s*\Z)", result.stdout)
+    permitted = {entry.strip() for entry in match[1].splitlines()} if match else set()
+    # RFC2253 prints components in reverse RDN order. Do not mistake an
+    # escaped comma inside a different attribute for the common name.
+    site_ca = bool(re.search(r"(?:^|(?<!\\),)CN=TDS Site CA ", subject)) and permitted == SITE_CONSTRAINTS
+    return fingerprint[1].upper(), subject, site_ca
+
+
+def physical_settings(contents):
+    settings = parse_settings(contents, before_firstboot=True)
+    if settings["TDS_PLATFORM"] != "hardware":
+        raise KioskError("The CIDATA settings must select a physical kiosk host link.")
+    return settings
 
 
 def atomic_write(path, value, mode=0o644):
-    if path.exists() and path.read_bytes() == value.encode("utf-8") and path.stat().st_mode & 0o777 == mode:
+    data = value.encode("utf-8") if isinstance(value, str) else value
+    if path.exists() and path.read_bytes() == data and path.stat().st_mode & 0o777 == mode:
         return False
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as temp:
         staging = Path(temp.name)
         try:
             os.fchmod(temp.fileno(), mode)
-            temp.write(value.encode("utf-8"))
+            temp.write(data)
             temp.close()
             staging.replace(path)
         finally:
@@ -212,16 +314,15 @@ def render_files(settings):
 </main>
 </html>
 """, mode=0o444)
-    location = ETC / "chromium-browser/policies/managed"
+    chromium, browser, hosts, xorg, _ = rendered_paths()
+    location = chromium.parent
     location.mkdir(parents=True, exist_ok=True)
-    atomic_write(location / "tds-kiosk.json", json.dumps(policy(settings), indent=2) + "\n")
-    atomic_write(CONFIG / "browser.env", f"KIOSK_URL={origin(settings)}/kiosk\n")
-    hosts = ETC / "hosts"
+    atomic_write(chromium, json.dumps(policy(settings), indent=2) + "\n")
+    atomic_write(browser, f"KIOSK_URL={origin(settings)}/kiosk\n")
     atomic_write(hosts, hosts_entries(hosts.read_text(), settings))
-    xconf = ETC / "X11/xorg.conf.d"
-    xconf.mkdir(parents=True, exist_ok=True)
+    xorg.parent.mkdir(parents=True, exist_ok=True)
     allow = settings["TDS_ALLOW_CONSOLE_SWITCH"] == "1"
-    atomic_write(xconf / "90-tds-kiosk.conf", f'''Section "ServerFlags"
+    atomic_write(xorg, f'''Section "ServerFlags"
     Option "DontVTSwitch" "{str(not allow).lower()}"
     Option "DontZap" "true"
     Option "BlankTime" "0"
@@ -230,3 +331,76 @@ def render_files(settings):
     Option "OffTime" "0"
 EndSection
 ''')
+
+
+def rendered_paths():
+    return (ETC / "chromium-browser/policies/managed/tds-kiosk.json",
+            CONFIG / "browser.env", ETC / "hosts",
+            ETC / "X11/xorg.conf.d/90-tds-kiosk.conf", CONNECTING_PAGE)
+
+
+def nss_databases(home, revision):
+    return [directory / suffix
+            for directory in (home, home / "snap/chromium/common", home / "snap/chromium" / revision)
+            for suffix in (".pki/nssdb", ".local/share/pki/nssdb")]
+
+
+def nss_action(args):
+    account = pwd.getpwuid(os.geteuid())
+    if account.pw_name != "kiosk":
+        raise KioskError("Run the NSS helper as the kiosk user.")
+    home = Path(account.pw_dir)
+    action, *directories = args
+    if action not in {"trust", "snapshot", "restore"} or not (
+            len(directories) == 1 or (action == "trust" and not directories)):
+        raise KioskError("Invalid kiosk NSS action.")
+    backup = Path(directories[0]) if directories else None
+    if action == "snapshot" or backup is None:
+        revision = Path("/snap/chromium/current").resolve(strict=True).name
+    else:
+        revision = (backup / "revision").read_text(encoding="ascii")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", revision):
+        raise KioskError("Invalid kiosk Chromium revision.")
+    if action == "trust":
+        expected = ssl.PEM_cert_to_DER_cert(TRUST_ANCHOR.read_text(encoding="ascii").strip())
+        for db in nss_databases(home, revision):
+            db.mkdir(mode=0o700, parents=True, exist_ok=True)
+            sql = f"sql:{db}"
+            if not (db / "cert9.db").is_file():
+                cmd("certutil", "-N", "--empty-password", "-d", sql)
+            cmd("certutil", "-D", "-d", sql, "-n", "TDS Demo Root", check=False)
+            cmd("certutil", "-A", "-d", sql, "-n", "TDS Demo Root", "-t", "C,,", "-i", str(TRUST_ANCHOR))
+            actual = cmd("certutil", "-L", "-a", "-d", sql, "-n", "TDS Demo Root").stdout
+            if ssl.PEM_cert_to_DER_cert(actual.strip()) != expected:
+                raise KioskError("The kiosk NSS database did not load the new root.")
+        return
+    assert backup is not None
+    if action == "snapshot":
+        (backup / "revision").write_text(revision, encoding="ascii")
+        for i, db in enumerate(nss_databases(home, revision)):
+            if db.is_symlink():
+                raise KioskError("A kiosk NSS database directory is a symbolic link.")
+            if db.exists():
+                shutil.copytree(db, backup / str(i), symlinks=True)
+    else:
+        failures = []
+        for i, db in enumerate(nss_databases(home, revision)):
+            saved = backup / str(i)
+            try:
+                if db.is_symlink():
+                    db.unlink()
+                elif db.exists():
+                    shutil.rmtree(db)
+                if saved.exists():
+                    shutil.copytree(saved, db, symlinks=True)
+            except OSError as error:
+                failures.append(error)
+        if failures:
+            raise KioskError("Could not restore all kiosk NSS databases.") from failures[0]
+
+
+if __name__ == "__main__":
+    try:
+        nss_action(sys.argv[1:])
+    except (OSError, subprocess.SubprocessError, ValueError):
+        sys.exit("Could not update the kiosk NSS databases.")

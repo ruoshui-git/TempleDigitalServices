@@ -436,13 +436,15 @@ class FrontDoorTests(unittest.TestCase):
             root = Path(root)
             with (patch.multiple(main, CHOICE=root / "chosen", PIN=root / "pin", SETTINGS=root / "kiosk.conf"),
                   patch.object(main, "menu", return_value="lan") as menu, patch.object(main, "configure_link"),
-                  patch.object(main, "wired_lan", return_value=True), patch.object(main, "picker") as picker):
+                  patch.object(main, "wired_lan", return_value=True), patch.object(main, "picker") as picker,
+                  patch.object(main, "dialog", return_value=(0, "fixture")) as dialog):
                 main.firstboot(lan())
                 main.firstboot(lan())
                 self.assertTrue(main.CHOICE.exists())
                 self.assertEqual(config.read_settings(main.SETTINGS), lan())
                 menu.assert_called_once()
                 picker.assert_not_called()
+                self.assertEqual(dialog.call_args.args[-1], "fixture")
 
     def test_cable_can_skip_backup_and_hyperv_bypasses_ui(self):
         with tempfile.TemporaryDirectory() as root:
@@ -481,6 +483,8 @@ class FrontDoorTests(unittest.TestCase):
 
     def test_status_accepts_a_wired_hardware_guest_without_wifi(self):
         with (patch.object(main, "routes", return_value=[{"dev": "eno1"}]),
+              patch.object(main, "TRUST_ANCHOR", Mock()),
+              patch.object(main, "certificate_info", return_value=("AA:BB", "CN=Fixture root", False)),
               patch.object(main, "cmd", return_value=result("[]")),
               patch.object(main, "wired_lan", return_value=True),
               patch.object(main, "devices") as devices,
@@ -490,6 +494,9 @@ class FrontDoorTests(unittest.TestCase):
             self.assertEqual(main.status(lan()), 0)
         devices.assert_not_called()
         self.assertIn("OK   Network link", output.getvalue())
+        self.assertIn("WARN Trusted root", output.getvalue())
+        self.assertIn("SHA-256 AA:BB", output.getvalue())
+        self.assertIn("Subject CN=Fixture root", output.getvalue())
 
     def test_logs_include_current_state_changes_and_exclude_retired_service(self):
         with (patch.object(main, "cmd", return_value=result(

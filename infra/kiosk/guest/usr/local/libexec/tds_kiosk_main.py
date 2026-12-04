@@ -1,20 +1,27 @@
 import fcntl
+import hashlib
 import ipaddress
 import json
 import os
+import pwd
 import re
 import shlex
 import shutil
+import signal
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
 from tds_kiosk_browser import CONNECTED, CONNECTING, healthy
-from tds_kiosk_config import (CABLE_HOST, CONFIG, RUN, STATE, KioskError, atomic_write,
-                              cmd, ipv4, origin, read_settings, render_files,
-                              save_settings, succeeds, validate)
+from tds_kiosk_config import (CABLE_HOST, CONFIG, LABEL, PUBLIC_CONFIG, RUN, STATE, TRUST_ANCHOR,
+                              KioskError, atomic_write, certificate_info, cmd, ipv4, origin,
+                              payload_file, payload_hashes, physical_settings, read_payload_file,
+                              read_settings, render_files, rendered_paths, save_settings,
+                              succeeds, validate, verify_digest, verify_file)
 from tds_kiosk_network import (cable_adapters, configure_link, devices, local_prefixes,
                                mdns_firewall, resolve, routes, saved_cable_iface, watchdog, wired_lan)
 from tds_kiosk_wifi import accept, dialog, menu, message, picker
@@ -22,6 +29,14 @@ from tds_kiosk_wifi import accept, dialog, menu, message, picker
 SETTINGS = CONFIG / "kiosk.conf"
 PIN = STATE / "host-pinned"
 CHOICE = STATE / "network-chosen"
+PYTHON = ("/usr/bin/python3", "-B", "-E", "-s")
+IMPORT_FIELDS = {"TDS_HOST_NAME": "Host name", "TDS_CHMEETINGS_ORIGIN": "Form origin",
+                 "TDS_PERSIST_PAIRING": "Persist pairing", "TDS_ALLOW_CONSOLE_SWITCH": "Allow console switching"}
+IMPORT_LOG = "tds-kiosk-import"
+IMPORT_EVENT = re.compile(
+    r"Settings import (?:applied|cancelled|failed)"
+    r"(?:\. (?:Current|Proposed) SHA-256 (?:[A-F0-9]{2}:){31}[A-F0-9]{2}){0,2}\."
+)
 
 
 @contextmanager
@@ -76,15 +91,8 @@ def firstboot(settings):
         choice = menu("Choose how the kiosk connects to the host.", options, settings["TDS_HOST_LINK"])
         if not choice:
             continue
-        # A cable-preconfigured stick may still offer LAN with the same host label.
         candidate = settings.copy()
-        name = None
-        if choice == "lan" and not candidate["TDS_HOST_NAME"]:
-            code, name = dialog("--inputbox", "Enter the host's lowercase DNS label.", "10", "68")
-            if code:
-                continue
         try:
-            set_link(candidate, choice, name)
             configure_link(choice, select_cable() if choice == "cable" else "")
         except KioskError as error:
             message(str(error))
@@ -92,20 +100,33 @@ def firstboot(settings):
         if choice == "cable":
             if accept("Add Wi-Fi as an internet backup?"):
                 picker(allow_skip=True)
-        elif not wired_lan():
-            while not wired_lan():
+        else:
+            connected = wired_lan()
+            while not connected:
                 action = menu("Connect to the local network.", [
                     ("Wi-Fi", "Choose a Wi-Fi network"), ("Wired", "Check for a wired LAN"),
                     ("Back", "Choose the host link again")])
                 if action in {"", "Back"}:
                     break
-                if action == "Wi-Fi" and picker(allow_skip=True):
-                    action = "Connected"
-                    break
-                if not wired_lan():
+                connected = (action == "Wi-Fi" and picker(allow_skip=True)) or wired_lan()
+                if not connected:
                     message("A wired LAN with an IPv4 address was not detected.")
-            if not wired_lan() and action != "Connected":
+            if not connected:
                 continue
+        if choice == "lan":
+            while True:
+                code, name = dialog("--inputbox", "Confirm or enter the host's lowercase DNS label.",
+                                    "10", "68", settings["TDS_HOST_NAME"])
+                if code:
+                    break
+                if re.fullmatch(LABEL, name):
+                    break
+                message("Enter a lowercase host DNS label.")
+            if code:
+                continue
+        else:
+            name = None
+        set_link(candidate, choice, name)
         save_settings(SETTINGS, candidate)
         PIN.unlink(missing_ok=True)
         CHOICE.touch()
@@ -115,6 +136,7 @@ def firstboot(settings):
 def refresh(settings):
     link = settings["TDS_HOST_LINK"]
     failure = None
+    prefixes = []
     try:
         prefixes = local_prefixes() if link == "lan" else []
         mdns_firewall(prefixes)
@@ -134,26 +156,39 @@ def refresh(settings):
     elif link == "cable":
         watchdog(settings, reconcile=True)
     render_files(settings)
-    issue_dir = RUN.parent / "issue.d"
-    issue_dir.mkdir(parents=True, exist_ok=True)
-    issue = issue_dir / "90-tds-kiosk.issue"
-    if link == "lan" and not settings["TDS_HOST_ADDRESS"]:
+    render_issue(settings)
+    if failure:
+        raise failure
+
+
+def issue_path():
+    return RUN.parent / "issue.d/90-tds-kiosk.issue"
+
+
+def render_issue(settings):
+    issue = issue_path()
+    issue.parent.mkdir(parents=True, exist_ok=True)
+    if settings["TDS_HOST_LINK"] == "lan" and not settings["TDS_HOST_ADDRESS"]:
         changed = atomic_write(issue, "WARN  Service Desk is unreachable. Run sudo tds-kiosk status or set-host.\n")
     else:
         changed = issue.exists()
         issue.unlink(missing_ok=True)
     if changed:
         succeeds("agetty", "--reload")
-    if failure:
-        raise failure
+
+
+def kiosk_bus():
+    uid = cmd("id", "-u", "kiosk").stdout.strip()
+    runtime = Path(f"/run/user/{uid}")
+    if not (runtime / "bus").is_socket():
+        raise KioskError("The kiosk user session is unavailable. Restart the kiosk from maintenance.")
+    return ("runuser", "-u", "kiosk", "--", "env", f"XDG_RUNTIME_DIR={runtime}",
+            f"DBUS_SESSION_BUS_ADDRESS=unix:path={runtime / 'bus'}")
 
 
 def restart_browser():
     if succeeds("systemctl", "is-active", "--quiet", "lightdm.service"):
-        uid = cmd("id", "-u", "kiosk").stdout.strip()
-        if not Path(f"/run/user/{uid}/bus").is_socket():
-            raise KioskError("The kiosk user session is unavailable. Restart the kiosk from maintenance.")
-        cmd("runuser", "-u", "kiosk", "--", "/usr/local/bin/kiosk-return")
+        cmd(*kiosk_bus(), "/usr/local/bin/kiosk-return")
     else:
         print("The browser will use the saved settings on the next kiosk boot.")
 
@@ -185,8 +220,208 @@ def set_host(settings, args):
     refresh(candidate)
     if link != candidate["TDS_HOST_LINK"]:
         set_watchdog_timer(candidate)
-    print("Pair the kiosk again after changing the host link or origin.")
     restart_browser()
+    print("Pair the kiosk again after changing the host link or origin. "
+          "Hosts using the same site CA need no certificate update.")
+
+
+def cidata_partition():
+    devices = json.loads(cmd("lsblk", "--json", "--list", "--paths",
+                             "--output", "NAME,TYPE,FSTYPE,LABEL,MAJ:MIN").stdout)["blockdevices"]
+    matches = [device for device in devices if device["label"] == "CIDATA"]
+    if (len(matches) != 1 or matches[0]["type"] != "part" or matches[0]["fstype"] != "vfat"):
+        raise KioskError("Connect exactly one FAT32 partition labeled CIDATA.")
+    name, identity = matches[0]["name"], matches[0]["maj:min"]
+    if not re.fullmatch(r"/dev/[A-Za-z0-9_-]+", name):
+        raise KioskError("Unexpected CIDATA device name.")
+    info = os.stat(name, follow_symlinks=False)
+    if not stat.S_ISBLK(info.st_mode) or identity != f"{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}":
+        raise KioskError("The CIDATA partition changed. Reinsert the stick and retry.")
+    return name, info.st_rdev
+
+
+def seed_manifest_digest(mountpoint):
+    # The builder emits a JSON cloud-config document. Read its installer
+    # arguments as data and leave write_files and all commands untouched.
+    raw = read_payload_file(mountpoint / "user-data", 4 * 1024 * 1024)
+    header, _, document = raw.partition(b"\n")
+    if header != b"#cloud-config":
+        raise KioskError("CIDATA is missing the kiosk installer manifest checksum.")
+    try:
+        command, = json.loads(document)["autoinstall"]["early-commands"]
+        executable, script, action, digest, media_digest = command
+        if ([executable, script, action] == ["/usr/bin/python3", "/run/tds-kiosk-install/install.py", "preflight"]
+                and re.fullmatch(r"[a-f0-9]{64}", digest) and re.fullmatch(r"[a-f0-9]{64}", media_digest)):
+            return digest
+    except (KeyError, TypeError, ValueError):
+        pass
+    raise KioskError("CIDATA is missing the kiosk installer manifest checksum.")
+
+
+def read_cidata(mountpoint):
+    device, identity = cidata_partition()
+    # This runs in a private mount namespace. The kernel drops the mount
+    # when the reader exits even if the explicit unmount fails.
+    cmd("mount", "-t", "vfat", "-o", "ro,nosuid,nodev,noexec,umask=077", device, str(mountpoint))
+    try:
+        if mountpoint.stat().st_dev != identity or cidata_partition() != (device, identity):
+            raise KioskError("The CIDATA partition changed. Reinsert the stick and retry.")
+        source = mountpoint / "tds"
+        public = {}
+        for name, digest in payload_hashes(source, seed_manifest_digest(mountpoint)).items():
+            path = payload_file(source, name)
+            if name in PUBLIC_CONFIG:
+                data = read_payload_file(path, 65536)
+                verify_digest(hashlib.sha256(data).hexdigest(), digest)
+                public[name] = data.decode("ascii")
+            else:
+                verify_file(path, digest)
+        return public
+    finally:
+        cmd("umount", str(mountpoint))
+
+
+def read_import_payload():
+    with tempfile.TemporaryDirectory(prefix="cidata-", dir=RUN) as directory:
+        result = cmd("unshare", "--mount", "--propagation", "private", "--", *PYTHON, __file__,
+                     "_read-cidata", directory, timeout=1800)
+    reply = json.loads(result.stdout)
+    if "error" in reply:
+        raise KioskError(reply["error"])
+    return reply["payload"]
+
+
+def nss(*args):
+    cmd("runuser", "-u", "kiosk", "--", *PYTHON, str(Path(__file__).with_name("tds_kiosk_config.py")), *args)
+
+
+def stop_browser():
+    if succeeds("systemctl", "is-active", "--quiet", "lightdm.service"):
+        cmd(*kiosk_bus(), "systemctl", "--user", "stop", "kiosk-browser.service")
+
+
+def apply_import(previous, candidate, pem, host_changed):
+    probe_ca = CONFIG / "demo-root.crt"
+    paths = (TRUST_ANCHOR, probe_ca, SETTINGS, PIN, *rendered_paths(), issue_path())
+    saved = {path: (path.read_bytes(), stat.S_IMODE(path.stat().st_mode)) if path.exists() else None
+             for path in paths}
+
+    def restore_files():
+        restored = True
+        for path, state in saved.items():
+            try:
+                if state is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    atomic_write(path, *state)
+            except OSError:
+                restored = False
+        return restored
+
+    with tempfile.TemporaryDirectory(prefix="import-nss-", dir=RUN) as backup:
+        kiosk = pwd.getpwnam("kiosk")
+        os.chown(backup, kiosk.pw_uid, kiosk.pw_gid)
+        snapshotted = changed = browser_restarted = False
+        try:
+            stop_browser()
+            nss("snapshot", backup)
+            snapshotted = True
+            changed = True
+            atomic_write(TRUST_ANCHOR, pem)
+            cmd("update-ca-certificates", "--fresh", timeout=180)
+            nss("trust", backup)
+            atomic_write(probe_ca, pem)
+            if host_changed:
+                PIN.unlink(missing_ok=True)
+                if candidate["TDS_HOST_LINK"] == "lan":
+                    # Reuse the current scoped LAN proof with the new CA.
+                    candidate["TDS_HOST_ADDRESS"], _ = resolve(candidate, local_prefixes())
+            save_settings(SETTINGS, candidate)
+            render_files(candidate)
+            render_issue(candidate)
+            browser_restarted = True
+            restart_browser()
+            if previous["TDS_ALLOW_CONSOLE_SWITCH"] != candidate["TDS_ALLOW_CONSOLE_SWITCH"]:
+                cmd("systemctl", "--no-block", "reboot")
+        except (OSError, subprocess.SubprocessError, ValueError, KeyboardInterrupt):
+            restored = True
+            operations = []
+            if browser_restarted:
+                operations.append(stop_browser)
+            if changed:
+                operations.append(restore_files)
+                operations.append(lambda: cmd("update-ca-certificates", "--fresh", timeout=180))
+            if snapshotted:
+                operations.append(lambda: nss("restore", backup))
+            if changed:
+                operations.append(lambda: cmd("agetty", "--reload", check=False))
+            operations.append(restart_browser)
+            for operation in operations:
+                try:
+                    if operation() is False:
+                        restored = False
+                except (OSError, subprocess.SubprocessError, ValueError, KeyboardInterrupt):
+                    restored = False
+            if not restored:
+                raise KioskError("Settings import failed and rollback needs attention. Check kiosk trust and services.") from None
+            raise
+
+
+@contextmanager
+def import_signals():
+    def interrupt(_signum, _frame):
+        raise KeyboardInterrupt
+
+    handlers = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGHUP, signal.SIGTERM)}
+    try:
+        yield
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+
+
+def import_settings():
+    fingerprints = []
+    outcome = "failed"
+    try:
+        with import_signals():
+            RUN.mkdir(mode=0o755, exist_ok=True)
+            public = read_import_payload()
+            pem = public["demo-root.crt"]
+            proposed = certificate_info(pem)[0]
+            fingerprints.append(f"Proposed SHA-256 {proposed}")
+            imported = physical_settings(public["kiosk.conf"])
+            with lock():
+                previous = read_settings(SETTINGS)
+                current = certificate_info(TRUST_ANCHOR.read_text(encoding="ascii"))[0]
+                fingerprints.insert(0, f"Current SHA-256 {current}")
+                candidate = {**previous, **{key: imported[key] for key in IMPORT_FIELDS}}
+                host_changed = previous["TDS_HOST_NAME"] != candidate["TDS_HOST_NAME"]
+                if host_changed and candidate["TDS_HOST_LINK"] == "lan":
+                    candidate["TDS_HOST_ADDRESS"] = ""
+                validate(candidate)
+                print(f"Trusted root SHA-256\n  {current}\n  → {proposed}")
+                for key, label in IMPORT_FIELDS.items():
+                    print(f"{label}\n  {previous[key] or '(empty)'} → {candidate[key] or '(empty)'}")
+                if not sys.stdin.isatty():
+                    raise KioskError("Run import-settings from a console to confirm the change.")
+                if input("Apply these settings? Type y to confirm. [y/N] ") != "y":
+                    outcome = "cancelled"
+                    print("Settings import cancelled.")
+                    return
+                apply_import(previous, candidate, pem, host_changed)
+                outcome = "applied"
+                print("Settings imported.")
+                if host_changed:
+                    print("Pair the kiosk again with the new host name.")
+    except (KeyboardInterrupt, EOFError):
+        raise KioskError("Settings import interrupted.") from None
+    finally:
+        event = ". ".join([f"Settings import {outcome}", *fingerprints]) + "."
+        try:
+            cmd("logger", "-t", IMPORT_LOG, "--", event)
+        except (OSError, subprocess.SubprocessError):
+            print("Could not record the settings import outcome in the journal.", file=sys.stderr)
 
 
 def status(settings):
@@ -206,6 +441,14 @@ def status(settings):
         except (KioskError, OSError, subprocess.SubprocessError, ValueError):
             ok = False
         line("OK" if ok else severity, summary, good if ok else bad)
+
+    try:
+        fingerprint, subject, site_ca = certificate_info(TRUST_ANCHOR.read_text(encoding="ascii"))
+        line("OK" if site_ca else "WARN", "Trusted root",
+             f"SHA-256 {fingerprint}\n     Subject {subject}" +
+             ("" if site_ca else "\n     This root is not a TDS site CA."))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        line("FAIL", "Trusted root", "The kiosk CA is missing or invalid. Run tds-kiosk import-settings")
 
     check(lambda: bool(routes("scope", "link")), "Network", "IPv4 network available",
           "Check the cable, Wi-Fi or Hyper-V switch")
@@ -375,6 +618,9 @@ def logs():
                     r"|Failed with result '(?:exit-code|signal|core-dump|timeout|dependency|start-limit-hit)'\."
                     r"|Start request repeated too quickly\.)", line):
                 print(line)
+    for event in cmd("journalctl", "--no-pager", "-n", "100", "-o", "cat", "-t", IMPORT_LOG, "_UID=0").stdout.splitlines():
+        if IMPORT_EVENT.fullmatch(event):
+            print(event)
 
 
 def maintenance():
@@ -382,6 +628,7 @@ def maintenance():
         action = menu("TDS kiosk maintenance", [
             ("status", "Check kiosk status"), ("wifi", "Connect to Wi-Fi"),
             ("set-host", "Change the host link or pin an address"),
+            ("import-settings", "Import trust and settings from a kiosk USB stick"),
             ("restart-browser", "Restart the kiosk browser"), ("logs", "Show recent service events"),
             ("exit", "Reboot into the kiosk")])
         if not action:
@@ -411,6 +658,19 @@ def run(argv):
     if not argv:
         return maintenance()
     action, *args = argv
+    if action == "_read-cidata" and len(args) == 1:
+        try:
+            mountpoint = Path(args[0])
+            if mountpoint.parent != RUN or not mountpoint.name.startswith("cidata-"):
+                raise KioskError("Invalid CIDATA mount directory.")
+            reply = {"payload": read_cidata(mountpoint)}
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
+            reply = {"error": safe_error(error)}
+        print(json.dumps(reply))
+        return 0
+    if action == "import-settings" and not args:
+        import_settings()
+        return 0
     if action == "exit" and not args:
         cmd("systemctl", "--no-block", "reboot")
         return 0
@@ -428,7 +688,7 @@ def run(argv):
         restart_browser()
         return 0
     if action == "firstboot" and not args:
-        firstboot(read_settings(SETTINGS))
+        firstboot(read_settings(SETTINGS, before_firstboot=not CHOICE.exists()))
         return 0
     if action == "wifi" and not args:
         settings = read_settings(SETTINGS)
@@ -439,10 +699,10 @@ def run(argv):
     if action == "status" and not args:
         return status(read_settings(SETTINGS))
     if action == "platform" and not args:
-        print(read_settings(SETTINGS)["TDS_PLATFORM"])
+        print(read_settings(SETTINGS, before_firstboot=not CHOICE.exists())["TDS_PLATFORM"])
         return 0
     if action == "hostname" and not args:
-        print(read_settings(SETTINGS)["TDS_KIOSK_HOSTNAME"])
+        print(read_settings(SETTINGS, before_firstboot=not CHOICE.exists())["TDS_KIOSK_HOSTNAME"])
         return 0
     if action == "wait-for-package-route" and not args:
         wait_for_package_route(read_settings(SETTINGS))
@@ -459,7 +719,7 @@ def run(argv):
         elif action == "set-host":
             set_host(settings, args)
         else:
-            raise KioskError("Usage: tds-kiosk [status|wifi|set-host|restart-browser|logs|exit|render]")
+            raise KioskError("Usage: tds-kiosk [status|wifi|set-host|import-settings|restart-browser|logs|exit|render]")
     return 0
 
 
