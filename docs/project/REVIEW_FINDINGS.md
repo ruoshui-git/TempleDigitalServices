@@ -283,3 +283,13 @@ Reviewer: `codex_ws2` / `gpt-6.2-sol`, task `delegate-task:e3a139a8-a6b9-4e01-a6
 | M12R2-02 | Medium | Four successful wake-lock reacquisitions exhaust the retry budget, and a `NotAllowedError` still schedules retries | Accepted (CONTRACTS v1.6.1 already says denied requests are ignored). Reset the budget after a lock held for 30 s; stop retrying on denial until visibility, page show or pairing changes. Fix task 12.7. |
 | M12R2-03 | Low | No test proves a hanging `/up` probe is aborted at the deadline | Accepted. Add a clock-based regression test. Fix task 12.7. |
 | M12R2-04 | Low | The Windows README lists route ports 8310–8312; the test uses 8340–8342 | Accepted. Add `-RoutePortBase` (default 8340) and fix the README. Fix task 12.7. |
+
+### M12R3 review of the M12R2 fixes
+
+Reviewer: `codex_ws2` / `gpt-6.2-sol`, task `delegate-task:84730c8d-5ffe-4987-a03e-ae7d64003db4`, range `f455345..eed51bb`. Verdict: don't merge yet. M12R2-01 is closed for the written instructions (the iPhone screen and Android hardware stay physical checks) and M12R2-04 is closed. M12R2-02 and -03 stayed open through the findings below. Root fixed all three at `e1ff68e`.
+
+| ID | Sev | Finding (short) | Disposition |
+| --- | --- | --- | --- |
+| M12R3-01 | Medium | A retry pending across `pagehide`/`pageshow` resyncs as a fresh request, and a transient failure there schedules nothing, leaving a visible paired kiosk unlocked | Fixed by root: every non-denial failure uses the bounded retry; `NotAllowedError` still waits for a visibility, page show or pairing change. The touch spec covers a transient failure on a fresh request. |
+| M12R3-02 | Low | The tests accept a reset threshold under 30 s and hide the page before revoking pairing | Fixed by root: 29,999 ms holds keep the budget, and pairing is revoked while visible with a retry pending. |
+| M12R3-03 | Low | The offline test checks runner-side counters that can arrive late | Fixed by root: the page records probe starts and aborts on its controlled clock; the test asserts the exact 10 s and 2 s gaps and peak concurrency. |
