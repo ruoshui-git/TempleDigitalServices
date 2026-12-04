@@ -1,7 +1,6 @@
 [Unit]
 Description=Provision the Temple Digital Services kiosk
-Wants=network-online.target
-After=network-online.target cloud-init.service
+After=network.target cloud-init.service
 ConditionPathExists=!/var/lib/tds-kiosk/provisioned
 ConditionPathExists=/etc/tds-kiosk/kiosk.conf
 

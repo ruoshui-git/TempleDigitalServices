@@ -197,6 +197,11 @@ function New-TdsKioskUserData {
     $files['/etc/tds-kiosk/demo-root.crt'] = $material.Certificate
     $files['/etc/tds-kiosk/servicedesk-public.pem'] = $material.PublicKey
     $files['/etc/tds-kiosk/veyon.sha256'] = "$($assets.veyonGuest.sha256)  /var/lib/tds-kiosk/veyon.deb"
+    $files['/etc/systemd/system/tds-kiosk-provision.service.d/10-hyperv-network.conf'] = @'
+[Unit]
+Wants=network-online.target
+After=network-online.target
+'@
     $writeFiles = foreach ($entry in $files.GetEnumerator()) {
         $normalized = $entry.Value.TrimEnd() -replace "`r`n", "`n"
         @{

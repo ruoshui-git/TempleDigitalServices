@@ -307,6 +307,7 @@ def finish():
     network.write_text("network:\n  version: 2\n  renderer: NetworkManager\n")
     network.chmod(0o600)
     run("systemctl", "--root=/target", "mask", "ssh.service", "ssh.socket")
+    run("systemctl", "--root=/target", "mask", "systemd-networkd-wait-online.service")
     run("systemctl", "--root=/target", "enable", "NetworkManager.service", "avahi-daemon.service",
         "tds-kiosk-provision.service")
 

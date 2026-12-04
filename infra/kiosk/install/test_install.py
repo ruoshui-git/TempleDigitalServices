@@ -211,6 +211,7 @@ class FinishInstall(unittest.TestCase):
                 install.finish()
             calls = [command.args for command in run.call_args_list]
             self.assertIn(("systemctl", "--root=/target", "mask", "ssh.service", "ssh.socket"), calls)
+            self.assertIn(("systemctl", "--root=/target", "mask", "systemd-networkd-wait-online.service"), calls)
             self.assertIn(("systemctl", "--root=/target", "enable", "NetworkManager.service",
                            "avahi-daemon.service", "tds-kiosk-provision.service"), calls)
             self.assertFalse(any("start" in command for command in calls))

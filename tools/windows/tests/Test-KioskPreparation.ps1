@@ -67,6 +67,9 @@ Assert-Condition (@($config.write_files.path | Where-Object { $_ -match '(browse
 $guestCli = $config.write_files | Where-Object path -ceq '/usr/local/sbin/tds-kiosk'
 $renderer = $config.write_files | Where-Object path -ceq '/usr/local/libexec/tds_kiosk_config.py'
 Assert-Condition ($guestCli.permissions -ceq '0755' -and $renderer.permissions -ceq '0644') 'The seed includes the executable guest command and its renderer module'
+$online = Read-EmbeddedFile $config '/etc/systemd/system/tds-kiosk-provision.service.d/10-hyperv-network.conf'
+Assert-Condition ($online -cmatch '(?m)^Wants=network-online\.target$' -and
+    $online -cmatch '(?m)^After=network-online\.target$') 'The Hyper-V seed waits for networking before provisioning'
 Assert-Condition ($config.users[0].name -ceq 'kiosk' -and $config.users[0].lock_passwd -and
     !$config.users[0].PSObject.Properties['groups'] -and $config.users[1].name -ceq 'tds-maint' -and
     $config.users[1].hashed_passwd -ceq $inputs.MaintenanceHash -and !$config.ssh_pwauth) 'The seed locks the unprivileged kiosk and keeps the hashed maintenance login'
