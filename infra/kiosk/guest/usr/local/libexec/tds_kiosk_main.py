@@ -129,16 +129,17 @@ def quiet_console(screen, *args):
         finally:
             state["armed"] = False
             try:
-                # Collect signals that arrived during the restores. Return the
-                # previous handlers while blocked, then the previous mask.
-                for sig in signal.sigpending() & set(INTERRUPT_SIGNALS):
-                    if signal.sigtimedwait([sig], 0) is not None:
-                        state["deferred"] = True
-            finally:
+                # Return the previous handlers while blocked, collect signals that
+                # arrived meanwhile, then return the previous mask. Signals the
+                # caller already blocked stay pending for the caller.
                 try:
                     restore_signal_handlers(handlers)
                 finally:
-                    signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+                    for sig in signal.sigpending() & set(INTERRUPT_SIGNALS) - previous:
+                        if signal.sigtimedwait([sig], 0) is not None:
+                            state["deferred"] = True
+            finally:
+                signal.pthread_sigmask(signal.SIG_SETMASK, previous)
     finally:
         if state["deferred"]:
             raise KeyboardInterrupt

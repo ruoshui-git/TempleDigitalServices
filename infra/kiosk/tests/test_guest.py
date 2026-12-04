@@ -222,6 +222,32 @@ class QuietConsoleTests(unittest.TestCase):
                 os.fstat(fd)
         self.assert_restored()
 
+    def test_sigterm_while_restoring_handlers_exits_130(self):
+        real_restore = main.restore_signal_handlers
+
+        def restore(handlers):
+            signal.raise_signal(signal.SIGTERM)
+            real_restore(handlers)
+
+        with (patch.object(main, "restore_signal_handlers", restore),
+              patch.object(main, "maintenance", return_value=0),
+              patch.object(main.os, "geteuid", return_value=0),
+              patch.object(main.sys, "argv", ["tds-kiosk"])):
+            self.assertEqual(main.main(), 130)
+        self.assertNotIn(signal.SIGTERM, signal.sigpending())
+        self.assert_restored()
+
+    def test_signal_the_caller_blocked_stays_pending_for_the_caller(self):
+        previous = signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM])
+        try:
+            signal.raise_signal(signal.SIGTERM)
+            self.assertEqual(main.quiet_console(lambda: "fixture result"), "fixture result")
+            self.assertIn(signal.SIGTERM, signal.sigpending())
+            self.assert_restored()
+        finally:
+            signal.sigtimedwait([signal.SIGTERM], 0)
+            signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
     def test_handlers_and_signal_mask_are_restored(self):
         before = {sig: signal.getsignal(sig) for sig in main.INTERRUPT_SIGNALS}
         mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
