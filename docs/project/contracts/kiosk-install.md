@@ -196,9 +196,9 @@ These override the earlier sections where they differ.
      - it holds the locks on every other volume on the disk;
      - it holds the disk-level checks from §9.2 until `Clear-Disk` completes.
    - **Why:** the residual risk is limited to the stick's own new partition.
+   - **`-SettingsOnly`:** the same handoff applies to the existing `CIDATA` partition of a confirmed USB stick. The builder formats that partition by volume GUID, holds every other volume's lock, and re-checks the stick's identity and layout before the handoff.
 3. **Boot menu hash (§9.3).**
    - **Placement:** the GRUB PBKDF2 hash travels as a manifest-verified CIDATA payload file, never inside `user-data`.
    - **Password rules:** the builder accepts only printable ASCII boot-menu passwords of 8–64 characters.
    - **Replacing the key:** the builder offers an explicit replace option for `grub.key`.
 4. **Veyon revocation (§9.4).** The kiosk disables conntrack loose TCP pickup (`net.netfilter.nf_conntrack_tcp_loose=0`), so a revoked established Veyon flow cannot be re-admitted after its conntrack entry is deleted.
-

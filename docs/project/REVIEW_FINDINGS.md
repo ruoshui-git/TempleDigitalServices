@@ -237,4 +237,3 @@ Reviewer: `codex_ws5` / `gpt-6.2-sol`, task `delegate-task:625acdac-aa6f-4be6-b2
 | M10R2-04 | Medium | Loose conntrack pickup can re-admit a revoked Veyon flow | Accepted. `nf_conntrack_tcp_loose=0` (v1.2 §10.4). |
 | M10R2-05 | Medium | GRUB can't type arbitrary UTF-8; no replace path for the test `grub.key` | Accepted. Printable ASCII 8–64, explicit replace and runbook (v1.2 §10.3). |
 | M10R2-06 | Medium | Runbook order and missing RAM baseline | Accepted. Verify maintenance, GRUB and the LAN fallback before hardening the firmware. IPv4 pin before pairing. 2 GiB tested baseline. |
-

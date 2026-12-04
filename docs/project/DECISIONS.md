@@ -177,4 +177,3 @@ Root approved [contract v1.2](contracts/kiosk-install.md#10-amendments-v12-d-025
   - the USB builder's lock release on its own new partition before formatting.
 
 The supervised single-disk install and the GUID-targeted format bound both.
-
