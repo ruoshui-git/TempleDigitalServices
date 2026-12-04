@@ -205,7 +205,7 @@ M12 adds the shared site CA, the hardware LAN host-name prompt and guest setting
 
 ### Fresh-media hardware-profile VM
 
-- `New-KioskUsb.ps1 -VhdPath` built fresh `hardware` / `lan` media with the first test site CA in **108.53 s**. A blank Gen2 VM with Secure Boot enabled reached the host-link prompt by **320 s** after selecting the offline install. The wired-network menu appeared with the adapter still disconnected. Attaching it to the Default Switch let wired DHCP reach the host-name prompt with the media's label prefilled.
+- `New-KioskUsb.ps1 -VhdPath` built fresh `hardware` / `lan` media with the first test site CA in **108.53 s**. A blank Gen2 VM with Secure Boot enabled reached the host-link prompt by **320 s** after selecting the offline install. The wired-network menu appeared with the adapter still disconnected. Attaching it to the Default Switch let wired DHCP reach the host-name prompt with the media's label prefilled. A console-input error entered an extra letter on the first pass. Replaying the stock picker rejected a label with a period and saved the corrected label. The guest initially ran out of memory while unpacking packages. The retry used a 1.5 GiB dynamic memory floor, 4 GiB of temporary swap in addition to the installer swap, and repaired the interrupted package transaction with `dpkg --configure -a` and `apt-get --fix-broken install` before restarting provisioning.
 - The second site's `-SettingsOnly` rewrite took **8.29 s** using the verified package cache. A separate copy with a stale settings manifest was staged for the guest denial check.
 
 See [physical kiosk setup](KIOSK_PHYSICAL_SETUP.md) and [browser device setup](DEVICE_KIOSK_SETUP.md) for owner procedures.
