@@ -11,7 +11,9 @@ awk '
         next
     }
     copy && /^[[:space:]]+linux(efi)?[[:space:]]/ {
-        $0 = $0 " systemd.unit=multi-user.target systemd.mask=lightdm.service console=tty1"
+        while (sub(/[[:space:]]+(quiet|splash|loglevel=[0-9]+|systemd\.show_status=[^[:space:]]+)([[:space:]]|$)/, " ")) {}
+        sub(/[[:space:]]+$/, "")
+        $0 = $0 " systemd.unit=multi-user.target systemd.mask=lightdm.service systemd.show_status=yes console=tty1"
         kernel = 1
     }
     copy { print }

@@ -3,6 +3,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import pty
 import pwd
 import re
 import shlex
@@ -12,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -29,11 +31,14 @@ from tds_kiosk_wifi import accept, dialog, menu, message, picker
 SETTINGS = CONFIG / "kiosk.conf"
 PIN = STATE / "host-pinned"
 CHOICE = STATE / "network-chosen"
+PRINTK = Path("/proc/sys/kernel/printk")
+CONSOLE = Path("/dev/console")
+PROCESS_STAT = Path("/proc/self/stat")
 PYTHON = ("/usr/bin/python3", "-B", "-E", "-s")
 IMPORT_FIELDS = {"TDS_HOST_NAME": "Host name", "TDS_CHMEETINGS_ORIGIN": "Form origin",
                  "TDS_PERSIST_PAIRING": "Persist pairing", "TDS_ALLOW_CONSOLE_SWITCH": "Allow console switching"}
 IMPORT_LOG = "tds-kiosk-import"
-IMPORT_SIGNALS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+INTERRUPT_SIGNALS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
 IMPORT_EVENT = re.compile(
     r"Settings import (?:applied|cancelled|failed)"
     r"(?:\. (?:Current|Proposed) SHA-256 (?:[A-F0-9]{2}:){31}[A-F0-9]{2}){0,2}\."
@@ -46,6 +51,70 @@ def lock():
     with (RUN / "settings.lock").open("w") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         yield
+
+
+def on_virtual_terminal():
+    # Linux stat field 7 is the controlling device, even with redirected stdin.
+    terminal = int(PROCESS_STAT.read_bytes().rsplit(b")", 1)[1].split()[4])
+    major = os.major(terminal)
+    if major == 4 and 1 <= os.minor(terminal) <= 63:
+        return True
+    if not 136 <= major <= 143:
+        return False
+    # sudo normally wraps a VT in a PTY. A remote or graphical login is not a VT login.
+    session = cmd("loginctl", "show-session", "self", "-p", "Type", "-p", "TTY", check=False)
+    properties = set(session.stdout.splitlines())
+    return (session.returncode == 0 and "Type=tty" in properties
+            and any(re.fullmatch(r"TTY=tty[1-9][0-9]*", prop) for prop in properties))
+
+
+@contextmanager
+def pause_systemd_console():
+    # PID 1 writes status directly to /dev/console, including notices that
+    # bypass its runtime ShowStatus override. Preserve its policy by diverting
+    # those writes. A nonblocking sink avoids stalling PID 1 if its buffer fills.
+    with CONSOLE.open("rb+", buffering=0) as console:
+        master, sink = pty.openpty()
+        redirected = False
+        try:
+            os.set_blocking(sink, False)
+            mask = signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPT_SIGNALS)
+            try:
+                fcntl.ioctl(sink, termios.TIOCCONS)
+                redirected = True
+            finally:
+                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+            yield
+        finally:
+            with interrupt_signals(signal.SIG_IGN):
+                try:
+                    if redirected:
+                        fcntl.ioctl(console, termios.TIOCCONS)
+                finally:
+                    os.close(master)
+                    os.close(sink)
+
+
+@contextmanager
+def quiet_console():
+    if not on_virtual_terminal():
+        yield
+        return
+    # The console redirect is exclusive. Hold it until printk has been restored.
+    with interrupt_signals(), pause_systemd_console():
+        fields = PRINTK.read_text(encoding="ascii").split()
+        if not fields:
+            raise KioskError("Could not read the kernel console level.")
+        level = int(fields[0])
+        try:
+            # printk prints priorities strictly below the threshold (error is 3).
+            if level > 4:
+                PRINTK.write_text("4\n", encoding="ascii")
+            yield
+        finally:
+            with interrupt_signals(signal.SIG_IGN):
+                if level > 4:
+                    PRINTK.write_text(f"{level}\n", encoding="ascii")
 
 
 def set_link(settings, link, name=None):
@@ -378,7 +447,7 @@ def apply_import(previous, candidate, pem, host_changed):
             operations.append(restart_browser)
             restored = True
             # A second interrupt must not abandon the kiosk halfway through recovery.
-            with import_signals(signal.SIG_IGN):
+            with interrupt_signals(signal.SIG_IGN):
                 for operation in operations:
                     try:
                         if operation() is False:
@@ -397,11 +466,11 @@ def apply_import(previous, candidate, pem, host_changed):
 
 
 @contextmanager
-def import_signals(handler=None):
+def interrupt_signals(handler=None):
     def interrupt(_signum, _frame):
         raise KeyboardInterrupt
 
-    handlers = {sig: signal.signal(sig, handler if handler is not None else interrupt) for sig in IMPORT_SIGNALS}
+    handlers = {sig: signal.signal(sig, handler if handler is not None else interrupt) for sig in INTERRUPT_SIGNALS}
     try:
         yield
     finally:
@@ -413,7 +482,7 @@ def import_settings():
     fingerprints = []
     outcome = "failed"
     try:
-        with import_signals():
+        with interrupt_signals():
             RUN.mkdir(mode=0o755, exist_ok=True)
             public = read_import_payload()
             pem = public["demo-root.crt"]
@@ -457,7 +526,33 @@ def import_settings():
             print("Could not record the settings import outcome in the journal.", file=sys.stderr)
 
 
-def status(settings):
+def show_batteries(sysfs_root):
+    def read(path):
+        try:
+            return path.read_text(encoding="ascii").strip()
+        except (OSError, UnicodeError):
+            return ""
+
+    try:
+        supplies = sorted((sysfs_root / "class/power_supply").iterdir())
+    except OSError:
+        supplies = []
+    found = False
+    for supply in supplies:
+        if read(supply / "type") != "Battery":
+            continue
+        found = True
+        capacity = read(supply / "capacity")
+        charge = read(supply / "status")
+        percentage = f"{capacity}%" if re.fullmatch(r"100|[0-9]{1,2}", capacity) else "Unknown capacity"
+        if charge not in {"Charging", "Discharging", "Full", "Not charging"}:
+            charge = "Unknown status"
+        print(f"INFO Battery {supply.name}: {percentage}, {charge}")
+    if not found:
+        print("INFO No battery")
+
+
+def status(settings, sysfs_root=Path("/sys")):
     link = settings["TDS_HOST_LINK"]
     hardware = settings["TDS_PLATFORM"] == "hardware"
     address = settings["TDS_HOST_ADDRESS"]
@@ -521,6 +616,7 @@ def status(settings):
               "Check tds-kiosk-watchdog.timer")
     else:
         line("OK", "Cable watchdog", "Only used in cable mode")
+    show_batteries(sysfs_root)
     return int(failed)
 
 
@@ -656,6 +752,13 @@ def logs():
             print(event)
 
 
+def connect_wifi():
+    settings = read_settings(SETTINGS)
+    if settings["TDS_PLATFORM"] != "hardware":
+        raise KioskError("The Hyper-V Default Switch does not use the guest Wi-Fi picker.")
+    picker(allow_skip=True)
+
+
 def maintenance():
     while True:
         action = menu("TDS kiosk maintenance", [
@@ -676,6 +779,8 @@ def maintenance():
                     code, value = dialog("--inputbox", "Enter the host DNS label or IPv4 address.", "10", "68")
                     if code == 0:
                         run([action, mode, value] if mode == "--lan" else [action, value])
+            elif action == "wifi":
+                connect_wifi()
             elif action != "exit" or accept("Reboot into the kiosk?"):
                 run([action])
         except (KioskError, OSError, subprocess.SubprocessError, ValueError) as error:
@@ -689,7 +794,8 @@ def maintenance():
 
 def run(argv):
     if not argv:
-        return maintenance()
+        with quiet_console():
+            return maintenance()
     action, *args = argv
     if action == "_read-cidata" and len(args) == 1:
         try:
@@ -723,13 +829,14 @@ def run(argv):
             restart_browser()
         return 0
     if action == "firstboot" and not args:
-        firstboot(read_settings(SETTINGS, before_firstboot=not CHOICE.exists()))
+        settings = read_settings(SETTINGS, before_firstboot=not CHOICE.exists())
+        if settings["TDS_PLATFORM"] == "hardware" and not CHOICE.exists():
+            with quiet_console():
+                firstboot(settings)
         return 0
     if action == "wifi" and not args:
-        settings = read_settings(SETTINGS)
-        if settings["TDS_PLATFORM"] != "hardware":
-            raise KioskError("The Hyper-V Default Switch does not use the guest Wi-Fi picker.")
-        picker(allow_skip=True)
+        with quiet_console():
+            connect_wifi()
         return 0
     if action == "status" and not args:
         return status(read_settings(SETTINGS))
@@ -770,6 +877,8 @@ def main():
         return 1
     try:
         return run(sys.argv[1:])
+    except KeyboardInterrupt:
+        return 130
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         print(safe_error(error), file=sys.stderr)
         return 1

@@ -8,6 +8,8 @@ ConditionPathExists=/etc/tds-kiosk/kiosk.conf
 Type=oneshot
 ExecStart=/usr/local/sbin/tds-kiosk-provision
 TimeoutStartSec=45min
+StandardOutput=journal
+StandardError=journal
 
 [Install]
 WantedBy=multi-user.target
