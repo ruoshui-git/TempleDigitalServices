@@ -86,13 +86,14 @@ def pause_systemd_console():
                 signal.pthread_sigmask(signal.SIG_SETMASK, mask)
             yield
         finally:
-            with interrupt_signals(signal.SIG_IGN):
-                try:
-                    if redirected:
-                        fcntl.ioctl(console, termios.TIOCCONS)
-                finally:
-                    os.close(master)
-                    os.close(sink)
+            mask = signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPT_SIGNALS)
+            try:
+                if redirected:
+                    fcntl.ioctl(console, termios.TIOCCONS)
+            finally:
+                os.close(master)
+                os.close(sink)
+                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
 
 
 @contextmanager
@@ -100,21 +101,39 @@ def quiet_console():
     if not on_virtual_terminal():
         yield
         return
+    # Only the first signal interrupts the screen. Later signals, and any that
+    # arrive once cleanup starts, wait until both console settings are restored.
+    state = {"armed": True, "deferred": False}
+
+    def interrupt(_signum, _frame):
+        if state["armed"]:
+            state["armed"] = False
+            raise KeyboardInterrupt
+        state["deferred"] = True
+
     # The console redirect is exclusive. Hold it until printk has been restored.
-    with interrupt_signals(), pause_systemd_console():
-        fields = PRINTK.read_text(encoding="ascii").split()
-        if not fields:
-            raise KioskError("Could not read the kernel console level.")
-        level = int(fields[0])
+    # A signal raised while disarming also disarms, so each restore still runs.
+    with interrupt_signals(interrupt), pause_systemd_console():
         try:
-            # printk prints priorities strictly below the threshold (error is 3).
-            if level > 4:
-                PRINTK.write_text("4\n", encoding="ascii")
-            yield
-        finally:
-            with interrupt_signals(signal.SIG_IGN):
+            fields = PRINTK.read_text(encoding="ascii").split()
+            if not fields:
+                raise KioskError("Could not read the kernel console level.")
+            level = int(fields[0])
+            try:
+                # printk prints priorities strictly below the threshold (error is 3).
                 if level > 4:
-                    PRINTK.write_text(f"{level}\n", encoding="ascii")
+                    PRINTK.write_text("4\n", encoding="ascii")
+                yield
+            finally:
+                try:
+                    state["armed"] = False
+                finally:
+                    if level > 4:
+                        PRINTK.write_text(f"{level}\n", encoding="ascii")
+        finally:
+            state["armed"] = False
+    if state["deferred"]:
+        raise KeyboardInterrupt
 
 
 def set_link(settings, link, name=None):

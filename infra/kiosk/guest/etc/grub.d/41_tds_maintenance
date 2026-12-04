@@ -5,15 +5,31 @@ set -euo pipefail
 # Keep its boot disk discovery, current kernel, initrd and root parameters.
 normal=$(/etc/grub.d/10_linux)
 awk '
+    # Drop standalone quiet flags. Quoted values stay intact, whitespace included.
+    function strip_quiet(line,    i, c, quoted, token, sep, out) {
+        for (i = 1; i <= length(line) + 1; i++) {
+            c = i <= length(line) ? substr(line, i, 1) : " "
+            if (!quoted && (c == " " || c == "\t")) {
+                if (token != "") {
+                    if (token !~ /^(quiet|splash|loglevel=[0-9]+|systemd\.show_status=.*)$/) out = out sep token
+                    token = ""
+                    sep = ""
+                }
+                if (i <= length(line)) sep = sep c
+            } else {
+                if (c == "\"") quoted = !quoted
+                token = token c
+            }
+        }
+        return out
+    }
     /^menuentry / && !copy {
         copy = 1
         print "menuentry \047TDS kiosk maintenance (text console)\047 --unrestricted --id tds-kiosk-maintenance {"
         next
     }
     copy && /^[[:space:]]+linux(efi)?[[:space:]]/ {
-        while (sub(/[[:space:]]+(quiet|splash|loglevel=[0-9]+|systemd\.show_status=[^[:space:]]+)([[:space:]]|$)/, " ")) {}
-        sub(/[[:space:]]+$/, "")
-        $0 = $0 " systemd.unit=multi-user.target systemd.mask=lightdm.service systemd.show_status=yes console=tty1"
+        $0 = strip_quiet($0) " systemd.unit=multi-user.target systemd.mask=lightdm.service systemd.show_status=yes console=tty1"
         kernel = 1
     }
     copy { print }

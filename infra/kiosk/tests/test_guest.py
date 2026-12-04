@@ -115,6 +115,44 @@ class QuietConsoleTests(unittest.TestCase):
             raise OSError("fixture screen failed")
         self.assert_restored()
 
+    def test_sigterm_after_ctrl_c_waits_for_the_console_restore(self):
+        def interrupt_restore(target, operation):
+            if not isinstance(target, int):
+                signal.raise_signal(signal.SIGTERM)
+            self.redirect(target, operation)
+
+        self.ioctl.side_effect = interrupt_restore
+        with self.assertRaises(KeyboardInterrupt), main.quiet_console():
+            signal.raise_signal(signal.SIGINT)
+        self.assert_restored()
+
+    def test_only_the_first_signal_interrupts_before_cleanup(self):
+        reached = False
+        with self.assertRaises(KeyboardInterrupt), main.quiet_console():
+            with self.assertRaises(KeyboardInterrupt):
+                signal.raise_signal(signal.SIGINT)
+            signal.raise_signal(signal.SIGTERM)
+            reached = True
+        self.assertTrue(reached)
+        self.assert_restored()
+
+    def test_signal_during_printk_restore_is_raised_after_both_restores(self):
+        printk = self.printk
+
+        class SignalOnRestore:
+            def read_text(self, **kwargs):
+                return printk.read_text(**kwargs)
+
+            def write_text(self, text, **kwargs):
+                if text == "7\n":
+                    signal.raise_signal(signal.SIGTERM)
+                return printk.write_text(text, **kwargs)
+
+        with (patch.object(main, "PRINTK", SignalOnRestore()),
+              self.assertRaises(KeyboardInterrupt), main.quiet_console()):
+            self.assertTrue(self.redirected)
+        self.assert_restored()
+
     def test_denied_console_claim_preserves_previous_redirection_and_restores_printk(self):
         self.ioctl.side_effect = OSError("fixture console busy")
         with self.assertRaises(OSError), main.quiet_console():
@@ -665,7 +703,8 @@ class FrontDoorTests(unittest.TestCase):
             fixture = Path(root) / "grub-source"
             fixture.write_text("#!/bin/sh\ncat <<'EOF'\nmenuentry 'Ubuntu' {\n"
                                "    search --fs-uuid --set=root SAMPLE\n"
-                               "    linux /vmlinuz-6.8 root=UUID=SAMPLE ro quiet loglevel=3 splash systemd.show_status=no\n"
+                               "    linux /vmlinuz-6.8 root=UUID=SAMPLE ro quiet loglevel=3 splash"
+                               " example=\"keep quiet  here\" systemd.show_status=no\n"
                                "    initrd /initrd.img-6.8\n}\nmenuentry 'Other' {\n}\nEOF\n")
             fixture.chmod(0o755)
             command = script.replace("/etc/grub.d/10_linux", str(fixture))
@@ -673,9 +712,10 @@ class FrontDoorTests(unittest.TestCase):
             self.assertIn("TDS kiosk maintenance (text console)", rendered)
             self.assertIn("--unrestricted --id tds-kiosk-maintenance", rendered)
             self.assertIn("search --fs-uuid --set=root SAMPLE", rendered)
-            self.assertIn("root=UUID=SAMPLE ro systemd.unit=multi-user.target", rendered)
+            self.assertIn("root=UUID=SAMPLE ro example=\"keep quiet  here\" systemd.unit=multi-user.target", rendered)
             self.assertIn("systemd.show_status=yes", rendered)
-            self.assertNotRegex(rendered, r"\b(?:quiet|splash|loglevel)\b")
+            self.assertNotIn("systemd.show_status=no", rendered)
+            self.assertNotRegex(rendered.replace("keep quiet  here", ""), r"\b(?:quiet|splash|loglevel)\b")
             self.assertIn("systemd.mask=lightdm.service", rendered)
             self.assertIn("initrd /initrd.img-6.8", rendered)
             self.assertNotIn("Other", rendered)
