@@ -146,3 +146,6 @@ Planned under D-026 against CONTRACTS v1.5 and [kiosk-install contract v1.3](con
 | Task | Assignment | Delegate task identifier | State |
 | --- | --- | --- | --- |
 | 11.0 | Orchestrator, `codex_ws2` / `gpt-6.2-sol` (high) | `delegate-task:06d2e8af-d6b5-48b1-ab41-5b4b1653c93e` | Running |
+| 11.1 | Guest and offline installer, `codex_ws3` / `gpt-6.2-sol` | `delegate-task:5dc26f27-5aa4-4e83-8068-5a3ee1bd53b3` | Integrated `22948ba`. |
+| 11.2 | Windows tooling, `codex_ws4` / `gpt-6.2-sol` | `delegate-task:ad222b69-2069-4493-b4c1-5967b4215693` | Integrated `a614771`. |
+| 11.3 | Service Desk, `codex_ws2` / `gpt-6.2-sol` | `delegate-task:833dac9f-d5e2-4a8a-a02a-eb5babc906fe` | Integrated `954953d`. |

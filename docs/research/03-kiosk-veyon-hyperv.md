@@ -1,5 +1,7 @@
 # Research 1.3 — Veyon, Linux kiosk, Hyper-V, networking
 
+> Historical research. Veyon and top-level external forms were retired by D-026.
+
 _Delegate: codex_ws4 / gpt-6.2-sol (high). Task `delegate-task:df3a0b89`. Received 2026-12-01. Condensed by root. Guest-side items are untested._
 
 ## Recommendations

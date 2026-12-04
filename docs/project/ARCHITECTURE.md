@@ -11,13 +11,13 @@ _v0.3 adds §12 (binding contracts from re-review 2.2, RR-01…RR-12). **Where �
  │ FrankenPHP CC  https :8121 (all)                 │◄── collector / secretary browsers
  │                http  :8120 (member routes only)  │◄── member phones (Wi-Fi)
  │ each app: own SQLite (WAL) + own private storage │
- │ Chrome (PDF rendering) · Veyon Master            │
+ │ Chrome (PDF rendering)                          │
  └──────────────┬───────────────────────────────────┘
                 │ Hyper-V Default Switch
        ┌────────▼──────────────────────────┐
        │ Xubuntu 24.04 kiosk VM (X11)      │  trusts the FrankenPHP local CA
-       │ Chromium --kiosk https://…:8111/kiosk │
-       │ Veyon Service (key-file auth)     │
+       │ Chromium kiosk and connecting    │
+       │ screen (KI-11)                    │
        └───────────────────────────────────┘
  WSL2 Ubuntu: development, agent worktrees, Pest + Playwright (same pinned FrankenPHP/PHP)
 ```
@@ -88,7 +88,7 @@ docs/                   project/ design/ research/ user/
 - `workstations`(public_id, name, device_token_hash, pairing_code_hash, pairing_expires_at, paired_at, last_seen_at, **session_generation** int, active_session_id)
 - `service_sessions`(public_id, workstation_id, generation, employee_id, status[active|ended], revision, screen JSON, draft JSON, draft_seq, response JSON, started_at, ended_at, end_reason)
 - `session_events`(session_id, seq, actor, type, data JSON (allowlisted), created_at)
-- `external_apps`(key, name_zh, name_en, url, origin, mode[iframe|top_level], status[active|blocked], note)
+- `external_apps`(key, name_zh, name_en, url, origin, mode[iframe], status[active|blocked], note)
 - `registrations`(public_id, session_id, state, revision)
 - `registration_submissions`(registration_id, version, data JSON, submitted_at, review_status, review_note): immutable versions
 - `agreement_documents`(public_id, registration_id, version, submission_version, status[prepared|superseded|signed|signed_superseded], reviewed_pdf_path, reviewed_sha256, signed_pdf_path, signed_sha256, certificate JSON)
@@ -140,14 +140,14 @@ docs/                   project/ design/ research/ user/
 - **Employee cannot sign (SD-22):**
   - Signature routes exist only under the kiosk middleware, and the console bundle contains no signature component.
   - Test: an employee session gets 403 or 404 on every kiosk mutation.
-  - During `awaiting_signature` the console banner reads `访客签名中——请勿使用 Veyon 远程控制` (SD-23).
+  - During `awaiting_signature` the console banner reads `访客签名中` / `Visitor is signing.` (SD-23, D-026).
 
 ### 4.5 External apps (SD-8, SD-17–19; AR-12)
-- **`iframe` mode (default):**
+- **`iframe` mode:**
   - The kiosk renders `<iframe sandbox="allow-forms allow-scripts allow-same-origin">`, with no top-navigation and no popups, inside the kiosk shell with a `返回服务台` request button.
   - Polling continues in the parent page, so the employee can switch screens at any time.
   - `frame-src` lists only configured origins.
-- **`top_level` mode** is documented and supported. The kiosk navigates away; the return path is the Veyon action **Run program → `kiosk-return`** (named exactly in the console's help panel) or the kiosk watchdog (`infra/kiosk`).
+- Under CONTRACTS v1.5, legacy `top_level` rows are converted to blocked iframe entries with their notes preserved. An administrator verifies framing before reactivation.
 - Completion is a manual mark by the employee (SD-19). No DOM access, API or auto-submit.
 - **Seeds:**
   - **(a)** `chmeetings-test`, with the owner's URL and status `blocked` ("requires sign-in; awaiting public link"). The owner can activate it from the admin UI once a public link exists.
@@ -158,7 +158,6 @@ docs/                   project/ design/ research/ user/
 - Manual screen palette and a guided-workflow panel driven by state.
 - **Kiosk mirror:** the same kiosk screen components rendered read-only from the polled state plus the draft.
 - Response/review panel, session timeline, history (employee: own sessions; admin: all).
-- Veyon help panel.
 
 ## 5. Check Collect (`apps/check-collect`)
 
@@ -325,13 +324,13 @@ Every file (image, signature, report, export) is authorized **through its parent
 - **Integration WSL profile** (`memory=7GB`) is applied before kiosk-VM sessions (D-009 procedure). Browser-heavy suites run serially.
 - **Tested edge cases:** paths with spaces and CJK characters, LF/CRLF handling of `.sh` and `.ps1`, Windows file-handle locks during reset.
 
-## 8. Kiosk VM and Veyon (SD-24, SD-25, T-3)
-- As in research 03:
-  - Gen2, 2 vCPU / 2 GiB, Xubuntu 24.04.5 Minimal;
-  - `provision.sh` (kiosk user, autologin, `kiosk-browser.service`, Chromium policies allowlisting the SD HTTPS origin plus active external-app origins, Xfce/Xorg lockdown, local CA trust, `kiosk-return`);
-  - Veyon 4.11.6 key-file auth, private key only on the host, guest 11100 firewalled to the host IP.
-- Checkpoints: base and validated. Host operations (VM creation, Veyon Master install, CA trust, firewall rules) need owner approval at execution time.
-- **Proven early:** VM build and Veyon return run in the M2 window, in parallel with app work.
+## 8. Kiosk runtime (SD-25, KI-2, KI-10, KI-11, T-3)
+
+- The Hyper-V reference guest uses Gen2 Secure Boot, 2 vCPU, 2 GiB RAM and Xubuntu 24.04. The same guest renderer supports the physical installer.
+- `provision.sh` installs Chromium kiosk policy, the demo CA and a locked Xfce/Xorg session with LightDM autologin. Chromium can load the configured HTTPS destinations and one local connecting page.
+- UFW denies incoming traffic. The `lan` profile allows local-subnet mDNS replies. Hostwatch proves the discovered Service Desk endpoint over trusted HTTPS before updating the managed host mapping.
+- The guest checks the Service Desk `/up` endpoint and shows the bilingual connecting screen during a sustained outage. It returns to Service Desk automatically within 30 seconds of recovery. See [kiosk-install §11](contracts/kiosk-install.md#11-amendments-v13-d-026-veyon-retired).
+- Hyper-V checkpoints preserve the offline base and validated guest. See [VM acceptance](../KIOSK_SETUP.md#pairing-and-acceptance) and [physical setup](../KIOSK_PHYSICAL_SETUP.md).
 
 ## 9. Testing and evidence (T-1–T-6; AR-19)
 - Static: Pint, Larastan level 6, ESLint, `vue-tsc`.
@@ -349,7 +348,7 @@ Every file (image, signature, report, export) is authorized **through its parent
    - cookie and CSRF isolation; CSP with nonce; audit, redaction and idempotency infrastructure; PDF service; diagnostics; CI; Boost; dev scripts;
    - **risk smokes:** the Windows FrankenPHP packaging prototype (Install/Start for both apps); PDF CJK and Bold; the signed-derivative composition tool; AES ZIP on both runtimes; enforced CSP with PDF.js; both apps in one browser;
    - **contract freeze:** routes, DTO/TS types, migrations ownership per slice.
-2. **M2 — Check Collect:** domain (models, transitions, triggers, manifest) → parallel slices: member flow · collector workspace · batches/exports/secretary. **In parallel (root + infra worker, owner-approved host ops):** kiosk VM + Veyon + return path.
+2. **M2 — Check Collect:** domain (models, transitions, triggers, manifest) → parallel slices: member flow · collector workspace · batches/exports/secretary. **In parallel (root + infra worker, owner-approved host ops):** original kiosk VM and external-form return path (since revised by D-026).
 3. **M3 — Service Desk:** core (pairing, sessions, protocol, console and kiosk shells) → parallel slices: guided workflow + documents + signing · external apps + history + mirror.
 4. **M4 — Integration:** demo seeders (about 100 checks covering DEMO-2), Windows scripts finalized, acceptance suite on Windows, kiosk VM end to end, document verification.
 5. **M5 — Independent reviews** (security, correctness, UX/a11y, docs) and remediation.
@@ -436,9 +435,8 @@ Concurrency: ≤ 3 heavy WSL workers; M2 and M3 slices are interleaved within th
 - **Confirmation refusal** ("需要修改") moves to `correction_requested` and presents `info_request` prefilled with vN.
 - **Successor link:** `registrations.previous_registration_id` (nullable) when an admin starts a new registration for the same visitor after `completed`.
 - **External apps:**
-  - Launch is single-use per `screen_id`. After a kiosk browser restart the kiosk shows the screen's return-pending state, never an automatic relaunch of a `top_level` URL.
+  - Launch is single-use per `screen_id`. After a kiosk browser restart the kiosk shows the screen's return-pending state.
   - The mock external form is served from a **separate origin** (its own FrankenPHP site block on a distinct port, e.g. `:8112`) so the iframe sandbox gives real isolation.
-  - The Veyon action is named per the Veyon 4.11 UI ("**Start application**" / 启动应用程序). M2 verifies the exact label.
 - **Signed derivative acceptance rule:** each imported page, rasterized at 100 dpi, must be pixel-identical (or under 0.1% differing pixels, to allow for anti-aliasing) to the same page of the reviewed PDF. Extracted text must be identical. The certificate page is appended last.
 
 ### 12.5 Runtime and operations (RR-12)

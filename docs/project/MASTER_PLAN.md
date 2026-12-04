@@ -1,5 +1,7 @@
 # Consolidated Implementation Plan — for owner approval
 
+> This is the original plan. Veyon and top-level external forms were retired by D-026. See [current kiosk setup](../KIOSK_SETUP.md).
+
 _Status: **APPROVED by the owner with changes on 2026-12-01** (see D-011/D-012). Architecture v0.3 after two independent reviews. Nothing in §4–§6 is implemented before approval. Details: `ARCHITECTURE.md` (v0.3), `DECISIONS.md`, `DESIGN_SYSTEM.md`, `MASTER_REQUIREMENTS.md`, `REVIEW_FINDINGS.md`._
 
 ## 1. What gets built

@@ -1,5 +1,7 @@
 # Project state
 
+> The historical records below predate M11. Veyon and top-level external forms were retired by D-026. See [M11 test results](../TEST_RESULTS.md#m11-kiosk-recovery-and-iframe-only-external-forms).
+
 Updated 2026-12-03.
 
 ## Latest milestone: M10 physical kiosk install (closed 2026-12-03)

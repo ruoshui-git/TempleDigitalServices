@@ -18,7 +18,6 @@ Recorded: 2026-11-30 (US local) / 2026-12-01 UTC. Root agent: Claude Opus 5.5, n
 | Networks | Wi-Fi <HOST_WIFI_IP>/24 (Private profile), Tailscale <TAILSCALE_IP>, VPN-like `Local Area Connection` <VPN_IP> (Public) |
 | Browsers | Chrome, Edge installed |
 | Tools (Windows) | git 2.38.1, gh (logged in as `ruoshui-git`, scopes repo/workflow), node via nvm4w, dotnet, python (pyenv-win shim is broken for `python -c`), choco, winget. **No PHP/Composer.** |
-| Veyon | Not installed |
 
 ## WSL2
 
@@ -88,7 +87,7 @@ Not attempted: a third delegation level, and stopping WSL (see below).
 - **Decision for now: no `.wslconfig` change.** Changing it requires `wsl --shutdown`, which would interrupt the ERPNext stack and other sessions. Instead cap concurrency at **≤ 3 heavy WSL workers** and run Playwright suites one at a time.
 - Proposed profiles (apply only with owner approval, when WSL is idle):
   - *Development*: `memory=10GB`, `processors=12`, `swap=8GB` — leaves ~5.5 GB for Windows, T3 and the browsers.
-  - *Integration/final testing*: `memory=7GB`, `processors=8` — frees room for a 2.5–3 GB Hyper-V kiosk VM, Veyon and Windows browsers.
+  - *Integration/final testing*: `memory=7GB`, `processors=8` — frees room for a 2.5–3 GB Hyper-V kiosk VM and Windows browsers.
   - Restoration: the original file content is recorded in the WSL2 table above; restore it verbatim, then `wsl --shutdown`.
 
 ## WSL stop/restart resilience (tested 2026-12-01, owner-authorized)

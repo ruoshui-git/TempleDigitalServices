@@ -1,5 +1,7 @@
 # Physical kiosk installer research
 
+> Historical research. Veyon was retired by D-026. See the [current physical kiosk guide](../KIOSK_PHYSICAL_SETUP.md).
+
 ## Offline installation
 
 Use Canonical’s Ubuntu 24.04.5 amd64 live-server release. The published file list shows a signed HWE kernel and initrd, the HWE kernel meta-package, the firmware meta-package and its split payloads, and `wpasupplicant` in the media pool. Boot the HWE installer and select `linux-generic-hwe-24.04` in autoinstall. Keep the installer refresh, online updates, SSH installation and driver downloads disabled during the disk install. [Ubuntu release and checksums](https://releases.ubuntu.com/24.04.5/) · [Media file list](https://releases.ubuntu.com/24.04.5/ubuntu-24.04.5-live-server-amd64.list) · [Subiquity configuration reference](https://canonical-subiquity.readthedocs-hosted.com/en/latest/reference/autoinstall-reference.html)
