@@ -57,15 +57,23 @@ test("installs an isolated offline fallback and recovers after the host returns"
   let healthStatus = 204;
   let healthProbes = 0;
   let slowProbes = 0;
+  let probesInFlight = 0;
+  let peakProbesInFlight = 0;
   await context.route(`${serviceDesk}/up`, async (route) => {
-    if (healthStatus === 200) {
-      slowProbes++;
-      await delay(4_000);
-      await route.fulfill({ status: 200 });
-      return;
+    probesInFlight++;
+    peakProbesInFlight = Math.max(peakProbesInFlight, probesInFlight);
+    try {
+      if (healthStatus === 200) {
+        slowProbes++;
+        await delay(4_000);
+        await route.fulfill({ status: 200 });
+        return;
+      }
+      await route.fulfill({ status: healthStatus });
+      healthProbes++;
+    } finally {
+      probesInFlight--;
     }
-    await route.fulfill({ status: healthStatus });
-    healthProbes++;
   });
   await context.setOffline(true);
   try {
@@ -89,7 +97,9 @@ test("installs an isolated offline fallback and recovers after the host returns"
   healthStatus = 200;
   await expect(pairing).toBeVisible({ timeout: 12_000 });
   await expect(page).toHaveURL(`${serviceDesk}/kiosk`);
-  expect(slowProbes).toBe(1);
+  // A gateway error on the first /kiosk load may show the offline page again, so count overlap, not successes.
+  expect(slowProbes).toBeGreaterThan(0);
+  expect(peakProbesInFlight).toBe(1);
   expect(await cacheContents()).toEqual(cache);
 });
 
