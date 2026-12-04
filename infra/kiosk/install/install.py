@@ -13,6 +13,14 @@ import sys
 
 import yaml
 
+libexec = Path(__file__).resolve().parent / "guest/usr/local/libexec"
+if not libexec.is_dir():
+    libexec = Path(__file__).resolve().parents[1] / "guest/usr/local/libexec"
+sys.path.insert(0, str(libexec))
+from tds_kiosk_config import (PUBLIC_CONFIG, SNAP_FILES, certificate_info,
+                              payload_file, payload_hashes, physical_settings,
+                              read_payload_file, verify_file)
+
 
 WORK = Path("/run/tds-kiosk-install")
 TARGET = Path("/target")
@@ -29,10 +37,6 @@ MEDIA_PACKAGES = {
     "wpasupplicant": "pool/main/w/wpa/wpasupplicant_2%3a2.10-21ubuntu0.4_amd64.deb",
     "wireless-regdb": "pool/main/w/wireless-regdb/wireless-regdb_2026.02.04-0ubuntu1~24.04.1_all.deb",
 }
-PUBLIC_CONFIG = {"kiosk.conf", "demo-root.crt"}
-REQUIRED_PAYLOAD = PUBLIC_CONFIG | {"grub.key"}
-PACKAGE_FILES = re.compile(r"debs/[a-z0-9][a-z0-9A-Z_.+~%-]*\.deb")
-SNAP_FILES = re.compile(r"snaps/[a-z0-9][a-z0-9_.+-]*\.(snap|assert)")
 NETWORK_PACKAGES = (
     "network-manager", "avahi-daemon", "avahi-utils", "libnss-mdns",
     "wpasupplicant", "wireless-regdb", "whiptail",
@@ -88,48 +92,19 @@ def select_disks(devices, live_media_id):
     return seed["name"], target
 
 
-def payload_hashes(source, manifest_digest):
-    manifest = source / "manifest.sha256"
-    manifest_bytes = manifest.read_bytes()
-    if hashlib.sha256(manifest_bytes).hexdigest() != manifest_digest:
-        raise ValueError("CIDATA manifest checksum mismatch.")
-    hashes = {}
-    for line in manifest_bytes.decode("ascii").splitlines():
-        match = re.fullmatch(r"([0-9a-f]{64})  (\S+)", line)
-        if not match:
-            raise ValueError("Invalid CIDATA manifest.")
-        digest, name = match.groups()
-        if name in hashes or (name not in REQUIRED_PAYLOAD and not PACKAGE_FILES.fullmatch(name)
-                              and not SNAP_FILES.fullmatch(name)):
-            raise ValueError("Unexpected or duplicate CIDATA payload entry.")
-        hashes[name] = digest
-    if not REQUIRED_PAYLOAD.issubset(hashes) or not any(PACKAGE_FILES.fullmatch(name) for name in hashes):
-        raise ValueError("Missing required CIDATA files.")
-    snaps = {Path(name).stem for name in hashes if name.endswith(".snap")}
-    assertions = {Path(name).stem for name in hashes if name.endswith(".assert")}
-    if snaps != assertions:
-        raise ValueError("CIDATA snap pairs are incomplete.")
-    return hashes
-
-
-def verify_file(path, digest):
-    with path.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
-            raise ValueError("CIDATA file checksum mismatch.")
-
-
 def verify_payload(source, destination, manifest_digest):
     hashes = payload_hashes(source, manifest_digest)
     destination.mkdir(mode=0o700)
     for name, digest in hashes.items():
+        staged = payload_file(source, name)
         if SNAP_FILES.fullmatch(name):
             # The live install runs from RAM. Stream snap bundles from CIDATA
             # now and copy them to the target disk during the late command.
-            verify_file(source / name, digest)
+            verify_file(staged, digest)
             continue
         target = destination / name
         target.parent.mkdir(exist_ok=True)
-        shutil.copyfile(source / name, target)
+        shutil.copyfile(staged, target)
         if name == "grub.key":
             target.chmod(0o600)
         verify_file(target, digest)
@@ -159,7 +134,7 @@ def stage_snap_bundle(state):
             for name, digest in payload_hashes(source, manifest_digest).items():
                 if SNAP_FILES.fullmatch(name):
                     destination = stage / Path(name).name
-                    shutil.copyfile(source / name, destination)
+                    shutil.copyfile(payload_file(source, name), destination)
                     verify_file(destination, digest)
         stage.replace(state / "snaps")
     finally:
@@ -218,13 +193,7 @@ def verify_media(manifest_digest):
 
 
 def settings_hostname(settings):
-    values = dict(line.split("=", 1) for line in settings.read_text().splitlines())
-    name = values.get("TDS_KIOSK_HOSTNAME", "")
-    if values.get("TDS_PLATFORM") != "hardware" or values.get("TDS_HOST_LINK") not in {"lan", "cable"}:
-        raise ValueError("The CIDATA settings must select a physical kiosk host link.")
-    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", name):
-        raise ValueError("The CIDATA settings contain an invalid kiosk hostname.")
-    return name
+    return physical_settings(read_payload_file(settings, 65536).decode("ascii"))["TDS_KIOSK_HOSTNAME"]
 
 
 def probe_install_disks():
@@ -315,6 +284,7 @@ def preflight(payload_digest, media_digest):
 
     read_grub_hash(payload / "grub.key")
     settings_hostname(payload / "kiosk.conf")
+    certificate_info(read_payload_file(payload / "demo-root.crt", 65536).decode("ascii"))
     verify_media(media_digest)
     for name, path in MEDIA_PACKAGES.items():
         shutil.copyfile(MEDIA / path, payload / "debs" / f"{name}.deb")

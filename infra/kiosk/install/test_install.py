@@ -9,6 +9,7 @@ from unittest.mock import patch
 import yaml
 
 import install
+from tds_kiosk_config import REQUIRED_PAYLOAD
 
 GIB = 1024**3
 GRUB_FIXTURE = "grub.pbkdf2.sha512.10000." + "A" * 128 + "." + "B" * 128
@@ -132,7 +133,7 @@ class VerifyPayload(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.source = Path(directory.name) / "source"
         self.dest = self.source.with_name("verified")
-        self.data = {name: b"fixture" for name in install.REQUIRED_PAYLOAD | {"debs/network-manager.deb"}}
+        self.data = {name: b"fixture" for name in REQUIRED_PAYLOAD | {"debs/network-manager.deb"}}
 
     def write_payload(self):
         lines = []
@@ -232,6 +233,14 @@ class RenderedSchema(unittest.TestCase):
         rendered["autoinstall"]["storage"] = install.storage_config("/dev/sdb", {"wwn": "0x1234567890abcdef"})
         jsonschema.validate(rendered["autoinstall"], schema)
 
+    @unittest.skipUnless(os.environ.get("TDS_KIOSK_SEED"), "requires the rendered Windows fixture")
+    def test_rendered_seed_contains_valid_public_material_for_shared_guest_checks(self):
+        payload = Path(os.environ["TDS_KIOSK_SEED"]).parent / "tds"
+        self.assertTrue(install.settings_hostname(payload / "kiosk.conf"))
+        fingerprint, subject, _ = install.certificate_info((payload / "demo-root.crt").read_text(encoding="ascii"))
+        self.assertRegex(fingerprint, r"^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$")
+        self.assertTrue(subject)
+
     def test_apt_uses_only_local_debs_and_installed_status(self):
         command = install.apt_arguments([Path("/package.deb")])
         self.assertIn("Dir::Etc::SourceList=/dev/null", command)
@@ -240,6 +249,16 @@ class RenderedSchema(unittest.TestCase):
         self.assertIn("--assume-yes", command)
         self.assertIn("--no-remove", command)
         self.assertEqual(command[-1], "/package.deb")
+
+    def test_install_accepts_missing_lan_name_for_first_boot_and_denies_invalid_origin(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "kiosk.conf"
+            settings = "TDS_PLATFORM=hardware\nTDS_HOST_LINK=lan\nTDS_KIOSK_HOSTNAME=fixture\n"
+            path.write_text(settings, encoding="ascii")
+            self.assertEqual(install.settings_hostname(path), "fixture")
+            path.write_text(settings + "TDS_CHMEETINGS_ORIGIN=https://example.invalid/form\n", encoding="ascii")
+            with self.assertRaisesRegex(ValueError, "exact ChMeetings HTTPS origin"):
+                install.settings_hostname(path)
 
     def test_failed_package_simulation_keeps_storage_disarmed(self):
         with TemporaryDirectory() as temp:
@@ -267,6 +286,8 @@ class RenderedSchema(unittest.TestCase):
                 patch.object(install, "verify_payload"),
                 patch.object(install, "read_grub_hash"),
                 patch.object(install, "settings_hostname"),
+                patch.object(install, "read_payload_file", return_value=b"certificate"),
+                patch.object(install, "certificate_info"),
                 patch.object(install, "verify_media"),
                 patch.object(install, "source_status", return_value="/fixture/status"),
                 patch.object(install.shutil, "copyfile"),
@@ -286,7 +307,7 @@ class FinishInstall(unittest.TestCase):
             debs = payload / "debs"
             debs.mkdir(parents=True)
             (debs / "fixture.deb").write_bytes(b"fixture")
-            for filename in install.REQUIRED_PAYLOAD:
+            for filename in REQUIRED_PAYLOAD:
                 (payload / filename).write_bytes(b"fixture")
             (payload / "kiosk.conf").write_text("TDS_PLATFORM=hardware\nTDS_HOST_LINK=lan\nTDS_KIOSK_HOSTNAME=fixture\n")
             hash_file = work / "maintenance.hash"
