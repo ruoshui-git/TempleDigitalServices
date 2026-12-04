@@ -3,7 +3,7 @@
 param()
 
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'lib/TdsKiosk.psm1') -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot 'lib/TdsKiosk.psm1') -Force -DisableNameChecking
 $vm = Get-TdsManagedKioskVM
 if (!$vm -or $vm.State -eq 'Off') { return }
 if ($vm.State -ne 'Running') { throw "Resume the VM before requesting guest shutdown. State: $($vm.State)" }

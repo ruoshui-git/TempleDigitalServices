@@ -11,8 +11,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'lib/TdsDemo.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'lib/TdsKiosk.psm1') -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot 'lib/TdsDemo.psm1') -Force -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot 'lib/TdsKiosk.psm1') -Force -DisableNameChecking
 
 $paths = Get-TdsPaths $DataRoot
 $kioskPaths = Get-TdsPaths (Join-Path $paths.Home 'kiosk')

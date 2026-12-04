@@ -3,7 +3,7 @@
 param()
 
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'lib/TdsKiosk.psm1') -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot 'lib/TdsKiosk.psm1') -Force -DisableNameChecking
 $vm = Get-TdsManagedKioskVM
 if (!$vm) { throw 'Run New-KioskVM.ps1 first.' }
 if ($vm.State -eq 'Running') { return }

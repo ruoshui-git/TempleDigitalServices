@@ -3,7 +3,7 @@
 param([Parameter(Mandatory)][ValidateSet('base-OS', 'validated-kiosk')][string]$Name)
 
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'lib/TdsKiosk.psm1') -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot 'lib/TdsKiosk.psm1') -Force -DisableNameChecking
 $vm = Get-TdsManagedKioskVM
 if (!$vm -or $vm.State -ne 'Off') { throw 'Shut down the managed TDS-Kiosk VM first.' }
 $checkpoints = @(Get-VMSnapshot -VM $vm | Select-Object -ExpandProperty Name)

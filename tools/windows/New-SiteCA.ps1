@@ -3,7 +3,7 @@
 param([Parameter(Mandatory)][string]$BackupPath)
 
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'lib/TdsDemo.psm1') -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot 'lib/TdsDemo.psm1') -Force -DisableNameChecking
 $parent = [IO.Path]::GetFullPath((Split-Path -Parent ([IO.Path]::GetFullPath($BackupPath, $PWD.ProviderPath))))
 $name = Split-Path -Leaf $BackupPath
 if ($name -notmatch '\A[^<>:"/\\|?*]+\.pfx\z') { throw 'Choose a new .pfx backup file.' }
