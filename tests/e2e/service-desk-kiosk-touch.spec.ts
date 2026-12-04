@@ -129,6 +129,7 @@ test("pairs and completes kiosk screens by touch in portrait and landscape", asy
     await kiosk.goto(`${serviceDesk}/kiosk`);
     const pair = button(kiosk, "配对访客屏");
     await fits(kiosk, pair);
+    await fits(kiosk, kiosk.getByLabel("配对码"));
     if (browserName === "chromium") expect(await wakeLock()).toEqual({ acquired: 0, released: 0 });
     await capture(kiosk, `pair-${size.width}x${size.height}`);
     await kiosk.getByLabel("配对码").tap();
@@ -170,9 +171,15 @@ test("pairs and completes kiosk screens by touch in portrait and landscape", asy
     await capture(kiosk, "info-portrait");
     await kiosk.locator("#guided-name").fill("演示访客");
     await kiosk.locator("#guided-phone").fill("202-555-0142");
-    await kiosk.locator("#guided-language").tap();
-    await kiosk.getByRole("option", { name: "简体中文" }).tap();
-    await kiosk.locator("#guided-registration-consent").tap();
+    const language = kiosk.locator("#guided-language");
+    await fits(kiosk, language);
+    await language.tap();
+    const chinese = kiosk.getByRole("option", { name: "简体中文" });
+    await fits(kiosk, chinese);
+    await chinese.tap();
+    const consent = kiosk.locator("#guided-registration-consent");
+    await fits(kiosk, consent);
+    await consent.tap();
     await submit.tap();
     await button(staff, "审核通过并请访客确认").click();
     await button(kiosk, "确认无误").tap();
@@ -185,6 +192,7 @@ test("pairs and completes kiosk screens by touch in portrait and landscape", asy
     await fits(kiosk, confirm);
     await capture(kiosk, "reader-landscape");
     const next = button(kiosk, "下一页");
+    if (await next.isVisible()) await fits(kiosk, next);
     while (await confirm.isDisabled()) {
       await expect(next).toHaveAttribute("aria-disabled", "false");
       await next.tap();
@@ -198,6 +206,7 @@ test("pairs and completes kiosk screens by touch in portrait and landscape", asy
     await expect(sign).toBeDisabled();
     await fits(kiosk, sign);
     await draw(kiosk, browserName);
+    expect(await sign.evaluate((node) => getComputedStyle(node).touchAction)).not.toBe("none");
     await expect(sign).toBeEnabled();
     await sign.scrollIntoViewIfNeeded();
     await capture(kiosk, "signature-portrait");
@@ -218,8 +227,12 @@ test("pairs and completes kiosk screens by touch in portrait and landscape", asy
     const mockForm = iframe.contentFrame();
     await expect(mockForm.getByRole("heading", { name: "外部表单演示" })).toBeVisible();
     await fits(kiosk, button(kiosk, "请求返回服务台"));
-    await mockForm.getByRole("radio", { name: "上午场" }).tap();
-    await mockForm.getByRole("button", { name: "完成演示" }).tap();
+    const radio = mockForm.getByRole("radio", { name: "上午场" });
+    const finishMock = mockForm.getByRole("button", { name: "完成演示" });
+    await fits(kiosk, radio);
+    await fits(kiosk, finishMock);
+    await radio.tap();
+    await finishMock.tap();
     await expect(mockForm.getByRole("status")).toHaveText("演示已完成。请返回服务台。");
     await capture(kiosk, "mock-iframe");
     await button(kiosk, "请求返回服务台").tap();

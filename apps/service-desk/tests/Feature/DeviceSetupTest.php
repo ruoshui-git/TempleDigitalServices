@@ -2,6 +2,9 @@
 
 use App\Enums\StaffRole;
 use App\Models\User;
+use App\Models\Workstation;
+use App\ServiceDesk\DeskState;
+use App\ServiceDesk\Devices;
 use Inertia\Testing\AssertableInertia as Assert;
 
 test('verified staff can view device setup without an audit write', function (StaffRole $role): void {
@@ -63,6 +66,20 @@ test('device setup denies guests, unverified staff and HTTP', function (): void 
         ->get('https://desk.example.test/console/devices')
         ->assertRedirectToRoute('verification.notice');
     $this->actingAs(User::factory()->create())->get('http://desk.example.test/console/devices')->assertNotFound();
+});
+
+test('an active kiosk credential cannot access device setup', function (): void {
+    $station = new Workstation();
+    $station->name = 'Sample counter';
+    $station->generation_changed_at = DeskState::now();
+    $station->save();
+    [, $token] = Devices::pair(Devices::issue($station)['code']);
+
+    $this
+        ->withCookie(Devices::COOKIE, $token)
+        ->getJson('https://desk.example.test/kiosk/state')
+        ->assertOk();
+    $this->get('https://desk.example.test/console/devices')->assertRedirectToRoute('login');
 });
 
 test('the kiosk shell scopes the manifest and worker to the same origin', function (): void {

@@ -46,6 +46,16 @@ test("installs an isolated offline fallback and recovers after the host returns"
   ];
   expect(await cacheContents()).toEqual(cache);
 
+  let healthStatus = 204;
+  let healthProbes = 0;
+  await context.route(`${serviceDesk}/up`, async (route) => {
+    if (healthStatus === 200) {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({ status: healthStatus });
+    healthProbes++;
+  });
   await context.setOffline(true);
   try {
     const offline = await page.reload();
@@ -63,7 +73,11 @@ test("installs an isolated offline fallback and recovers after the host returns"
     await context.setOffline(false);
   }
 
+  await expect.poll(() => healthProbes).toBeGreaterThan(0);
+  await expect(page.getByRole("heading", { name: "正在连接服务台…" })).toBeVisible();
+  healthStatus = 200;
   await expect(pairing).toBeVisible({ timeout: 12_000 });
+  await expect(page).toHaveURL(`${serviceDesk}/kiosk`);
   expect(await cacheContents()).toEqual(cache);
 });
 

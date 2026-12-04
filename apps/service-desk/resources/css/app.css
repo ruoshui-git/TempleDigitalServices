@@ -38,6 +38,7 @@
 }
 
 [data-tds-audience='kiosk'] [data-slot='button'] {
+    min-width: var(--tds-target);
     height: auto;
     white-space: normal;
 }

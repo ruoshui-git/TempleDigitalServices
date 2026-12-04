@@ -4,6 +4,9 @@ import { checkCollect } from "./origins";
 
 process.env.TDS_DEMO_PASSWORD ??= randomBytes(24).toString("base64url");
 const touchSpecs = "**/service-desk-kiosk-touch.spec.ts";
+const offlineSpecs = "**/service-desk-kiosk-offline.spec.ts";
+const android = devices["Pixel 7"];
+const androidTablet = { width: 800, height: 1024 };
 
 export default defineConfig({
   testDir: ".",
@@ -11,10 +14,29 @@ export default defineConfig({
   workers: 1,
   projects: [
     { name: "demo", testMatch: "**/m4a-*.spec.ts" },
-    { name: "regression", testIgnore: ["**/m4a-*.spec.ts", touchSpecs], dependencies: ["demo"] },
-    { name: "iphone-webkit", testMatch: touchSpecs, use: { ...devices["iPhone 13"], browserName: "webkit", viewport: { width: 360, height: 640 } } },
-    { name: "ipad-webkit", testMatch: touchSpecs, use: { ...devices["iPad (gen 7)"], browserName: "webkit" } },
-    { name: "android-chromium", testMatch: touchSpecs, use: { ...devices["Pixel 7"] } },
+    { name: "regression", testIgnore: ["**/m4a-*.spec.ts", touchSpecs, offlineSpecs], dependencies: ["demo"] },
+    {
+      name: "iphone-webkit",
+      testMatch: touchSpecs,
+      use: { ...devices["iPhone 13"], browserName: "webkit", viewport: { width: 360, height: 640 } },
+    },
+    {
+      name: "ipad-webkit",
+      testMatch: touchSpecs,
+      use: { ...devices["iPad (gen 7)"], browserName: "webkit" },
+    },
+    {
+      name: "android-tablet-chromium",
+      testMatch: touchSpecs,
+      use: {
+        ...android,
+        browserName: "chromium",
+        viewport: androidTablet,
+        screen: androidTablet,
+        userAgent: android.userAgent.replace(/; Pixel 7\b| Mobile(?= Safari)/g, ""),
+      },
+    },
+    { name: "kiosk-offline-chromium", testMatch: offlineSpecs },
   ],
   outputDir: process.env.TDS_SMOKE_ARTIFACTS
     ? `${process.env.TDS_SMOKE_ARTIFACTS}/playwright`

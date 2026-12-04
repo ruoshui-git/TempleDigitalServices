@@ -8,15 +8,15 @@
     "unconfigured": "Device setup is not configured on this host. Ask an administrator to configure the setup link and site certificate authority fingerprint.",
     "ios": {
         "title": "iPhone and iPad",
-        "step1": "Open the setup link on the device. Compare the certificate fingerprint with the one shown here before installing the iOS profile from Settings → General → VPN & Device Management.",
+        "step1": "Open the setup link on the device and compare the certificate fingerprint with the one shown here. Download the iOS profile, then install it in Settings → General → VPN & Device Management.",
         "step2": "In Settings → General → About → Certificate Trust Settings, enable full trust for the site certificate authority. Open the visitor kiosk URL in Safari and use Share → Add to Home Screen.",
-        "step3": "Launch the kiosk from the Home Screen, enter a fresh pairing code from the employee console, and start Guided Access to keep the kiosk on screen."
+        "step3": "In Settings → Accessibility → Guided Access, turn it on and set a passcode. Open the kiosk from the Home Screen and enter a fresh pairing code. Triple-click the side, top or Home button to start Guided Access. Start it again after each reboot."
     },
     "android": {
         "title": "Android",
         "step1": "Open the setup link on the device. Compare the certificate fingerprint with the one shown here and download the site's CA certificate.",
         "step2": "In Android settings, find Install a certificate and install it as a CA certificate. Open the visitor kiosk URL in Chrome and use Add to Home screen → Install.",
-        "step3": "Launch the kiosk, enter a fresh pairing code from the employee console, and use app pinning to keep the kiosk on screen. Settings and menu names vary by device."
+        "step3": "Enable app pinning in Settings and require the device PIN to unpin. Open the kiosk, enter a fresh pairing code, then pin it from the recent apps screen. Settings and menu names vary by device."
     },
     "linux": {
         "title": "Linux kiosk",
