@@ -562,10 +562,10 @@ class BrowserRecoveryTests(unittest.TestCase):
                 curl.assert_called_once_with(
                     "/usr/bin/curl", "--disable", "--silent", "--noproxy", "*",
                     "--proto", "=https", "--cacert", str(config.CONFIG / "demo-root.crt"),
-                    "--capath", str(config.CONNECTING_PAGE.parent), "--max-time", "3",
+                    "--capath", str(config.CONNECTING_PAGE.parent), "--max-time", "2",
                     "--output", "/dev/null", "--write-out", "%{http_code}",
-                    "https://fixture.local:8310/up", check=False, timeout=4)
-        with patch.object(browser, "cmd", side_effect=subprocess.TimeoutExpired("curl", 4)):
+                    "https://fixture.local:8310/up", check=False, timeout=3)
+        with patch.object(browser, "cmd", side_effect=subprocess.TimeoutExpired("curl", 3)):
             self.assertFalse(browser.healthy(self.origin))
 
     def simulate(self, checks, process_lifetimes):
@@ -596,6 +596,58 @@ class BrowserRecoveryTests(unittest.TestCase):
         self.assertEqual(self.simulate([True, False, False, False, True, True, True], [2, 3, 1]),
                          ([call(self.kiosk_url), call(config.CONNECTING_PAGE.as_uri()), call(self.kiosk_url)],
                           [1, 1, 0], [browser.CONNECTED, browser.CONNECTING, browser.CONNECTED]))
+
+    def test_timed_out_probes_and_forced_browser_kills_meet_both_deadlines(self):
+        for use_fallback in (False, True):
+            with self.subTest(use_fallback=use_fallback):
+                now = 0.0
+                launches = []
+                processes = []
+                recovered = None
+
+                def probe(*args, timeout, **kwargs):
+                    nonlocal now, recovered
+                    if not launches or recovered is not None:
+                        return result("200")
+                    now += timeout if use_fallback else float(args[args.index("--max-time") + 1])
+                    if len(launches) == 2:
+                        # The host starts answering immediately after this failed probe.
+                        recovered = now
+                    if use_fallback:
+                        raise subprocess.TimeoutExpired("curl", timeout)
+                    return result("000", code=28)
+
+                def launch(url):
+                    launches.append((url, now))
+                    process = Mock()
+                    process.poll.return_value = None
+
+                    def wait(timeout=None):
+                        nonlocal now
+                        if len(launches) == 3 or timeout is None:
+                            now += 0.25  # Process exit and reaping after SIGKILL.
+                            process.poll.return_value = 0
+                            return 0
+                        now += timeout
+                        raise subprocess.TimeoutExpired("chromium", timeout)
+
+                    process.wait.side_effect = wait
+                    processes.append(process)
+                    return process
+
+                with (patch.object(browser, "monotonic", side_effect=lambda: now),
+                      patch.object(browser, "cmd", side_effect=probe),
+                      patch.object(browser, "launch", side_effect=launch),
+                      contextlib.redirect_stdout(io.StringIO())):
+                    browser.supervise(self.kiosk_url)
+
+                self.assertEqual([url for url, _ in launches],
+                                 [self.kiosk_url, config.CONNECTING_PAGE.as_uri(), self.kiosk_url])
+                self.assertLessEqual(launches[1][1] - launches[0][1], 15)
+                self.assertLessEqual(launches[2][1] - recovered, 30)
+                for process in processes[:2]:
+                    process.send_signal.assert_called_once_with(browser.signal.SIGINT)
+                    process.kill.assert_called_once()
 
 
 class RetiredCleanupTests(unittest.TestCase):
@@ -630,7 +682,7 @@ class RetiredCleanupTests(unittest.TestCase):
                   patch.object(main.shutil, "which", return_value="/usr/sbin/ufw"),
                   patch.object(Path, "exists", autospec=True) as exists,
                   patch.object(main, "cmd", side_effect=[
-                      result("masked"), result(), result(status), result(), result(),
+                      result("masked"), result(), result(), result(status), result(), result(),
                       result("installed"), result(), result("config-files"), result(), result(), result(),
                   ]) as run):
                 real_exists = os.path.exists
@@ -642,7 +694,8 @@ class RetiredCleanupTests(unittest.TestCase):
             invoked = [item.args for item in run.call_args_list]
             self.assertEqual([args for args in invoked if args[:3] == ("ufw", "--force", "delete")],
                              [("ufw", "--force", "delete", "3"), ("ufw", "--force", "delete", "1")])
-            self.assertIn(("systemctl", "stop", "veyon.service"), invoked)
+            self.assertIn(("systemctl", "disable", "veyon.service"), invoked)
+            self.assertIn(("systemctl", "mask", "--now", "veyon.service"), invoked)
             self.assertIn(("dpkg", "--purge", "veyon"), invoked)
             self.assertIn(("dpkg", "--purge", "conntrack"), invoked)
             self.assertIn(("sysctl", "--quiet", "--write", "net.netfilter.nf_conntrack_tcp_loose=1"), invoked)
@@ -651,13 +704,93 @@ class RetiredCleanupTests(unittest.TestCase):
     def test_fresh_guest_has_no_retired_package_or_service_actions(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            with (patch.multiple(main, CONFIG=root / "config", STATE=root / "state", RUN=root / "run"),
+            with (patch.multiple(main, CONFIG=root / "config", STATE=root / "state", RUN=root / "run",
+                                 __file__=str(root / "tds_kiosk_main.py")),
                   patch.object(main.shutil, "which", return_value=None),
                   patch.object(main, "cmd", side_effect=[result("not-found", code=1),
                                                          result(code=1), result("not-installed")]) as run):
                 main.cleanup_retired()
             self.assertEqual([item.args[:2] for item in run.call_args_list],
                              [("systemctl", "show"), ("dpkg-query", "-W"), ("dpkg-query", "-W")])
+
+    def test_purge_failure_leaves_veyon_disabled_and_masked_until_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir = root / "etc/tds-kiosk"
+            unit = root / "etc/systemd/system/veyon.service"
+            enabled = unit.parent / "multi-user.target.wants" / unit.name
+            ready = root / "state/veyon-ready"
+            for path in (unit, enabled, ready):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+
+            def run(*args, **kwargs):
+                self.assertFalse(ready.exists())
+                if args[:2] == ("systemctl", "show"):
+                    return result("masked" if unit.is_symlink() else "loaded")
+                if args[:2] == ("systemctl", "disable"):
+                    enabled.unlink(missing_ok=True)
+                if args[:2] == ("systemctl", "mask") and not unit.is_symlink():
+                    unit.symlink_to("/dev/null")
+                if args[:2] == ("dpkg-query", "-W") and args[-1] == "veyon":
+                    return result("installed")
+                if args == ("dpkg", "--purge", "veyon") and purge_fails:
+                    raise subprocess.CalledProcessError(2, args)
+                return result("not-installed")
+
+            purge_fails = True
+            with (patch.multiple(main, CONFIG=config_dir, STATE=ready.parent, RUN=root / "run",
+                                 __file__=str(root / "tds_kiosk_main.py")),
+                  patch.object(main.shutil, "which", return_value=None),
+                  patch.object(main, "cmd", side_effect=run) as commands):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    main.cleanup_retired()
+                self.assertFalse(ready.exists())
+                self.assertFalse(enabled.exists())
+                self.assertEqual(os.readlink(unit), "/dev/null")
+                purge_fails = False
+                main.cleanup_retired()
+
+            self.assertFalse(unit.is_symlink())
+            self.assertFalse(unit.exists())
+            self.assertEqual(commands.call_args_list.count(call("dpkg", "--purge", "veyon")), 2)
+
+    def test_cleanup_removes_saved_rules_while_firewall_is_inactive(self):
+        added = ("Added user rules (see 'ufw status' for running firewall):\n"
+                 "ufw allow in on eno1 from 192.0.2.15 to any port 11100 proto tcp comment 'TDS Veyon Master'\n"
+                 "ufw allow 11100/tcp\n"
+                 "ufw deny out 25/tcp\n"
+                 "ufw allow out 11100/tcp\n"
+                 "ufw allow in on eno1 from 192.0.2.0/24 to any port 5353 proto udp comment 'TDS mDNS local'\n")
+        with patch.object(main, "cmd", side_effect=[result("Status: inactive"), result(added),
+                                                     result(), result()]) as run:
+            main.remove_veyon_firewall_rules()
+        self.assertEqual(run.call_args_list, [
+            call("ufw", "status", "numbered"), call("ufw", "show", "added"),
+            call("ufw", "--force", "delete", "allow", "in", "on", "eno1", "from", "192.0.2.15",
+                 "to", "any", "port", "11100", "proto", "tcp"),
+            call("ufw", "--force", "delete", "allow", "11100/tcp"),
+        ])
+
+
+class ProvisionFirewallTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "The provisioner uses Bash")
+    def test_fresh_provision_resets_and_upgrade_preserves_existing_rules_and_defaults(self):
+        provision = (GUEST.parent / "provision.sh").read_text(encoding="utf-8")
+        start = provision.index('if [[ ! -e $state/provisioned ]]; then\n    apt-get')
+        end = provision.index("systemctl enable --now avahi-daemon.service", start)
+        script = ('set -Eeuo pipefail\nstate=$1\npackages=(fixture-package)\n'
+                  'apt-get() { :; }\nufw() { printf "%s\\n" "$*"; }\n' + provision[start:end])
+        with tempfile.TemporaryDirectory() as directory:
+            for previously_provisioned in (False, True):
+                with self.subTest(previously_provisioned=previously_provisioned):
+                    if previously_provisioned:
+                        (Path(directory) / "provisioned").touch()
+                    run = subprocess.run(["bash", "-c", script, "provision", directory],
+                                         check=True, capture_output=True, text=True)
+                    fresh_only = ["--force reset", "default allow outgoing", "default deny routed"]
+                    self.assertEqual(run.stdout.splitlines(), (fresh_only if not previously_provisioned else [])
+                                     + ["default deny incoming", "--force enable"])
 
 
 class WifiAndSnapTests(unittest.TestCase):
@@ -758,3 +891,7 @@ class WifiAndSnapTests(unittest.TestCase):
             with patch.object(main, "succeeds", return_value=False), patch.object(main, "cmd") as cmd:
                 main.install_snaps()
                 cmd.assert_called_once_with("snap", "install", "chromium", "--channel=latest/stable", timeout=1800)
+
+
+if __name__ == "__main__":
+    unittest.main()
