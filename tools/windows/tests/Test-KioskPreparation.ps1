@@ -166,4 +166,5 @@ if ($WithWslSchema) {
     & wsl.exe -d Ubuntu -- /usr/bin/python3 -B -m unittest discover -s $linuxGuestTests
     if ($LASTEXITCODE) { throw 'Kiosk guest unit tests failed.' }
 }
+& (Join-Path $PSScriptRoot 'Test-KioskUsb.ps1') -WithWslSchema:$WithWslSchema
 Write-Host "Fictional seed fixture: $fixture"

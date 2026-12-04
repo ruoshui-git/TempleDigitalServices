@@ -13,7 +13,7 @@ The installer supports an x64 UEFI PC with a keyboard. The first rehearsal uses 
 
 ## Build the USB stick
 
-Run the following from the repository root in an elevated PowerShell 7 window. Match the disk number to the stick’s model and size in `Get-Disk`. Substitute `cable` for `lan` when using Direct cable.
+Run the following from the repository root in an elevated PowerShell 7.4 or later window. Put `7z.exe`, `gpg.exe` and `gpgv.exe` on its PATH. Git for Windows provides the two GnuPG tools. Match the disk number to the stick’s model and size in `Get-Disk`. Substitute `cable` for `lan` when using Direct cable.
 
 ```powershell
 Get-Disk
