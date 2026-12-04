@@ -138,3 +138,11 @@ Planned under D-022 and D-023 against [kiosk-install contract v1](contracts/kios
 **M10 closed 2026-12-03.** Root fast-forwarded `main` to the integration head. Root gate at `8a4d181`: 42 prep + 52 USB, 37 guest, 26 installer, 162 safety and 50 USB checks passed, 0 failed. Owner acceptance remains open: physical USB and UEFI boot, Wi-Fi scan and connect, lid behavior, the temple network, live ICS, and boot-password rotation on an installed kiosk. The private `grub.key` is an agent test key; the owner must replace it before building a real stick.
 
 **Demo runtime after M10.** During testing the orchestrator had restarted the Windows demo from its integration worktree. Removing that worktree after the merge emptied Check Collect's source and briefly broke it. Root rebuilt both apps in the main checkout with `Install-Runtime.ps1` and restarted the demo there with default ports and the Default Switch kiosk link. The ChMeetings frame origin was derived from the private `.env`. Both trusted `/up` checks returned 200. The demo data in the private data root was untouched. Future delegates must not run the shared demo from a worktree.
+
+## M11 retire Veyon
+
+Planned under D-026 against CONTRACTS v1.5 and [kiosk-install contract v1.3](contracts/kiosk-install.md#11-amendments-v13-d-026-veyon-retired), starting from `integration/m11-retire-veyon@b757529`. The orchestrator integrates on that branch. Root removed the M10 test VM `TDS-M10-LAN` and its private test files on the owner's request.
+
+| Task | Assignment | Delegate task identifier | State |
+| --- | --- | --- | --- |
+| 11.0 | Orchestrator, `codex_ws2` / `gpt-6.2-sol` (high) | `delegate-task:06d2e8af-d6b5-48b1-ab41-5b4b1653c93e` | Running |
