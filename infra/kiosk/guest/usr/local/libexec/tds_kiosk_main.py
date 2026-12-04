@@ -1,5 +1,8 @@
 import fcntl
+import ipaddress
+import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -7,13 +10,14 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from tds_kiosk_config import (CABLE_HOST, CONFIG, RUN, STATE, KioskError, atomic_write,
-                              cmd, origin, read_settings, render_files,
+                              cmd, ipv4, origin, read_settings, render_files,
                               save_settings, succeeds, validate)
-from tds_kiosk_network import (VEYON_COMMENT, cable_adapters, configure_link, devices, ensure_cable_routes,
+from tds_kiosk_network import (VEYON_COMMENT, cable_adapters, configure_link, devices,
                                local_prefixes, mdns_firewall, reconcile_rules,
                                resolve, routes, saved_cable_iface, ufw_rules,
                                veyon_rules, watchdog, wired_lan)
 from tds_kiosk_wifi import accept, dialog, menu, message, picker
+from tds_kiosk_veyon import RECOVERY_MESSAGE, stage_veyon
 
 SETTINGS = CONFIG / "kiosk.conf"
 PIN = STATE / "host-pinned"
@@ -56,7 +60,11 @@ def pin_value(settings):
 
 
 def pinned(settings):
-    return PIN.exists() and PIN.read_text() == pin_value(settings)
+    if PIN.exists():
+        fields = PIN.read_text().split()
+        if len(fields) == 2 and fields[0] == settings["TDS_HOST_NAME"] and ipv4(fields[1]):
+            return fields[1]
+    return ""
 
 
 def firstboot(settings):
@@ -110,20 +118,33 @@ def clear_legacy_rules():
     reconcile_rules(VEYON_COMMENT, {})
 
 
-def refresh(settings, discover=True):
+def refresh(settings):
     link = settings["TDS_HOST_LINK"]
-    prefixes = local_prefixes()
-    mdns_firewall(prefixes)
-    if discover and link == "lan" and not pinned(settings):
-        found = resolve(settings, prefixes)
+    verified_iface = ""
+    failure = None
+    try:
+        prefixes = local_prefixes()
+        mdns_firewall(prefixes)
+    except (KioskError, OSError, subprocess.SubprocessError, ValueError) as error:
+        failure = error
+    if link == "lan":
+        found = ""
+        if failure is None:
+            try:
+                found, verified_iface = resolve(settings, prefixes, pinned(settings))
+            except (KioskError, OSError, subprocess.SubprocessError, ValueError) as error:
+                failure = error
+        updated = {**settings, "TDS_HOST_ADDRESS": found}
+        reconcile_rules(VEYON_COMMENT, veyon_rules(updated, verified_iface))
+        atomic_write(RUN / "veyon-interface", verified_iface)
         if found != settings["TDS_HOST_ADDRESS"]:
-            clear_legacy_rules()
             settings["TDS_HOST_ADDRESS"] = found
             save_settings(SETTINGS, settings)
             print("LAN host resolved." if found else "LAN host unresolved.")
-    if link == "cable":
-        ensure_cable_routes(saved_cable_iface())
-    reconcile_rules(VEYON_COMMENT, veyon_rules(settings))
+    else:
+        if link == "cable":
+            watchdog(settings, reconcile=True)
+        reconcile_rules(VEYON_COMMENT, veyon_rules(settings))
     render_files(settings)
     issue_dir = RUN.parent / "issue.d"
     issue_dir.mkdir(parents=True, exist_ok=True)
@@ -135,6 +156,8 @@ def refresh(settings, discover=True):
         issue.unlink(missing_ok=True)
     if changed:
         succeeds("agetty", "--reload")
+    if failure:
+        raise failure
 
 
 def restart_browser():
@@ -163,11 +186,12 @@ def set_host(settings, args):
     else:
         raise KioskError("Usage: tds-kiosk set-host --lan <name> | --cable | <ipv4>")
     validate(candidate)
+    clear_legacy_rules()
     if link != candidate["TDS_HOST_LINK"]:
         configure_link(candidate["TDS_HOST_LINK"], select_cable() if args == ["--cable"] else "")
-    clear_legacy_rules()
     if pin:
         atomic_write(PIN, pin_value(candidate), mode=0o600)
+        candidate["TDS_HOST_ADDRESS"] = ""
     else:
         PIN.unlink(missing_ok=True)
     save_settings(SETTINGS, candidate)
@@ -198,6 +222,13 @@ def status(settings):
 
     check(lambda: bool(routes("scope", "link")), "Network", "IPv4 network available",
           "Check the cable, Wi-Fi or Hyper-V switch")
+    for item in json.loads(cmd("ip", "-j", "-4", "address", "show").stdout):
+        iface = item.get("ifname", "")
+        if re.fullmatch(r"[a-zA-Z0-9_.-]{1,15}", iface):
+            addresses = [ip["local"] for ip in item.get("addr_info", [])
+                         if re.fullmatch(r"[0-9.]+", ip.get("local", "")) and
+                         str(ipaddress.IPv4Address(ip["local"])) == ip["local"]]
+            print(f"IPv4 {iface}: {', '.join(addresses) if addresses else 'none'}")
     if hardware:
         check(lambda: any(kind == "wifi" and state == "connected" for _, kind, state in devices()),
               "Wi-Fi", "Connected", "Run tds-kiosk wifi if Wi-Fi is needed", "WARN")
@@ -205,8 +236,8 @@ def status(settings):
         line("OK", "Wi-Fi", "Hyper-V uses the Default Switch")
     if link == "lan":
         line("OK" if address else "WARN", "Host name",
-             "Manual address pinned" if pinned(settings) else
-             "Resolved via mDNS" if address else "Unresolved. Try tds-kiosk set-host <ipv4>")
+             ("Manual address verified" if pinned(settings) else "Resolved via mDNS and verified") if address
+             else "Unverified. Check the host or try tds-kiosk set-host <ipv4>")
     else:
         line("OK", "Host address", "Static host IPv4 configured")
     check(lambda: bool(address) and succeeds("ping", "-4", "-c", "1", "-W", "2", address, timeout=4),
@@ -219,7 +250,8 @@ def status(settings):
     check(lambda: (CONFIG / "public/servicedesk/key").read_bytes() ==
           (CONFIG / "servicedesk-public.pem").read_bytes(), "Veyon public key",
           "Installed key matches the staged key", "Check the installed Veyon public key")
-    desired = veyon_rules(settings)
+    interface = RUN / "veyon-interface"
+    desired = veyon_rules(settings, interface.read_text() if interface.is_file() else "")
     check(lambda: sorted(text for _, text in ufw_rules(VEYON_COMMENT)) == sorted(desired),
           "Veyon firewall", "Scoped to the configured host" if desired else "Closed while the host is unknown",
           "Run tds-kiosk render and check UFW")
@@ -281,22 +313,25 @@ def set_watchdog_timer(settings):
 
 
 def logs():
-    # Print only service-manager events. Child processes (especially Chromium)
-    # may include URLs or site data in stderr, and are not safe to display.
-    units = ("tds-kiosk-provision.service", "veyon.service", "tds-kiosk-hostwatch.service",
-             "tds-kiosk-watchdog.service")
-    for unit in units:
-        print(cmd("journalctl", "--no-pager", "-n", "12", "-o", "short-iso",
-                  f"UNIT={unit}", "_PID=1").stdout, end="")
-    uid = cmd("id", "-u", "kiosk").stdout.strip()
-    print(cmd("journalctl", "--no-pager", "-n", "12", "-o", "short-iso",
-              "USER_UNIT=kiosk-browser.service", f"_UID={uid}", "_COMM=systemd").stdout, end="")
-    transitions = ("LAN host resolved.", "LAN host unresolved.", "Wi-Fi backup selected.",
-                   "Cable default route restored.")
-    for unit in units[2:]:
-        messages = cmd("journalctl", "--no-pager", "-n", "12", "-o", "cat", "-u", unit).stdout
-        for line in messages.splitlines():
-            if line in transitions:
+    # Child processes can include URLs and site data. Only emit known messages
+    # and fixed systemd failure formats with a numeric status.
+    messages = {
+        "tds-kiosk-provision.service": {
+            "Installing kiosk packages…", "Kiosk provisioning complete.",
+            RECOVERY_MESSAGE,
+        },
+        "tds-kiosk-hostwatch.service": {"LAN host resolved.", "LAN host unresolved."},
+        "tds-kiosk-watchdog.service": {"Wi-Fi backup selected.", "Cable default route restored."},
+    }
+    for unit in (*messages, "veyon.service", "kiosk-browser.service"):
+        query = ("-u", unit) if unit != "kiosk-browser.service" else (
+            "USER_UNIT=kiosk-browser.service", f'_UID={cmd("id", "-u", "kiosk").stdout.strip()}', "_COMM=systemd")
+        for line in cmd("journalctl", "--no-pager", "-n", "100", "-o", "cat", *query).stdout.splitlines():
+            if line in messages.get(unit, ()) or re.fullmatch(
+                    rf"{re.escape(unit)}: (?:"
+                    r"(?:Main|Control) process exited, code=(?:exited|killed|dumped), status=[0-9]{1,3}(?:/[A-Z0-9]+)?"
+                    r"|Failed with result '(?:exit-code|signal|core-dump|timeout|dependency|start-limit-hit)'\."
+                    r"|Start request repeated too quickly\.)", line):
                 print(line)
 
 
@@ -340,6 +375,9 @@ def run(argv):
     if action == "install-snaps" and not args:
         install_snaps()
         return 0
+    if action == "stage-veyon" and not args and read_settings(SETTINGS)["TDS_PLATFORM"] == "hardware":
+        stage_veyon()
+        return 0
     if action == "logs" and not args:
         logs()
         return 0
@@ -372,7 +410,7 @@ def run(argv):
     with lock():
         settings = read_settings(SETTINGS)
         if action in {"render", "hostwatch"} and not args:
-            refresh(settings, discover=action == "hostwatch")
+            refresh(settings)
         elif action == "watchdog" and not args:
             watchdog(settings)
         elif action == "set-host":

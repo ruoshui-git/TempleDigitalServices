@@ -7,7 +7,7 @@ normal=$(/etc/grub.d/10_linux)
 awk '
     /^menuentry / && !copy {
         copy = 1
-        print "menuentry \047TDS kiosk maintenance (text console)\047 --id tds-kiosk-maintenance {"
+        print "menuentry \047TDS kiosk maintenance (text console)\047 --unrestricted --id tds-kiosk-maintenance {"
         next
     }
     copy && /^[[:space:]]+linux(efi)?[[:space:]]/ {

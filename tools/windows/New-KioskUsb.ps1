@@ -5,10 +5,12 @@ Build the private TDS kiosk installer on a USB disk or in a standalone VHDX.
 .DESCRIPTION
 Use an elevated Windows PowerShell 7 session. Full builds need 7-Zip and GnuPG
 (Git for Windows includes gpg.exe and gpgv.exe). VHDX builds need Hyper-V tools.
-Certificate, Veyon public key, and maintenance hash inputs default to the
+Certificate, Veyon public key, maintenance hash and GRUB hash inputs default to the
 existing demo data root. SettingsOnly replaces CIDATA on an existing installer.
 .EXAMPLE
 ./New-KioskUsb.ps1 -DiskNumber 3 -WhatIf
+.EXAMPLE
+./New-KioskUsb.ps1 -CreateGrubKey
 .EXAMPLE
 ./New-KioskUsb.ps1 -VhdPath "$env:LOCALAPPDATA\TempleDigitalServices\m10\usb\installer.vhdx"
 #>
@@ -16,6 +18,7 @@ existing demo data root. SettingsOnly replaces CIDATA on an existing installer.
 param(
     [Parameter(Mandatory, ParameterSetName = 'Usb')][uint32]$DiskNumber,
     [Parameter(Mandatory, ParameterSetName = 'Vhd')][string]$VhdPath,
+    [Parameter(Mandatory, ParameterSetName = 'GrubKey')][switch]$CreateGrubKey,
     [string]$DataRoot,
     [string]$MaintenanceHashFile,
     [string]$PublicKeyPath,
@@ -36,6 +39,24 @@ Import-Module (Join-Path $PSScriptRoot 'lib/TdsKioskUsb.psm1') -DisableNameCheck
 
 $paths = Get-TdsPaths $DataRoot
 $kioskRoot = Join-Path $paths.Home 'kiosk'
+$grubKey = Join-Path $kioskRoot 'grub.key'
+if ($PSCmdlet.ParameterSetName -eq 'GrubKey') {
+    if (!$PSCmdlet.ShouldProcess($grubKey, 'Create the private GRUB password hash')) { return }
+    Assert-TdsNoReparsePoints $grubKey
+    Assert-TdsPrivateAcl $kioskRoot
+    if (Test-Path -LiteralPath $grubKey) { throw 'grub.key already exists in the private kiosk directory.' }
+    $password = Read-Host 'GRUB password' -AsSecureString
+    try {
+        $confirmation = Read-Host 'Confirm GRUB password' -AsSecureString
+        try {
+            $hash = New-TdsKioskGrubHash $password $confirmation
+            $stream = [IO.File]::Open($grubKey, 'CreateNew', 'Write', 'None')
+            try { $stream.Write([Text.Encoding]::ASCII.GetBytes($hash + "`n")) } finally { $stream.Dispose() }
+            Assert-TdsPrivateAcl $grubKey
+        } finally { $confirmation.Dispose() }
+    } finally { $password.Dispose() }
+    return
+}
 $usbPaths = Get-TdsPaths (Join-Path $paths.Home 'm10/usb')
 if (!$MaintenanceHashFile) { $MaintenanceHashFile = Join-Path $kioskRoot 'maintenance.key' }
 if (!$PublicKeyPath) { $PublicKeyPath = Join-Path $kioskRoot 'servicedesk-public.pem' }
@@ -81,10 +102,16 @@ $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.Wind
 if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Build kiosk installer media from an elevated PowerShell window.'
 }
-foreach ($inputPath in $paths.CA, $PublicKeyPath, $MaintenanceHashFile) {
+foreach ($inputPath in $paths.CA, $PublicKeyPath, $MaintenanceHashFile, $grubKey) {
     Assert-TdsNoReparsePoints ([IO.Path]::GetFullPath($inputPath))
 }
 Assert-TdsPrivateAcl $MaintenanceHashFile
+if (!(Test-Path -LiteralPath $grubKey -PathType Leaf)) {
+    throw 'Create grub.key with New-KioskUsb.ps1 -CreateGrubKey before building the installer.'
+}
+Assert-TdsPrivateAcl $grubKey
+$grubHash = [IO.File]::ReadAllText($grubKey).Trim()
+Assert-TdsKioskGrubHash $grubHash
 $material = Get-TdsKioskPublicMaterial -CertificatePath $paths.CA -PublicKeyPath $PublicKeyPath `
     -MaintenanceHash ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $MaintenanceHashFile).ProviderPath).Trim())
 
@@ -103,6 +130,7 @@ try {
     $debs = @($assets.kioskOfflineDebs | ForEach-Object { Get-TdsKioskUsbAssetFile $_ $cache })
     New-TdsKioskUsbSeed -Directory $seed -Settings $settings -Material $material -GuestFiles (Get-TdsKioskGuestFiles) `
         -Veyon $veyon -Debs $debs -MediaManifestSha256 $assets.ubuntuInstaller.mediaManifestSha256 -SnapBundle $SnapBundle `
+        -GrubHash $grubHash `
         -Confirm:$false
     if (!$SettingsOnly) {
         Assert-TdsKioskUbuntuChecksum $assets.ubuntuInstaller $build

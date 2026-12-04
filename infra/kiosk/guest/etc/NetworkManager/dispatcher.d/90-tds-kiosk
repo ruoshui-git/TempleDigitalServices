@@ -4,6 +4,7 @@ set -eu
 [[ -e /var/lib/tds-kiosk/network-ready ]] || exit 0
 case "$2" in
     up|down|dhcp4-change|reapply)
+        # Hostwatch reconciles the saved cable route state without counting a probe.
         systemctl --no-block start tds-kiosk-hostwatch.service
         ;;
 esac

@@ -132,12 +132,54 @@ loadfont unicode
 menuentry "Boot from this computer's disk" {
     exit 1
 }
-menuentry "Install TDS kiosk `u{2013} ERASES this computer's disk" {
+menuentry "Install TDS kiosk - ERASES this computer's disk" {
     search --no-floppy --label --set=root TDSINSTALL
     linux /casper/hwe-vmlinuz live-media=/dev/disk/by-label/TDSINSTALL ds=nocloud autoinstall tds-kiosk-install noprompt fsck.mode=skip ---
     initrd /casper/hwe-initrd
 }
 "@ -replace "\r\n", "`n"
+}
+
+function Assert-TdsKioskGrubHash([string]$Hash) {
+    if ($Hash -cnotmatch '\Agrub\.pbkdf2\.sha512\.([1-9][0-9]{0,8})\.[0-9A-Fa-f]{128}\.[0-9A-Fa-f]{128}\z' -or
+        [int]$Matches[1] -lt 10000) {
+        throw 'Supply a GRUB PBKDF2-SHA512 hash with at least 10,000 iterations and a 64-byte salt.'
+    }
+}
+
+function ConvertFrom-TdsSecurePassword([Security.SecureString]$Password) {
+    $pointer = [Runtime.InteropServices.Marshal]::SecureStringToGlobalAllocUnicode($Password)
+    $characters = [char[]]::new($Password.Length)
+    try {
+        [Runtime.InteropServices.Marshal]::Copy($pointer, $characters, 0, $characters.Length)
+        ,([Text.Encoding]::UTF8.GetBytes($characters))
+    } finally {
+        [Array]::Clear($characters)
+        [Runtime.InteropServices.Marshal]::ZeroFreeGlobalAllocUnicode($pointer)
+    }
+}
+
+function New-TdsKioskGrubHash([Security.SecureString]$Password, [Security.SecureString]$Confirmation) {
+    if (!$Password.Length -or $Password.Length -ne $Confirmation.Length) {
+        throw 'Enter the same nonempty GRUB password twice.'
+    }
+    $first = ConvertFrom-TdsSecurePassword $Password
+    $second = ConvertFrom-TdsSecurePassword $Confirmation
+    try {
+        $difference = $first.Length -bxor $second.Length
+        for ($i = 0; $i -lt [Math]::Min($first.Length, $second.Length); $i++) {
+            $difference = $difference -bor ($first[$i] -bxor $second[$i])
+        }
+        if ($difference) { throw 'Enter the same nonempty GRUB password twice.' }
+        $salt = [Security.Cryptography.RandomNumberGenerator]::GetBytes(64)
+        $iterations = 100000
+        $derived = [Security.Cryptography.Rfc2898DeriveBytes]::Pbkdf2(
+            $first, $salt, $iterations, [Security.Cryptography.HashAlgorithmName]::SHA512, 64)
+        "grub.pbkdf2.sha512.$iterations.$([Convert]::ToHexString($salt)).$([Convert]::ToHexString($derived))"
+    } finally {
+        [Array]::Clear($first)
+        [Array]::Clear($second)
+    }
 }
 
 function ConvertTo-TdsKioskUsbWriteFile([string]$Path, [string]$Content, [string]$Mode) {
@@ -160,9 +202,11 @@ function New-TdsKioskUsbSeed {
         [string]$Veyon,
         [string[]]$Debs = @(),
         [string]$MediaManifestSha256,
+        [string]$GrubHash,
         [string]$SnapBundle
     )
     if (!$PSCmdlet.ShouldProcess($Directory, 'Stage the private CIDATA files')) { return }
+    Assert-TdsKioskGrubHash $GrubHash
     $payload = Join-Path $Directory 'tds'
     $null = New-Item -ItemType Directory -Path $payload
     [IO.File]::WriteAllText((Join-Path $payload 'kiosk.conf'), $Settings)
@@ -203,6 +247,7 @@ function New-TdsKioskUsbSeed {
     $files = @(
         (ConvertTo-TdsKioskUsbWriteFile "$installRoot/install.py" $installer '0700')
         (ConvertTo-TdsKioskUsbWriteFile "$installRoot/maintenance.hash" $Material.MaintenanceHash '0600')
+        (ConvertTo-TdsKioskUsbWriteFile "$installRoot/grub.key" $GrubHash '0600')
     )
     foreach ($entry in $GuestFiles.GetEnumerator()) {
         if ($entry.Key -cnotmatch '^/(?:etc|usr/local)(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+$') {
@@ -232,33 +277,133 @@ function Get-TdsKioskUsbSeedSize([string]$Directory) {
     [Math]::Max($size, 512MB)
 }
 
-function Copy-TdsKioskUsbPartition($Partition, [string]$Label, [string]$Source, [switch]$SettingsOnly) {
-    Add-PartitionAccessPath -InputObject $Partition -AssignDriveLetter -Confirm:$false
-    $mounted = Get-Partition -UniqueId $Partition.UniqueId
-    $root = "$($mounted.DriveLetter):\"
+function Open-TdsKioskVolumeLock([string]$VolumePath) {
+    if ($null -eq ('TdsKioskVolume' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+public static class TdsKioskVolume {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFile(
+        string path, uint access, uint share, IntPtr security,
+        uint disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DeviceIoControl(
+        SafeFileHandle handle, uint code, IntPtr input, uint inputSize,
+        IntPtr output, uint outputSize, out uint returned, IntPtr overlapped);
+
+    public static SafeFileHandle Lock(string path) {
+        const uint ReadWrite = 0xC0000000;
+        const uint ShareReadWrite = 3;
+        const uint OpenExisting = 3;
+        const uint LockVolume = 0x00090018;
+        const uint DismountVolume = 0x00090020;
+        SafeFileHandle handle = CreateFile(path, ReadWrite, ShareReadWrite, IntPtr.Zero,
+                                           OpenExisting, 0, IntPtr.Zero);
+        try {
+            if (handle.IsInvalid) {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+            foreach (uint code in new[] { LockVolume, DismountVolume }) {
+                if (!DeviceIoControl(handle, code, IntPtr.Zero, 0,
+                                     IntPtr.Zero, 0, out _, IntPtr.Zero)) {
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
+            }
+            return handle;
+        } catch {
+            handle.Dispose();
+            throw;
+        }
+    }
+}
+'@
+    }
+    [TdsKioskVolume]::Lock($VolumePath.TrimEnd('\'))
+}
+
+function Invoke-TdsKioskUsbWithVolumeLocks($Disk, [scriptblock]$Action) {
+    $current = Get-Disk -Number $Disk.Number
+    foreach ($field in 'UniqueId', 'Path', 'SerialNumber', 'Size') {
+        if ($current.$field -cne $Disk.$field) { throw 'The selected disk changed before writing.' }
+    }
+    Assert-TdsKioskUsbDisk $current -FileBacked:($Disk.BusType -eq 'File Backed Virtual')
+    $partitions = if ($current.NumberOfPartitions) { @(Get-Partition -Disk $current) }
+    if (@($partitions | Where-Object { $null -ne $_ }).Count -ne $current.NumberOfPartitions) {
+        throw 'The disk partition inventory changed before writing.'
+    }
+    $handles = @{}
     try {
-        if ($mounted.DriveLetter -notmatch '^[A-Z]$') { throw 'Cannot obtain a temporary installer drive letter.' }
-        if ($SettingsOnly) {
-            $metadata = Join-Path $root 'meta-data'
-            if (!(Test-Path -LiteralPath $metadata -PathType Leaf) -or (Get-Item -LiteralPath $metadata).Length -gt 128 -or
-                [IO.File]::ReadAllText($metadata) -cnotmatch '\Ainstance-id: tds-kiosk-[0-9a-f-]{36}\r?\n\z') {
-                throw 'CIDATA does not contain a TDS installer instance ID.'
+        foreach ($partition in $partitions) {
+            $volumePaths = @($partition.AccessPaths | Where-Object { $_ -match '^\\\\\?\\Volume\{[0-9a-f-]+\}\\$' })
+            if (!$volumePaths.Count) {
+                try {
+                    $volumePaths = @(Get-Volume -Partition $partition -ErrorAction Stop |
+                        Select-Object -ExpandProperty Path)
+                } catch [Microsoft.PowerShell.Cmdletization.Cim.CimJobException] {
+                    if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { throw }
+                }
+            }
+            foreach ($path in ($volumePaths | Sort-Object -Unique)) {
+                if ($path -notmatch '^\\\\\?\\Volume\{[0-9a-f-]+\}\\$') {
+                    throw 'Cannot identify a volume on the selected disk by its volume GUID.'
+                }
+                if ($handles.ContainsKey($path)) { continue }
+                try { $handles.Add($path, (Open-TdsKioskVolumeLock $path)) }
+                catch { throw 'Cannot lock and dismount every volume on the selected disk. Close open files and retry.' }
             }
         }
-        $null = Format-Volume -Partition $mounted -FileSystem FAT32 -NewFileSystemLabel $Label -Force -Confirm:$false
-        if ($Label -ceq 'CIDATA') {
-            Copy-Item -LiteralPath (Join-Path $Source 'tds'), (Join-Path $Source 'meta-data') -Destination $root -Recurse -Force
-            # Publish user-data last: incomplete media must never offer an autoinstall.
-            Copy-Item -LiteralPath (Join-Path $Source 'user-data') -Destination $root
-        } else {
-            foreach ($item in (Get-ChildItem -LiteralPath $Source -Force)) {
-                Copy-Item -LiteralPath $item.FullName -Destination $root -Recurse -Force
-            }
-        }
+        & $Action $handles
     } finally {
-        if ($mounted.DriveLetter -match '^[A-Z]$') {
-            Remove-PartitionAccessPath -InputObject $mounted -AccessPath $root -Confirm:$false
+        foreach ($handle in $handles.Values) { $handle.Dispose() }
+    }
+}
+
+function Copy-TdsKioskUsbPartition($Disk, $Partition, [string]$Label, [string]$Source, [switch]$SettingsOnly) {
+    $volumePath = (Get-Volume -Partition $Partition).Path
+    if ($volumePath -notmatch '^\\\\\?\\Volume\{[0-9a-f-]+\}\\$') {
+        throw 'Cannot format the selected partition without its volume GUID.'
+    }
+    if ($SettingsOnly) {
+        $metadata = [IO.FileInfo]::new($volumePath + 'meta-data')
+        if (!$metadata.Exists -or $metadata.Length -gt 128 -or
+            [IO.File]::ReadAllText($metadata.FullName) -cnotmatch '\Ainstance-id: tds-kiosk-[0-9a-f-]{36}\r?\n\z') {
+            throw 'CIDATA does not contain a TDS installer instance ID.'
         }
+    }
+    Invoke-TdsKioskUsbWithVolumeLocks $Disk {
+        param($locks)
+        if (!$locks.ContainsKey($volumePath)) { throw 'The format target was not locked.' }
+        # Storage needs its own exclusive access to format the target. Hand off
+        # only the dismounted target, by GUID, without forcing the format.
+        # Keep every other volume locked until the formatter returns.
+        $locks[$volumePath].Dispose()
+        $result = Format-Volume -Path $volumePath -FileSystem FAT32 -NewFileSystemLabel $Label -Confirm:$false
+        if (!$result) { throw 'Windows did not format the locked installer partition.' }
+    }
+    $formatted = Get-Partition -UniqueId $Partition.UniqueId
+    $volume = Get-Volume -Partition $formatted
+    if ($volume.Path -cne $volumePath -or $volume.FileSystemLabel -cne $Label) {
+        throw 'The formatted installer volume could not be re-identified.'
+    }
+    foreach ($item in (Get-ChildItem -LiteralPath $Source -Force -Recurse)) {
+        $relative = [IO.Path]::GetRelativePath($Source, $item.FullName)
+        if ($Label -ceq 'CIDATA' -and $relative -ceq 'user-data') { continue }
+        $destination = $volumePath + $relative
+        if ($item.PSIsContainer) {
+            $null = [IO.Directory]::CreateDirectory($destination)
+        } else {
+            $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))
+            [IO.File]::Copy($item.FullName, $destination, $true)
+        }
+    }
+    # Publish user-data last: incomplete media must never offer an autoinstall.
+    if ($Label -ceq 'CIDATA') {
+        [IO.File]::Copy((Join-Path $Source 'user-data'), ($volumePath + 'user-data'))
     }
 }
 
@@ -266,14 +411,16 @@ function Write-TdsKioskUsbDisk($Target, [string]$Seed, [string]$Installer, [swit
     $seedSize = Get-TdsKioskUsbSeedSize $Seed
     if ($SettingsOnly) {
         $seedPartition = Get-TdsKioskUsbSettingsPartition $Target $seedSize
-        Copy-TdsKioskUsbPartition $seedPartition CIDATA $Seed -SettingsOnly
+        Copy-TdsKioskUsbPartition $Target.Disk $seedPartition CIDATA $Seed -SettingsOnly
         return
     }
     if ($Target.Disk.Size -lt ($script:InstallSize + $seedSize + 4MB)) {
         throw 'The target is too small for both installer partitions.'
     }
     if ($Target.Disk.PartitionStyle -ne 'RAW') {
-        $disk = Clear-Disk -InputObject $Target.Disk -RemoveData -RemoveOEM -PassThru -Confirm:$false
+        $disk = Invoke-TdsKioskUsbWithVolumeLocks $Target.Disk {
+            Clear-Disk -InputObject $Target.Disk -RemoveData -RemoveOEM -PassThru -Confirm:$false
+        }
     } else { $disk = $Target.Disk }
     $disk = Initialize-Disk -InputObject $disk -PartitionStyle GPT -PassThru
     # Windows can create an MSR on GPT initialization for fixed-type media.
@@ -293,9 +440,9 @@ function Write-TdsKioskUsbDisk($Target, [string]$Seed, [string]$Installer, [swit
     $install = New-Partition -InputObject $disk -Size $script:InstallSize -Offset 1MB -GptType $script:BasicData
     $seedPartition = New-Partition -InputObject $disk -Size $seedSize -GptType $script:BasicData
     Set-Partition -InputObject $seedPartition -NoDefaultDriveLetter $true -Confirm:$false
-    Copy-TdsKioskUsbPartition $install TDSINSTALL $Installer
+    Copy-TdsKioskUsbPartition $disk $install TDSINSTALL $Installer
     Set-Partition -InputObject $install -GptType $script:Esp -Confirm:$false
-    Copy-TdsKioskUsbPartition $seedPartition CIDATA $Seed
+    Copy-TdsKioskUsbPartition $disk $seedPartition CIDATA $Seed
 }
 
 function Expand-TdsKioskUbuntuIso([string]$Iso, [string]$Directory) {
@@ -316,4 +463,4 @@ function Expand-TdsKioskUbuntuIso([string]$Iso, [string]$Directory) {
 Export-ModuleMember -Function Get-TdsKioskUsbAssetLock, Assert-TdsKioskUsbDisk, Get-TdsKioskUsbDisk,
     Assert-TdsKioskUsbSameDisk, Get-TdsKioskUsbSettingsPartition, Get-TdsKioskUsbAssetFile,
     Assert-TdsKioskUbuntuChecksum, Get-TdsKioskGrubConfiguration, New-TdsKioskUsbSeed, Get-TdsKioskUsbSeedSize,
-    Write-TdsKioskUsbDisk, Expand-TdsKioskUbuntuIso
+    Write-TdsKioskUsbDisk, Expand-TdsKioskUbuntuIso, Assert-TdsKioskGrubHash, New-TdsKioskGrubHash

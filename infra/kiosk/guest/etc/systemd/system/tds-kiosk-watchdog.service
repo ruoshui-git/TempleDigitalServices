@@ -5,4 +5,6 @@ ConditionPathExists=/var/lib/tds-kiosk/network-chosen
 
 [Service]
 Type=oneshot
+LogLevelMax=notice
+SyslogLevel=notice
 ExecStart=/usr/local/sbin/tds-kiosk watchdog

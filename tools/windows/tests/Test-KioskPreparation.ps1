@@ -145,8 +145,18 @@ try {
 } finally { $stream.Dispose() }
 
 if ($WithWslSchema) {
-    $linuxPath = (& wsl.exe -d Ubuntu -- wslpath -a ($userDataPath.Replace('\', '/'))).Trim()
-    & wsl.exe -d Ubuntu -- cloud-init schema -c $linuxPath
+    $linuxRunner = Join-Path $fixture 'linux-check.sh'
+    [IO.File]::WriteAllText($linuxRunner, (@'
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+case "$1" in
+    schema) cloud-init schema -c "$(wslpath -a "$2")" ;;
+    session) bash "$(wslpath -a "$2")" "$(wslpath -a "$3")" ;;
+    guest) python3 -B -m unittest discover -s "$(wslpath -a "$2")" ;;
+esac
+'@ -replace "\r\n", "`n"))
+    $runner = (& wsl.exe -d Ubuntu -- wslpath -a ($linuxRunner.Replace('\', '/'))).Trim()
+    & wsl.exe -d Ubuntu -- /bin/bash $runner schema $userDataPath.Replace('\', '/')
     Assert-Condition (!$LASTEXITCODE) 'Installed cloud-init schema accepts the rendered user-data'
 
     $sessionFile = '/usr/local/libexec/tds-kiosk-session'
@@ -159,14 +169,12 @@ if ($WithWslSchema) {
     if (!$session) { throw 'Could not extract the kiosk session from the provisioner.' }
     $sessionPath = Join-Path $fixture 'kiosk-session.sh'
     [IO.File]::WriteAllText($sessionPath, $session)
-    $linuxSession = (& wsl.exe -d Ubuntu -- wslpath -a ($sessionPath.Replace('\', '/'))).Trim()
-    $linuxTest = (& wsl.exe -d Ubuntu -- wslpath -a ((Join-Path $PSScriptRoot 'check-kiosk-session.sh').Replace('\', '/'))).Trim()
-    & wsl.exe -d Ubuntu -- bash $linuxTest $linuxSession
+    $sessionTest = Join-Path $PSScriptRoot 'check-kiosk-session.sh'
+    & wsl.exe -d Ubuntu -- /bin/bash $runner session $sessionTest.Replace('\', '/') $sessionPath.Replace('\', '/')
     if ($LASTEXITCODE) { throw 'Kiosk session startup regression check failed.' }
 
     $guestTests = Join-Path $PSScriptRoot '../../../infra/kiosk/tests'
-    $linuxGuestTests = (& wsl.exe -d Ubuntu -- wslpath -a ($guestTests.Replace('\', '/'))).Trim()
-    & wsl.exe -d Ubuntu -- /usr/bin/python3 -B -m unittest discover -s $linuxGuestTests
+    & wsl.exe -d Ubuntu -- /bin/bash $runner guest ([IO.Path]::GetFullPath($guestTests).Replace('\', '/'))
     if ($LASTEXITCODE) { throw 'Kiosk guest unit tests failed.' }
 }
 & (Join-Path $PSScriptRoot 'Test-KioskUsb.ps1') -WithWslSchema:$WithWslSchema
