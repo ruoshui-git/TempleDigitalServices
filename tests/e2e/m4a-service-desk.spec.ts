@@ -238,7 +238,7 @@ test("DEMO-1 rehearses the seeded Service Desk from external form to registratio
       await confirm.click();
 
       await expect(heading(kiosk, "请签署您的登记协议")).toBeVisible();
-      await expect(staff.getByText("访客签名中——请勿使用 Veyon 远程控制", { exact: true })).toBeVisible();
+      await expect(staff.getByText("访客签名中", { exact: true })).toBeVisible();
       await kiosk.locator("#guided-signing-intent").click();
       await expect(button(kiosk, "确认签名")).toBeDisabled();
       const signature = kiosk.locator("canvas").last();

@@ -23,7 +23,7 @@ final class ExternalSettings
                 $dto = [
                     'key' => $app->key,
                     'names' => ['zh' => $app->name_zh, 'en' => $app->name_en],
-                    'mode' => $app->mode,
+                    'mode' => 'iframe',
                     'status' => $app->key === ExternalPresentation::LIVE_KEY && !ExternalPresentation::liveAvailable()
                         ? 'blocked'
                         : $app->status,
@@ -101,7 +101,7 @@ final class ExternalSettings
             match ($field) {
                 'names' => self::names($app, $value),
                 'note' => $app->note = DeskInput::nullableText($value, $field, 500),
-                'mode' => $app->mode = self::option($value, $field, ['iframe', 'top_level']),
+                'mode' => $app->mode = self::option($value, $field, ['iframe']),
                 'status' => $app->status = self::option($value, $field, ['active', 'blocked']),
                 'origin', 'url' => self::address($app, $field, $value),
                 default => DeskInput::invalid('body'),
@@ -113,9 +113,6 @@ final class ExternalSettings
             preg_match('~(?:https?://)?(?:[a-z0-9-]+\.)+chmeetings\.com\.?(?::[0-9]+)?/(?:[^/\s]+/)?forms/~i', $copy)
             === 1
         ) {
-            throw new DeskError('E-EXTERNAL-BLOCKED');
-        }
-        if ($app->key === ExternalPresentation::LIVE_KEY && $app->mode !== 'iframe') {
             throw new DeskError('E-EXTERNAL-BLOCKED');
         }
         if ($app->status === 'active' || $app->key !== ExternalPresentation::LIVE_KEY) {

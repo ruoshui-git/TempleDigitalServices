@@ -106,3 +106,44 @@ it('backfills unique public ULIDs for v1.2 external apps without changing config
         ->and(DB::select('PRAGMA foreign_key_check'))
         ->toBe([]);
 });
+
+it('blocks converted full-page apps and preserves their notes without altering the SQLite schema', function (): void {
+    $legacy = [
+        'key' => 'legacy-active',
+        'public_id' => '00000000000000000000000001',
+        'name_zh' => '演示',
+        'name_en' => 'Sample',
+        'url' => 'https://example.test/mock',
+        'origin' => 'https://example.test',
+        'mode' => 'top_level',
+        'status' => 'active',
+        'note' => 'Sample note',
+    ];
+    $blocked = [
+        ...$legacy,
+        'key' => 'legacy-blocked',
+        'public_id' => '00000000000000000000000002',
+        'status' => 'blocked',
+        'note' => null,
+    ];
+    $iframe = [
+        ...$legacy,
+        'key' => 'existing-iframe',
+        'public_id' => '00000000000000000000000003',
+        'mode' => 'iframe',
+    ];
+    DB::table('external_apps')->insert([$legacy, $blocked, $iframe]);
+    $schema = static fn(): string => DB::table('sqlite_master')->where('tbl_name', 'external_apps')->get()->toJson();
+    $before = $schema();
+
+    $migration = require database_path('migrations/2026_12_04_000001_retire_top_level_external_apps.php');
+    $migration->up();
+    $migration->up();
+    $migration->down();
+
+    expect($schema())->toBe($before);
+    foreach ([$legacy, $blocked] as $entry) {
+        $this->assertDatabaseHas('external_apps', [...$entry, 'mode' => 'iframe', 'status' => 'blocked']);
+    }
+    $this->assertDatabaseHas('external_apps', $iframe);
+});

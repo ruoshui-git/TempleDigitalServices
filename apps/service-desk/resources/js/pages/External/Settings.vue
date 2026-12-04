@@ -55,11 +55,11 @@ const selected = computed(() => {
                                 {{ t('external.status.' + app.status) }}
                             </Badge>
                         </div>
-                        <p class="text-sm text-muted-foreground">
-                            {{ t('external.mode.' + app.mode) }}
-                            <span v-if="app.view_only"
-                                >· {{ t('external.viewOnly') }}</span
-                            >
+                        <p
+                            v-if="app.view_only"
+                            class="text-sm text-muted-foreground"
+                        >
+                            {{ t('external.viewOnly') }}
                         </p>
                         <p v-if="app.note" class="text-sm break-words">
                             {{ app.note }}
