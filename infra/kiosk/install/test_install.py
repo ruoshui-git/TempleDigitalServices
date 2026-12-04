@@ -78,9 +78,25 @@ class VerifyPayload(unittest.TestCase):
 
     def test_payload_and_snap_pair_verified(self):
         self.data.update({"snaps/chromium.snap": b"fixture", "snaps/chromium.assert": b"fixture"})
-        install.verify_payload(self.source, self.dest, self.write_payload())
+        self.assertTrue(install.verify_payload(self.source, self.dest, self.write_payload()))
         self.assertEqual({str(path.relative_to(self.dest)) for path in self.dest.rglob("*") if path.is_file()},
-                         set(self.data))
+                         {name for name in self.data if not name.startswith("snaps/")})
+
+    def test_snap_bundle_copies_to_target_after_preflight_and_rejects_media_changes(self):
+        self.data.update({"snaps/chromium.snap": b"fixture", "snaps/chromium.assert": b"fixture"})
+        digest = self.write_payload()
+        work = self.dest.parent
+        handoff = work / "snap-seed.json"
+        handoff.write_text(json.dumps(["/dev/sda2", digest]))
+        self.dest.mkdir()
+        with patch.object(install, "WORK", work), patch.object(install, "mount_payload") as mount:
+            mount.return_value.__enter__.return_value = self.source
+            install.stage_snap_bundle(self.dest)
+            self.assertEqual((self.dest / "snaps/chromium.snap").read_bytes(), b"fixture")
+            (self.source / "snaps/chromium.snap").write_bytes(b"changed fixture")
+            with self.assertRaisesRegex(ValueError, "file checksum mismatch"):
+                install.stage_snap_bundle(self.dest)
+            self.assertFalse((self.dest / "snaps.part").exists())
 
     def test_payload_change_denied(self):
         digest = self.write_payload()

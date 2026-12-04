@@ -2,6 +2,7 @@
 """Preflight the USB install and hand off the installed system to first boot."""
 
 from collections import Counter
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -86,7 +87,7 @@ def select_disks(devices, live_media_id):
     return seed["name"], target
 
 
-def verify_payload(source, destination, manifest_digest):
+def payload_hashes(source, manifest_digest):
     manifest = source / "manifest.sha256"
     manifest_bytes = manifest.read_bytes()
     if hashlib.sha256(manifest_bytes).hexdigest() != manifest_digest:
@@ -107,15 +108,60 @@ def verify_payload(source, destination, manifest_digest):
     assertions = {Path(name).stem for name in hashes if name.endswith(".assert")}
     if snaps != assertions:
         raise ValueError("CIDATA snap pairs are incomplete.")
+    return hashes
 
+
+def verify_file(path, digest):
+    with path.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+            raise ValueError("CIDATA file checksum mismatch.")
+
+
+def verify_payload(source, destination, manifest_digest):
+    hashes = payload_hashes(source, manifest_digest)
     destination.mkdir(mode=0o700)
     for name, digest in hashes.items():
+        if SNAP_FILES.fullmatch(name):
+            # The live install runs from RAM. Stream snap bundles from CIDATA
+            # now and copy them to the target disk during the late command.
+            verify_file(source / name, digest)
+            continue
         target = destination / name
         target.parent.mkdir(exist_ok=True)
         shutil.copyfile(source / name, target)
-        with target.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
-                raise ValueError("CIDATA file checksum mismatch.")
+        verify_file(target, digest)
+    return any(SNAP_FILES.fullmatch(name) for name in hashes)
+
+
+@contextmanager
+def mount_payload(seed):
+    mountpoint = WORK / "cidata"
+    mountpoint.mkdir(exist_ok=True)
+    run("mount", "-t", "vfat", "-o", "ro,nosuid,nodev,noexec", seed, str(mountpoint))
+    try:
+        yield mountpoint / "tds"
+    finally:
+        run("umount", str(mountpoint))
+
+
+def stage_snap_bundle(state):
+    handoff = WORK / "snap-seed.json"
+    if not handoff.is_file():
+        return
+    seed, manifest_digest = json.loads(handoff.read_text())
+    stage = state / "snaps.part"
+    stage.mkdir(mode=0o700)
+    try:
+        with mount_payload(seed) as source:
+            for name, digest in payload_hashes(source, manifest_digest).items():
+                if SNAP_FILES.fullmatch(name):
+                    destination = stage / Path(name).name
+                    shutil.copyfile(source / name, destination)
+                    verify_file(destination, digest)
+        stage.replace(state / "snaps")
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage)
 
 
 def apt_arguments(debs):
@@ -188,14 +234,10 @@ def preflight(payload_digest, media_digest):
         raise ValueError("Choose the explicit kiosk install entry from the UEFI boot menu.")
     assert_ready()
     seed, target, identity = probe_install_disks()
-    mountpoint = WORK / "cidata"
-    mountpoint.mkdir()
-    run("mount", "-t", "vfat", "-o", "ro,nosuid,nodev,noexec", seed, str(mountpoint))
     payload = WORK / "tds"
-    try:
-        verify_payload(mountpoint / "tds", payload, payload_digest)
-    finally:
-        run("umount", str(mountpoint))
+    with mount_payload(seed) as source:
+        if verify_payload(source, payload, payload_digest):
+            (WORK / "snap-seed.json").write_text(json.dumps([seed, payload_digest]))
 
     settings_hostname(payload / "kiosk.conf")
     verify_media(media_digest)
@@ -236,8 +278,7 @@ def finish():
     with (state / "veyon.deb").open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     (config / "veyon.sha256").write_text(f"{digest}  {local}/veyon.deb\n")
-    if (payload / "snaps").is_dir():
-        shutil.copytree(payload / "snaps", state / "snaps")
+    stage_snap_bundle(state)
     guest = WORK / "guest"
     shutil.copytree(guest, TARGET, copy_function=shutil.copy, dirs_exist_ok=True)
 
