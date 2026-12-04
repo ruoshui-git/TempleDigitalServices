@@ -21,7 +21,7 @@ Get-Disk
 .\tools\windows\New-KioskUsb.ps1 -DiskNumber <number> -HostLink lan
 ```
 
-Review the target and confirm the erase. The builder verifies the Ubuntu installer and packages and creates `TDSINSTALL` plus `CIDATA`. Use `-SettingsOnly` to rewrite the settings partition on a stick built by this script. Use `-HostName` with a lowercase Windows DNS label if you need to override the default. The optional `-PersistPairing`, `-ChMeetingsOrigin` and `-AllowConsoleSwitch` switches configure browser behavior and maintenance access. `-SnapBundle <dir>` stages the signed Chromium recovery packages and assertions described in [the snap recovery procedure](KIOSK_SETUP.md#recover-from-a-guest-snap-store-timeout).
+Review the target and confirm the erase. If Windows mounted a volume on the expendable stick, close files on it and remove that volume’s drive letter or mount path in Disk Management before retrying. The builder verifies the Ubuntu installer and packages and creates `TDSINSTALL` plus `CIDATA`. Use `-SettingsOnly` to rewrite the settings partition on a stick built by this script. Use `-HostName` with a lowercase Windows DNS label if you need to override the default. `-PersistPairing`, `-ChMeetingsOrigin` and `-AllowConsoleSwitch` configure browser behavior and maintenance access. `-SnapBundle <dir>` stages the signed Chromium recovery packages and assertions described in [the snap recovery procedure](KIOSK_SETUP.md#recover-from-a-guest-snap-store-timeout).
 
 Keep the stick private. It contains the demo CA certificate, Veyon public key, kiosk settings and the hashed maintenance login. Enter Wi-Fi credentials only at the kiosk.
 

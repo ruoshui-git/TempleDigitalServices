@@ -12,7 +12,7 @@ Chromium reads the system hosts file. On classic Ubuntu the snap mount namespace
 
 ## Windows name resolution
 
-The Windows 11 DNS Client is running on the development host. The enabled `MDNS-In-UDP-Private-Active` rule permits inbound UDP 5353 for `Dnscache` from `LocalSubnet` on the Private profile. A multicast query from the existing WSL NAT network received no reply. Confirm any response from the kiosk’s actual link, since WSL NAT, the Hyper-V Default Switch and the physical LAN handle multicast separately. Use `tds-kiosk set-host <ipv4>` if the peer gets no reply. No firewall or network-profile changes were made for this research. [Windows DNS client policy](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-dnsclient) · [Microsoft mDNS discovery documentation](https://learn.microsoft.com/en-us/azure-sphere/app-development/service-discovery?view=azure-sphere-integrated)
+The Windows 11 DNS Client is running on the development host. The enabled `MDNS-In-UDP-Private-Active` rule permits inbound UDP 5353 for `Dnscache` from `LocalSubnet` on the Private profile. A multicast query from the existing WSL NAT network received no reply. During the VM rehearsal, the installed guest’s `avahi-resolve-host-name -4` query received an IPv4 answer from Windows on the Hyper-V Default Switch. The physical LAN needs its own check. Use `tds-kiosk set-host <ipv4>` if the peer gets no reply. [Windows DNS client policy](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-dnsclient) · [Microsoft mDNS discovery documentation](https://learn.microsoft.com/en-us/azure-sphere/app-development/service-discovery?view=azure-sphere-integrated)
 
 ## Booting past the stick
 
