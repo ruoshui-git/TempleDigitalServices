@@ -59,13 +59,30 @@ Assert-Rejected { Assert-TdsKioskUsbSameDisk $before @{ Disk = $replacement; Par
 Assert-Rejected { Get-TdsKioskUsbSettingsPartition $before 512MB } `
     '*two-partition TDS installer*' 'Reject SettingsOnly on a disk without the installer layout'
 
+$lockResult = & (Get-Module TdsKioskUsb) {
+    param($fixtureDisk, $fixtureVolume)
+    $fixtureDisk.NumberOfPartitions = 1
+    function Get-Disk { $fixtureDisk }
+    function Get-Partition { @{ AccessPaths = @($fixtureVolume) } }
+    function Open-TdsKioskVolumeLock([string]$VolumePath) {
+        if ($VolumePath -cne $fixtureVolume) { throw 'Unexpected fixture path.' }
+        throw 'A process holds the volume open.'
+    }
+    try {
+        Invoke-TdsKioskUsbWithVolumeLocks $fixtureDisk { throw 'Reached disk mutation.' }
+    } catch { $_.Exception.Message }
+} $disk.Clone() $volumeId
+Assert-Condition ($lockResult -like 'Cannot lock and dismount every volume*') `
+    'A GUID-only volume lock failure aborts before the shared clear and format callback'
+
 $grub = Get-TdsKioskGrubConfiguration
 $entries = [regex]::Matches($grub, '(?ms)^menuentry "(?<name>[^"]+)" \{\n(?<body>.*?)^\}')
 Assert-Condition ($grub -match '(?m)^set default=0$' -and $grub -match '(?m)^set timeout=10$' -and
     $entries.Count -eq 2) 'GRUB times out to the first of two entries after ten seconds'
 Assert-Condition ($entries[0].Groups['name'].Value -ceq "Boot from this computer's disk" -and
     $entries[0].Groups['body'].Value.Trim() -ceq 'exit 1') 'Default GRUB entry only returns to firmware for the next device'
-Assert-Condition ($entries[1].Groups['name'].Value -ceq "Install TDS kiosk `u{2013} ERASES this computer's disk" -and
+Assert-Condition ($entries[1].Groups['name'].Value -ceq "Install TDS kiosk - ERASES this computer's disk" -and
+    $grub -cmatch '\A[\x00-\x7f]*\z' -and
     $entries[1].Groups['body'].Value -match 'hwe-vmlinuz .*autoinstall tds-kiosk-install' -and
     $entries[1].Groups['body'].Value -match '/casper/hwe-initrd') 'Only the explicit erase entry loads the unattended HWE installer'
 
@@ -74,6 +91,23 @@ $fixturePaths = Get-TdsPaths $fixture
 Initialize-TdsPrivateRoot $fixturePaths
 try {
     $hash = '$6$fixture$' + ('a' * 86)
+    $password = ConvertTo-SecureString 'fixture-plaintext' -AsPlainText -Force
+    $different = ConvertTo-SecureString 'fixture-wrongword' -AsPlainText -Force
+    try {
+        $grubHash = New-TdsKioskGrubHash $password $password
+        $parts = $grubHash.Split('.')
+        $derived = [Security.Cryptography.Rfc2898DeriveBytes]::Pbkdf2('fixture-plaintext',
+            [Convert]::FromHexString($parts[4]), [int]$parts[3], [Security.Cryptography.HashAlgorithmName]::SHA512, 64)
+        Assert-Condition ([int]$parts[3] -ge 10000 -and $parts[4].Length -eq 128 -and
+            [Convert]::ToHexString($derived) -ceq $parts[5]) 'Windows produces a compatible salted PBKDF2-SHA512 hash'
+        Assert-Rejected { New-TdsKioskGrubHash $password $different } '*same nonempty GRUB password*' 'Reject mismatched secure prompts'
+        Assert-Rejected { Assert-TdsKioskGrubHash 'fixture-plaintext' } '*GRUB PBKDF2-SHA512 hash*' 'Reject plaintext GRUB input'
+        Assert-Rejected { Assert-TdsKioskGrubHash ($grubHash -replace '\.100000\.', '.9999.') } `
+            '*GRUB PBKDF2-SHA512 hash*' 'Reject a low-cost GRUB hash'
+    } finally {
+        $password.Dispose()
+        $different.Dispose()
+    }
     $settings = New-TdsKioskSettings -Platform hardware -HostLink lan -HostName 'fixture-host'
     $caPath = Join-Path $fixture 'fixture-root.crt'
     $publicPath = Join-Path $fixture 'fixture-public.pem'
@@ -103,6 +137,8 @@ try {
     $whatIfTarget = Join-Path $fixture 'm10/usb/fixture.vhdx'
     & (Join-Path $PSScriptRoot '../New-KioskUsb.ps1') -VhdPath $whatIfTarget -DataRoot $fixture -HostName fixture-host -WhatIf
     Assert-Condition (!(Test-Path -LiteralPath (Split-Path -Parent $whatIfTarget))) 'WhatIf creates neither a VHDX nor staging'
+    & (Join-Path $PSScriptRoot '../New-KioskUsb.ps1') -CreateGrubKey -DataRoot $fixture -WhatIf
+    Assert-Condition (!(Test-Path -LiteralPath (Join-Path $fixture 'kiosk'))) 'GRUB key WhatIf creates no private files or directories'
 
     $veyon = Join-Path $fixture 'fixture-veyon.deb'
     $deb = Join-Path $fixture 'fixture-network.deb'
@@ -115,6 +151,7 @@ try {
     $inputs = @{
         Settings = $settings; Material = $material; GuestFiles = Get-TdsKioskGuestFiles
         Veyon = $veyon; Debs = @($deb); SnapBundle = $snaps
+        GrubHash = $grubHash
         MediaManifestSha256 = $assets.ubuntuInstaller.mediaManifestSha256
     }
     Assert-Rejected { New-TdsKioskUsbSeed -Directory (Join-Path $fixture 'orphan') @inputs } `
@@ -154,6 +191,10 @@ try {
         @($cloud.write_files | ForEach-Object { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_.content)) })
     Assert-Condition (($text -join "`n") -cnotmatch 'BEGIN (?:RSA )?PRIVATE KEY|fixture-plaintext' -and
         !$install['user-data'].users.Count) 'CIDATA and its decoded files omit the private key and plaintext credentials'
+    $grubKey = @($cloud.write_files | Where-Object path -eq '/run/tds-kiosk-install/grub.key')
+    Assert-Condition ($grubKey.Count -eq 1 -and $grubKey[0].permissions -ceq '0600' -and
+        [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($grubKey[0].content)).Trim() -ceq $grubHash) `
+        'CIDATA contains only the GRUB PBKDF2 hash with root-only permissions'
     $guestProvision = $cloud.write_files | Where-Object path -eq '/run/tds-kiosk-install/guest/usr/local/sbin/tds-kiosk-provision'
     $guestUnit = $cloud.write_files | Where-Object path -eq '/run/tds-kiosk-install/guest/etc/systemd/system/tds-kiosk-provision.service'
     Assert-Condition ($guestProvision.permissions -ceq '0755' -and $guestUnit.permissions -ceq '0644') `
@@ -162,13 +203,22 @@ try {
     if ($WithWslSchema) {
         $schema = Get-TdsKioskUsbAssetFile $assets.subiquitySchema $fixture
         $installDir = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../infra/kiosk/install'))
-        $linuxSeed = (& wsl.exe --exec wslpath -a $userData.Replace('\', '/')).Trim()
-        $linuxSchema = (& wsl.exe --exec wslpath -a $schema.Replace('\', '/')).Trim()
-        $linuxInstall = (& wsl.exe --exec wslpath -a $installDir.Replace('\', '/')).Trim()
-        & wsl.exe --exec cloud-init schema -c $linuxSeed
+        $linuxRunner = Join-Path $fixture 'linux-check.sh'
+        [IO.File]::WriteAllText($linuxRunner, (@'
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export TDS_KIOSK_SEED=$(wslpath -a "$2")
+if [[ $1 == schema ]]; then
+    cloud-init schema -c "$TDS_KIOSK_SEED"
+else
+    export TDS_SUBIQUITY_SCHEMA=$(wslpath -a "$3")
+    python3 -B -m unittest discover -s "$(wslpath -a "$4")" -p test_install.py -v
+fi
+'@ -replace "\r\n", "`n"))
+        $runner = (& wsl.exe -d Ubuntu -- wslpath -a $linuxRunner.Replace('\', '/')).Trim()
+        & wsl.exe -d Ubuntu -- /bin/bash $runner schema $userData.Replace('\', '/')
         Assert-Condition (!$LASTEXITCODE) 'Ubuntu cloud-init schema accepts the rendered seed'
-        & wsl.exe --exec env PYTHONDONTWRITEBYTECODE=1 "TDS_KIOSK_SEED=$linuxSeed" "TDS_SUBIQUITY_SCHEMA=$linuxSchema" `
-            python3 -m unittest discover -s $linuxInstall -p test_install.py -v
+        & wsl.exe -d Ubuntu -- /bin/bash $runner installer $userData.Replace('\', '/') $schema.Replace('\', '/') $installDir.Replace('\', '/')
         Assert-Condition (!$LASTEXITCODE) 'Python installer selection, payload, offline and Subiquity schema suite passes'
     }
 } finally {

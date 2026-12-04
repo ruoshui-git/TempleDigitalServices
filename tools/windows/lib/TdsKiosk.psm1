@@ -157,6 +157,7 @@ function Get-TdsKioskGuestFiles {
         '/usr/local/libexec/tds_kiosk_config.py',
         '/usr/local/libexec/tds_kiosk_main.py',
         '/usr/local/libexec/tds_kiosk_network.py',
+        '/usr/local/libexec/tds_kiosk_veyon.py',
         '/usr/local/libexec/tds_kiosk_wifi.py',
         '/usr/local/sbin/tds-kiosk'
     )

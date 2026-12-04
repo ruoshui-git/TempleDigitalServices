@@ -1,3 +1,4 @@
+from http.client import HTTPException, HTTPResponse
 import ipaddress
 import json
 import re
@@ -6,7 +7,7 @@ import ssl
 import subprocess
 
 from tds_kiosk_config import (CABLE_GUEST, CABLE_HOST, ETC, RUN, KioskError,
-                              atomic_write, cmd, endpoint, ipv4, succeeds)
+                              CONFIG, atomic_write, cmd, endpoint, ipv4, succeeds)
 
 CABLE_PROFILE = "tds-direct-cable"
 CABLE_TABLE = "137"
@@ -61,7 +62,8 @@ def configure_link(link, dev=""):
         cmd("nmcli", "general", "reload", "conf")
         profile = ("connection.interface-name", dev, "connection.autoconnect", "yes",
                    "connection.autoconnect-priority", "999", "ipv4.method", "manual",
-                   "ipv4.addresses", f"{CABLE_GUEST}/24", "ipv4.gateway", CABLE_HOST,
+                   "ipv4.addresses", f"{CABLE_GUEST}/24", "ipv4.gateway", "",
+                   "ipv4.never-default", "yes",
                    "ipv4.dns", CABLE_HOST, "ipv4.route-metric", "100", "ipv6.method", "disabled")
         if saved_cable_iface():
             cmd("nmcli", "connection", "modify", "id", CABLE_PROFILE, *profile)
@@ -71,6 +73,7 @@ def configure_link(link, dev=""):
         ensure_cable_routes(dev)
         # A missing carrier is allowed while the operator plugs in the host cable.
         cmd("nmcli", "-w", "10", "connection", "up", "id", CABLE_PROFILE, check=False)
+        watchdog({"TDS_HOST_LINK": "cable"}, reconcile=True)
     elif link == "lan":
         old_dev = saved_cable_iface()
         if old_dev:
@@ -129,19 +132,40 @@ def local_prefixes():
     return sorted(prefixes)
 
 
-def resolve(settings, prefixes):
-    name = endpoint(settings)
+def verify_lan_host(name, address, dev):
     try:
-        answer = cmd("avahi-resolve-host-name", "-4", name, check=False, timeout=6)
-    except subprocess.TimeoutExpired:
-        return ""
-    if answer.returncode:
-        return ""
-    parts = answer.stdout.strip().split()
-    if len(parts) != 2 or parts[0].casefold() != name.casefold() or not ipv4(parts[1]):
-        return ""
-    address = ipaddress.IPv4Address(parts[1])
-    return str(address) if any(address in prefix for _, prefix in prefixes) else ""
+        # An empty client context trusts only the explicitly loaded demo CA.
+        trust = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        trust.load_verify_locations(cafile=CONFIG / "demo-root.crt")
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as transport:
+            transport.settimeout(3)
+            transport.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, dev.encode() + b"\0")
+            transport.connect((address, 8111))
+            with trust.wrap_socket(transport, server_hostname=name) as tls:
+                tls.sendall(f"GET /up HTTP/1.1\r\nHost: {name}:8111\r\nConnection: close\r\n\r\n".encode("ascii"))
+                with HTTPResponse(tls) as response:
+                    response.begin()
+                    return 200 <= response.status < 300
+    except (OSError, HTTPException):
+        return False
+
+
+def resolve(settings, prefixes, address=""):
+    name = endpoint(settings)
+    if not address:
+        try:
+            answer = cmd("avahi-resolve-host-name", "-4", name, check=False, timeout=6)
+        except subprocess.TimeoutExpired:
+            return "", ""
+        parts = answer.stdout.strip().split()
+        if (answer.returncode or len(parts) != 2 or parts[0].casefold() != name.casefold()
+                or not ipv4(parts[1])):
+            return "", ""
+        address = parts[1]
+    for dev in dict.fromkeys(dev for dev, prefix in prefixes if ipaddress.IPv4Address(address) in prefix):
+        if verify_lan_host(name, address, dev):
+            return address, dev
+    return "", ""
 
 
 def ufw_rules(comment):
@@ -158,10 +182,24 @@ def ufw_rules(comment):
 
 def reconcile_rules(comment, desired):
     rules = ufw_rules(comment)
-    if sorted(text for _, text in rules) == sorted(desired):
+    pending = RUN / "veyon-revoke" if comment == VEYON_COMMENT else None
+    addresses = set(pending.read_text().split()) if pending and pending.exists() else set()
+    if not addresses and sorted(text for _, text in rules) == sorted(desired):
         return
+    if pending:
+        addresses.update(text.split()[-1] for _, text in rules if ipv4(text.split()[-1]))
+        if addresses:
+            atomic_write(pending, "\n".join(sorted(addresses)) + "\n", mode=0o600)
     for number, _ in reversed(rules):
         cmd("ufw", "--force", "delete", number)
+    for address in sorted(addresses):
+        result = cmd("conntrack", "-D", "-f", "ipv4", "-p", "tcp", "--orig-src", address,
+                     "--dport", "11100", check=False)
+        if result.returncode and not (result.returncode == 1 and re.search(
+                r"(?m)^[^\n]*: 0 flow entries have been deleted\.$", result.stderr)):
+            raise KioskError("Could not drop old Veyon connections.")
+    if pending:
+        pending.unlink(missing_ok=True)
     for args in desired.values():
         cmd("ufw", "allow", *args, "comment", comment)
 
@@ -187,7 +225,7 @@ def mdns_firewall(prefixes):
     reconcile_rules(MDNS_COMMENT, desired)
 
 
-def veyon_rules(settings):
+def veyon_rules(settings, verified_iface=""):
     address = settings["TDS_HOST_ADDRESS"]
     if not address:
         return {}
@@ -197,6 +235,11 @@ def veyon_rules(settings):
             return {}
         return {f"{CABLE_GUEST} 11100/tcp on {dev} ALLOW IN {address}": (
             "in", "on", dev, "from", address, "to", CABLE_GUEST, "port", "11100", "proto", "tcp")}
+    if settings["TDS_HOST_LINK"] == "lan":
+        if not verified_iface:
+            return {}
+        return {f"11100/tcp on {verified_iface} ALLOW IN {address}": (
+            "in", "on", verified_iface, "from", address, "to", "any", "port", "11100", "proto", "tcp")}
     return {f"11100/tcp ALLOW IN {address}": ("from", address, "to", "any", "port", "11100", "proto", "tcp")}
 
 
@@ -225,7 +268,7 @@ def probe_cable(dev):
         return False
 
 
-def watchdog(settings):
+def watchdog(settings, reconcile=False):
     if settings["TDS_HOST_LINK"] != "cable":
         return
     dev = saved_cable_iface()
@@ -238,6 +281,9 @@ def watchdog(settings):
         count, fallback = map(int, path.read_text().split())
     cable_up = any(r.get("dev") == dev and r.get("prefsrc") == CABLE_GUEST
                    for r in routes("scope", "link"))
+    if reconcile:
+        set_default_route(dev, cable_up, bool(fallback))
+        return
     success = cable_up and probe_cable(dev)
     wifi = {name for name, kind, state in devices() if kind == "wifi" and state == "connected"}
     wifi_ready = any(r.get("dev") in wifi for r in routes("default"))
@@ -254,6 +300,6 @@ def set_default_route(dev, cable_up, fallback):
         cmd("ip", "-4", "route", "delete", *default, check=False)
     elif cable_up and not any(r.get("dev") == dev and r.get("gateway") == CABLE_HOST
                               and r.get("metric") == 100 for r in routes("default")):
-        cmd("ip", "-4", "route", "replace", *default)
+        cmd("ip", "-4", "route", "replace", *default, "onlink")
     if cable_up:
         succeeds("resolvectl", "default-route", dev, "no" if fallback else "yes")

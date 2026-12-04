@@ -6,4 +6,6 @@ ConditionPathExists=/var/lib/tds-kiosk/network-ready
 
 [Service]
 Type=oneshot
+LogLevelMax=notice
+SyslogLevel=notice
 ExecStart=/usr/local/sbin/tds-kiosk hostwatch

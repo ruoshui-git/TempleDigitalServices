@@ -10,6 +10,7 @@ import yaml
 
 import install
 
+GIB = 1024**3
 
 def disk(name, size, **extra):
     return dict({
@@ -26,18 +27,37 @@ class SelectDisks(unittest.TestCase):
             disk("sda2", 1, type="part", label="CIDATA", pkname="/dev/sda", fstype="vfat"),
         ]
 
-    def test_largest_internal_disk_excludes_installer_vhdx(self):
-        candidates = [disk("sdb", 40), disk("nvme0n1", 60, tran="nvme"), disk("sdc", 200, tran="usb")]
+    def test_one_hotpluggable_internal_disk_excludes_installer_vhdx(self):
+        candidates = [disk("nvme0n1", 16 * GIB, tran="nvme", hotplug=True), disk("sdc", 200 * GIB, tran="usb")]
         self.assertEqual(install.select_disks(self.media + candidates, "8:1"), ("/dev/sda2", "/dev/nvme0n1"))
 
     def test_no_internal_disk_denied(self):
-        with self.assertRaisesRegex(ValueError, "No writable internal"):
-            install.select_disks(self.media + [disk("sdb", 20, rm=True), disk("sdc", 40, ro=True),
-                                                disk("sdd", 60, hotplug=True)], "8:1")
+        with self.assertRaisesRegex(ValueError, "Candidates: none"):
+            install.select_disks(self.media + [disk("sdb", 20 * GIB, rm=True), disk("sdc", 40 * GIB, ro=True),
+                                                disk("sdd", 15 * GIB)], "8:1")
 
-    def test_tied_candidates_denied(self):
-        with self.assertRaisesRegex(ValueError, "sizes are tied"):
-            install.select_disks(self.media + [disk("sdb", 20), disk("sdc", 20)], "8:1")
+    def test_two_unequal_candidates_denied_and_listed(self):
+        with self.assertRaisesRegex(ValueError, "/dev/sdb .* /dev/sdc"):
+            install.select_disks(self.media + [disk("sdb", 20 * GIB), disk("sdc", 30 * GIB)], "8:1")
+
+    def test_partition_guard_reprobes_models_sizes_serial_and_wwn(self):
+        identity = {"model": "Fixture disk", "size": 16 * GIB, "serial": "fixture", "wwn": "fixture"}
+        with TemporaryDirectory() as root, patch.object(install, "WORK", Path(root)):
+            (Path(root) / "target.json").write_text(json.dumps(["/dev/sda2", "/dev/sdb", identity]))
+            with patch.object(install, "probe_install_disks", return_value=("/dev/sda2", "/dev/sdb", identity)):
+                install.verify_partition_disk("/dev/sdb")
+                with self.assertRaisesRegex(ValueError, "changed before partitioning"):
+                    install.verify_partition_disk("/dev/sdc")
+            for field in identity:
+                with (patch.object(install, "probe_install_disks",
+                                   return_value=("/dev/sda2", "/dev/sdb", {**identity, field: "different"})),
+                      self.assertRaisesRegex(ValueError, "changed before partitioning")):
+                    install.verify_partition_disk("/dev/sdb")
+
+    def test_storage_match_retains_literal_udev_identity(self):
+        with patch.object(install, "capture", return_value="ID_MODEL=Fixture*\nID_SERIAL=demo[?]\n"):
+            self.assertEqual(install.storage_match("/dev/sdb"),
+                             {"path": "/dev/sdb", "model": "Fixture[*]", "serial": "demo[[][?]]"})
 
     def test_missing_seed_denied(self):
         with self.assertRaisesRegex(ValueError, "one CIDATA"):
@@ -192,6 +212,9 @@ class FinishInstall(unittest.TestCase):
             (payload / "kiosk.conf").write_text("TDS_PLATFORM=hardware\nTDS_HOST_LINK=lan\nTDS_KIOSK_HOSTNAME=fixture\n")
             hash_file = work / "maintenance.hash"
             hash_file.write_text("$6$fixture$" + "a" * 86)
+            grub_hash = "grub.pbkdf2.sha512.10000." + "A" * 128 + "." + "B" * 128
+            (work / "grub.key").write_text(grub_hash)
+            (work / "cidata.sha256").write_text("fixture")
             provision = work / "guest/usr/local/sbin/tds-kiosk-provision"
             provision.parent.mkdir(parents=True)
             provision.write_text("#!/bin/sh\n")
@@ -199,6 +222,7 @@ class FinishInstall(unittest.TestCase):
 
             target = root / "target"
             (target / "etc/cloud").mkdir(parents=True)
+            (target / "etc/grub.d").mkdir()
             (target / "etc/netplan").mkdir()
             (target / "etc/netplan/00-installer-config.yaml").write_text("fixture")
             (target / "etc/hosts").write_text("127.0.0.1 localhost\n127.0.1.1 old-host\n")
@@ -219,6 +243,24 @@ class FinishInstall(unittest.TestCase):
             self.assertEqual(child.call_args.args[0][-2:], ["chpasswd", "--encrypted"])
             self.assertTrue(child.call_args.kwargs["input"].startswith("tds-maint:$6$"))
             self.assertFalse(hash_file.exists())
+            self.assertFalse((work / "grub.key").exists())
+            auth = target / "etc/grub.d/09_tds_auth"
+            self.assertIn(f"set superusers=tds-grub\nexport superusers\npassword_pbkdf2 tds-grub {grub_hash}", auth.read_text())
+            self.assertEqual(auth.stat().st_mode & 0o777, 0o700)
+            self.assertEqual((target / "etc/default/grub.d/99-tds-security.cfg").read_text(),
+                             "GRUB_DISABLE_RECOVERY=true\n")
+            self.assertIn(("curtin", "in-target", "--target=/target", "--", "update-grub"), calls)
+            normal = (target / "etc/grub.d/10_linux").read_text()
+            distro = root / "fixture-grub"
+            distro.write_text("#!/bin/sh\ncat <<'EOF'\nmenuentry 'Ubuntu' {\n}\n"
+                              "submenu 'Advanced' {\n  menuentry 'Other kernel' {\n  }\n}\nEOF\n")
+            distro.chmod(0o755)
+            menu = install.subprocess.check_output(
+                ["sh", "-c", normal.replace("/usr/lib/tds-kiosk/10_linux", str(distro))], text=True)
+            self.assertIn("menuentry 'Ubuntu' --unrestricted {", menu)
+            self.assertIn("menuentry 'Other kernel' {", menu)
+            self.assertEqual(menu.count("--unrestricted"), 1)
+            self.assertEqual((target / "etc/tds-kiosk/cidata.sha256").read_text(), "fixture")
             self.assertTrue((target / "etc/cloud/cloud-init.disabled").exists())
             self.assertFalse((target / "var/lib/tds-kiosk/install-debs").exists())
             self.assertTrue((target / "var/lib/tds-kiosk/veyon.deb").is_file())

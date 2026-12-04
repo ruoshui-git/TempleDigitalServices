@@ -1,7 +1,6 @@
 #!/usr/bin/python3
 """Preflight the USB install and hand off the installed system to first boot."""
 
-from collections import Counter
 from contextlib import contextmanager
 import hashlib
 import json
@@ -19,6 +18,8 @@ WORK = Path("/run/tds-kiosk-install")
 TARGET = Path("/target")
 MEDIA = Path("/cdrom")
 CONFIG = Path("/autoinstall.yaml")
+CURTIN_BLOCK_META = Path("/snap/subiquity/7424/lib/python3.10/site-packages/curtin/commands/block_meta.py")
+GRUB_HASH = re.compile(r"grub\.pbkdf2\.sha512\.([1-9][0-9]{0,8})\.[0-9A-Fa-f]{128}\.[0-9A-Fa-f]{128}")
 BASE_PACKAGE_STATUS = "var/lib/dpkg/status"
 SOURCE_IMAGES = (
     "ubuntu-server-minimal.ubuntu-server.squashfs",
@@ -71,17 +72,16 @@ def select_disks(devices, live_media_id):
             or live["fstype"] != "vfat" or seed["fstype"] != "vfat"):
         raise ValueError("The booted installer and CIDATA must share the same disk.")
 
-    internal = [
+    candidates = [
         device for device in devices
         if device["type"] == "disk" and device["name"] != parent["name"]
-        and device["tran"] != "usb" and not (device["rm"] or device["hotplug"] or device["ro"])
-        and device["size"] > 0
+        and device["tran"] != "usb" and not (device["rm"] or device["ro"])
+        and device["size"] >= 16 * 1024**3
     ]
-    if not internal:
-        raise ValueError("No writable internal install disk was found.")
-    if any(count > 1 for count in Counter(device["size"] for device in internal).values()):
-        raise ValueError("Internal disk sizes are tied. Disconnect the extra disks and retry.")
-    target = max(internal, key=lambda device: device["size"])["name"]
+    if len(candidates) != 1:
+        listing = ", ".join(f'{d["name"]} ({d["size"]} bytes)' for d in candidates) or "none"
+        raise ValueError(f"Expected exactly one eligible install disk. Candidates: {listing}.")
+    target = candidates[0]["name"]
     if not re.fullmatch(r"/dev/[a-zA-Z0-9_-]+", target):
         raise ValueError("Unexpected install disk device name.")
     return seed["name"], target
@@ -192,6 +192,15 @@ def assert_ready():
     password_hash = (WORK / "maintenance.hash").read_text().strip()
     if not re.fullmatch(r"\$6\$(?:rounds=[0-9]+\$)?[a-zA-Z0-9./]{1,16}\$[a-zA-Z0-9./]{86}", password_hash):
         raise ValueError("The kiosk maintenance password hash is invalid.")
+    read_grub_hash()
+
+
+def read_grub_hash():
+    value = (WORK / "grub.key").read_text().strip()
+    match = GRUB_HASH.fullmatch(value)
+    if not match or int(match[1]) < 10000:
+        raise ValueError("The kiosk GRUB password hash is invalid.")
+    return value
 
 
 def verify_media(manifest_digest):
@@ -220,12 +229,50 @@ def probe_install_disks():
     run("udevadm", "settle", "--timeout=30")
     devices = json.loads(capture(
         "lsblk", "--json", "--bytes", "--paths", "--list", "--output",
-        "NAME,TYPE,SIZE,TRAN,RM,HOTPLUG,RO,LABEL,FSTYPE,MAJ:MIN,PKNAME,SERIAL,WWN",
+        "NAME,TYPE,SIZE,TRAN,RM,RO,LABEL,FSTYPE,MAJ:MIN,PKNAME,SERIAL,WWN,MODEL",
     ))["blockdevices"]
     live_media_id = capture("findmnt", "-n", "-o", "MAJ:MIN", "--mountpoint", str(MEDIA))
     seed, target = select_disks(devices, live_media_id)
-    identity = next(device for device in devices if device["name"] == target)
-    return seed, target, identity
+    disk = next(device for device in devices if device["name"] == target)
+    if not (disk["wwn"] or disk["serial"]) or not disk["model"]:
+        raise ValueError("The install disk must report a WWN or serial, model and size.")
+    return seed, target, {key: disk[key] for key in ("wwn", "serial", "model", "size")}
+
+
+def verify_partition_disk(path):
+    expected_seed, expected_path, expected_identity = json.loads((WORK / "target.json").read_text())
+    if (os.path.realpath(path) != expected_path
+            or probe_install_disks() != (expected_seed, expected_path, expected_identity)):
+        raise ValueError("The installer or install target changed before partitioning.")
+
+
+def arm_partition_guard():
+    # The pinned installer has no Subiquity hook between match and curtin's
+    # partitioning stage. Guard curtin's disk resolver on the live system, so
+    # the same identity is checked before clearing holders, wiping or partitioning.
+    source = CURTIN_BLOCK_META.read_text()
+    anchor = "            volume_path = v1_get_path_to_disk(vol)\n"
+    if source.count(anchor) != 1:
+        raise ValueError("The pinned Ubuntu partitioning guard could not be installed.")
+    check = (
+        "        from runpy import run_path\n"
+        f"        run_path({str(WORK / 'install.py')!r})['verify_partition_disk'](volume_path)\n"
+    )
+    patched = WORK / "block_meta.py"
+    patched.write_text(source.replace(anchor, anchor + check))
+    run("mount", "--bind", str(patched), str(CURTIN_BLOCK_META))
+
+
+def storage_match(target):
+    props = dict(line.split("=", 1) for line in
+                 capture("udevadm", "info", "--query=property", "--name", target).splitlines() if "=" in line)
+    match = {"path": target}
+    for field in ("model", "serial"):
+        value = props.get(f"ID_{field.upper()}", "")
+        if value:
+            # Match literal udev properties. The guard additionally checks WWN and exact size.
+            match[field] = re.sub(r"[?*\[]", lambda char: f"[{char[0]}]", value)
+    return match
 
 
 def preflight(payload_digest, media_digest):
@@ -248,11 +295,40 @@ def preflight(payload_digest, media_digest):
     if probe_install_disks() != (seed, target, identity):
         raise ValueError("The installer or install target changed during preflight.")
     config = yaml.safe_load(CONFIG.read_text())
+    (WORK / "target.json").write_text(json.dumps([seed, target, identity]))
+    (WORK / "cidata.sha256").write_text(f"{payload_digest}\n")
+    arm_partition_guard()
     # Subiquity re-reads this file after early-commands. Its original match has no valid path.
-    config["storage"]["layout"]["match"] = {"path": target}
+    config["storage"]["layout"]["match"] = storage_match(target)
     temporary_config = CONFIG.with_suffix(".new")
     temporary_config.write_text(yaml.safe_dump(config, sort_keys=False))
     temporary_config.replace(CONFIG)
+
+
+def install_grub_auth(in_target):
+    password_hash = read_grub_hash()
+    grub_dir = TARGET / "etc/grub.d"
+    auth = grub_dir / "09_tds_auth"
+    with open(auth, "x", opener=lambda path, flags: os.open(path, flags, 0o700)) as script:
+        script.write(f"#!/bin/sh\ncat <<'EOF'\nset superusers=tds-grub\nexport superusers\n"
+                     f"password_pbkdf2 tds-grub {password_hash}\nEOF\n")
+    (WORK / "grub.key").unlink()
+    defaults = TARGET / "etc/default/grub.d"
+    defaults.mkdir(exist_ok=True, parents=True)
+    (defaults / "99-tds-security.cfg").write_text("GRUB_DISABLE_RECOVERY=true\n")
+    diverted = "/usr/lib/tds-kiosk/10_linux"
+    (TARGET / "usr/lib/tds-kiosk").mkdir(exist_ok=True, parents=True)
+    run(*in_target, "dpkg-divert", "--local", "--rename", "--divert", diverted, "--add", "/etc/grub.d/10_linux")
+    normal = grub_dir / "10_linux"
+    normal.write_text("#!/bin/sh\nset -eu\n"
+                      f"entries=$({diverted})\n"
+                      "printf '%s\\n' \"$entries\" | awk '\n"
+                      "  /^menuentry / && !normal { sub(/ \\{$/, \" --unrestricted {\"); normal = 1 }\n"
+                      "  { print }\n"
+                      "  END { if (!normal) exit 1 }\n"
+                      "'\n")
+    normal.chmod(0o755)
+    run(*in_target, "update-grub")
 
 
 def finish():
@@ -278,6 +354,7 @@ def finish():
     with (state / "veyon.deb").open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     (config / "veyon.sha256").write_text(f"{digest}  {local}/veyon.deb\n")
+    shutil.copyfile(WORK / "cidata.sha256", config / "cidata.sha256")
     stage_snap_bundle(state)
     guest = WORK / "guest"
     shutil.copytree(guest, TARGET, copy_function=shutil.copy, dirs_exist_ok=True)
@@ -292,6 +369,7 @@ def finish():
         text=True, check=True,
     )
     hash_file.unlink()
+    install_grub_auth(in_target)
     hostname = settings_hostname(config / "kiosk.conf")
     (TARGET / "etc/hostname").write_text(f"{hostname}\n")
     hosts = TARGET / "etc/hosts"

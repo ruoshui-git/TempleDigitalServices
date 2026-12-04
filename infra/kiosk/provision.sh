@@ -45,7 +45,9 @@ if [[ $platform == hardware ]]; then
 fi
 echo 'Installing kiosk packages…'
 
-if [[ ! -f $state/veyon.deb && $platform == hyperv ]]; then
+if [[ $platform == hardware ]]; then
+    /usr/local/sbin/tds-kiosk stage-veyon
+elif [[ ! -f $state/veyon.deb ]]; then
     (
         seed=$(mktemp -d)
         trap 'if mountpoint -q "$seed"; then umount "$seed"; fi; rmdir "$seed"' EXIT
@@ -54,17 +56,19 @@ if [[ ! -f $state/veyon.deb && $platform == hyperv ]]; then
         mv "$state/veyon.deb.part" "$state/veyon.deb"
     )
 fi
-veyon_digest=
-read -r veyon_digest _ < "$config/veyon.sha256" || true
-if [[ ! $veyon_digest =~ ^[[:xdigit:]]{64}$ ]] ||
-    ! printf '%s  %s\n' "$veyon_digest" "$state/veyon.deb" | sha256sum --check --strict; then
-    rm -f "$state/veyon.deb"
-    exit 1
+if [[ $platform == hyperv ]]; then
+    veyon_digest=
+    read -r veyon_digest _ < "$config/veyon.sha256" || true
+    if [[ ! $veyon_digest =~ ^[[:xdigit:]]{64}$ ]] ||
+        ! printf '%s  %s\n' "$veyon_digest" "$state/veyon.deb" | sha256sum --check --strict; then
+        rm -f "$state/veyon.deb"
+        exit 1
+    fi
 fi
 
 export DEBIAN_FRONTEND=noninteractive
 packages=(xubuntu-desktop-minimal dbus-x11 fonts-noto-cjk libnss3-tools snapd ufw
-    x11-xserver-utils xserver-xorg-input-all avahi-daemon curl iputils-ping)
+    x11-xserver-utils xserver-xorg-input-all avahi-daemon curl iputils-ping conntrack)
 if [[ $platform == hardware ]]; then
     packages+=(linux-generic-hwe-24.04 linux-firmware network-manager wpasupplicant avahi-utils
         libnss-mdns whiptail xserver-xorg-video-all)
