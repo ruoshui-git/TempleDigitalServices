@@ -59,6 +59,26 @@ Assert-Rejected { Assert-TdsKioskUsbSameDisk $before @{ Disk = $replacement; Par
 Assert-Rejected { Get-TdsKioskUsbSettingsPartition $before 512MB } `
     '*two-partition TDS installer*' 'Reject SettingsOnly on a disk without the installer layout'
 
+$installerParts = @(
+    @{ GptType = '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'; Size = 4GB },
+    @{ GptType = '{ebd0a0a2-b9e5-4433-87c0-68b6b72699c7}'; Size = 512MB; NoDefaultDriveLetter = $false }
+)
+$usbInstaller = @{ Disk = $disk; Partitions = $installerParts }
+$settingsCase = {
+    param($target)
+    function Get-Volume($Partition) {
+        $label = if ($Partition.Size -eq 4GB) { 'TDSINSTALL' } else { 'CIDATA' }
+        [pscustomobject]@{ FileSystem = 'FAT32'; FileSystemLabel = $label }
+    }
+    Get-TdsKioskUsbSettingsPartition $target 256MB
+}
+$settings = & (Get-Module TdsKioskUsb) $settingsCase $usbInstaller
+Assert-Condition ($settings.Size -eq 512MB) 'SettingsOnly accepts a USB installer whose CIDATA allows a default drive letter'
+$vhdInstaller = $disk.Clone()
+$vhdInstaller.BusType = 'File Backed Virtual'
+Assert-Rejected { Get-TdsKioskUsbSettingsPartition @{ Disk = $vhdInstaller; Partitions = $installerParts } 256MB } `
+    '*two-partition TDS installer*' 'SettingsOnly still requires NoDefaultDriveLetter on a VHDX installer'
+
 # GPT preparation after Clear-Disk, with the storage cmdlets mocked in module scope.
 $gptCase = {
     param($expected, [string]$cleared, [int]$partitions, [string]$after)

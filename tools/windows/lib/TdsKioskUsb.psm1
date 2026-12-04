@@ -59,7 +59,7 @@ function Get-TdsKioskUsbSettingsPartition($Target, [long]$MinimumSize) {
     $parts = $Target.Partitions
     if ($Target.Disk.PartitionStyle -ne 'GPT' -or $parts.Count -ne 2 -or
         $parts[0].GptType -ne $script:Esp -or $parts[1].GptType -ne $script:BasicData -or
-        !$parts[1].NoDefaultDriveLetter -or $parts[1].Size -lt $MinimumSize) {
+        (!$parts[1].NoDefaultDriveLetter -and $Target.Disk.BusType -ne 'USB') -or $parts[1].Size -lt $MinimumSize) {
         throw 'Expected a two-partition TDS installer with sufficient space in CIDATA.'
     }
     foreach ($i in 0, 1) {
@@ -452,7 +452,10 @@ function Write-TdsKioskUsbDisk($Target, [string]$Seed, [string]$Installer, [swit
     }
     $install = New-Partition -InputObject $disk -Size $script:InstallSize -Offset 1MB -GptType $script:BasicData
     $seedPartition = New-Partition -InputObject $disk -Size $seedSize -GptType $script:BasicData
-    Set-Partition -InputObject $seedPartition -NoDefaultDriveLetter $true -Confirm:$false
+    # Removable USB media do not support NoDefaultDriveLetter; the installer verifies CIDATA by manifest.
+    if ($disk.BusType -ne 'USB') {
+        Set-Partition -InputObject $seedPartition -NoDefaultDriveLetter $true -Confirm:$false
+    }
     Copy-TdsKioskUsbPartition $disk $install TDSINSTALL $Installer
     Set-Partition -InputObject $install -GptType $script:Esp -Confirm:$false
     Copy-TdsKioskUsbPartition $disk $seedPartition CIDATA $Seed
