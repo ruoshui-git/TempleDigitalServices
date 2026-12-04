@@ -113,27 +113,34 @@ def quiet_console():
 
     # The console redirect is exclusive. Hold it until printk has been restored.
     # A signal raised while disarming also disarms, so each restore still runs.
-    with interrupt_signals(interrupt), pause_systemd_console():
-        try:
-            fields = PRINTK.read_text(encoding="ascii").split()
-            if not fields:
-                raise KioskError("Could not read the kernel console level.")
-            level = int(fields[0])
+    # A deferred signal takes precedence over a screen failure (exit 130).
+    try:
+        with interrupt_signals(interrupt), pause_systemd_console():
             try:
-                # printk prints priorities strictly below the threshold (error is 3).
-                if level > 4:
-                    PRINTK.write_text("4\n", encoding="ascii")
-                yield
-            finally:
+                fields = PRINTK.read_text(encoding="ascii").split()
+                if not fields:
+                    raise KioskError("Could not read the kernel console level.")
+                level = int(fields[0])
                 try:
-                    state["armed"] = False
-                finally:
+                    # printk prints priorities strictly below the threshold (error is 3).
                     if level > 4:
-                        PRINTK.write_text(f"{level}\n", encoding="ascii")
-        finally:
-            state["armed"] = False
-    if state["deferred"]:
-        raise KeyboardInterrupt
+                        PRINTK.write_text("4\n", encoding="ascii")
+                    yield
+                finally:
+                    try:
+                        state["armed"] = False
+                    finally:
+                        if level > 4:
+                            PRINTK.write_text(f"{level}\n", encoding="ascii")
+            finally:
+                state["armed"] = False
+    except GeneratorExit:
+        # Closed after an interrupt at the caller's exit: that interrupt already ends the run.
+        state["deferred"] = False
+        raise
+    finally:
+        if state["deferred"]:
+            raise KeyboardInterrupt
 
 
 def set_link(settings, link, name=None):

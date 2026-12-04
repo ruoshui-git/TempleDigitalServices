@@ -126,6 +126,35 @@ class QuietConsoleTests(unittest.TestCase):
             signal.raise_signal(signal.SIGINT)
         self.assert_restored()
 
+    def test_signal_deferred_during_a_screen_failure_still_exits_130(self):
+        def interrupt_restore(target, operation):
+            if not isinstance(target, int):
+                signal.raise_signal(signal.SIGTERM)
+            self.redirect(target, operation)
+
+        self.ioctl.side_effect = interrupt_restore
+        with (patch.object(main, "maintenance", side_effect=OSError("fixture screen failed")),
+              patch.object(main.os, "geteuid", return_value=0),
+              patch.object(main.sys, "argv", ["tds-kiosk"]),
+              contextlib.redirect_stderr(io.StringIO())):
+            self.assertEqual(main.main(), 130)
+        self.assert_restored()
+
+    def test_interrupt_as_the_screen_returns_restores_before_main_exits(self):
+        original = contextlib._GeneratorContextManager.__exit__
+
+        def exit_after_signal(manager, *exc):
+            if manager.gen.__name__ == "quiet_console":
+                signal.raise_signal(signal.SIGTERM)
+            return original(manager, *exc)
+
+        with (patch.object(contextlib._GeneratorContextManager, "__exit__", exit_after_signal),
+              patch.object(main, "maintenance", return_value=0),
+              patch.object(main.os, "geteuid", return_value=0),
+              patch.object(main.sys, "argv", ["tds-kiosk"])):
+            self.assertEqual(main.main(), 130)
+        self.assert_restored()
+
     def test_only_the_first_signal_interrupts_before_cleanup(self):
         reached = False
         with self.assertRaises(KeyboardInterrupt), main.quiet_console():
@@ -699,12 +728,14 @@ class FrontDoorTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "GRUB generator uses Bash")
     def test_grub_reuses_boot_device_kernel_initrd_and_text_flags(self):
         script = (GUEST / "etc/grub.d/41_tds_maintenance").read_text()
+        # GRUB quoting: backslash escapes outside quotes and in double quotes, none in single quotes.
+        quoted = r"""example="keep \" quiet  here" other='keep quiet \' bare=a\ quiet"""
         with tempfile.TemporaryDirectory() as root:
             fixture = Path(root) / "grub-source"
             fixture.write_text("#!/bin/sh\ncat <<'EOF'\nmenuentry 'Ubuntu' {\n"
                                "    search --fs-uuid --set=root SAMPLE\n"
                                "    linux /vmlinuz-6.8 root=UUID=SAMPLE ro quiet loglevel=3 splash"
-                               " example=\"keep quiet  here\" systemd.show_status=no\n"
+                               f" {quoted} systemd.show_status=no\n"
                                "    initrd /initrd.img-6.8\n}\nmenuentry 'Other' {\n}\nEOF\n")
             fixture.chmod(0o755)
             command = script.replace("/etc/grub.d/10_linux", str(fixture))
@@ -712,13 +743,18 @@ class FrontDoorTests(unittest.TestCase):
             self.assertIn("TDS kiosk maintenance (text console)", rendered)
             self.assertIn("--unrestricted --id tds-kiosk-maintenance", rendered)
             self.assertIn("search --fs-uuid --set=root SAMPLE", rendered)
-            self.assertIn("root=UUID=SAMPLE ro example=\"keep quiet  here\" systemd.unit=multi-user.target", rendered)
+            self.assertIn(f"root=UUID=SAMPLE ro {quoted} systemd.unit=multi-user.target", rendered)
             self.assertIn("systemd.show_status=yes", rendered)
             self.assertNotIn("systemd.show_status=no", rendered)
-            self.assertNotRegex(rendered.replace("keep quiet  here", ""), r"\b(?:quiet|splash|loglevel)\b")
+            self.assertNotRegex(rendered.replace(quoted, ""), r"\b(?:quiet|splash|loglevel)\b")
             self.assertIn("systemd.mask=lightdm.service", rendered)
             self.assertIn("initrd /initrd.img-6.8", rendered)
             self.assertNotIn("Other", rendered)
+            for unbalanced in ('example="open quiet', "example='open quiet", "example=trailing\\"):
+                with self.subTest(unbalanced=unbalanced):
+                    fixture.write_text("#!/bin/sh\ncat <<'EOF'\nmenuentry 'Ubuntu' {\n"
+                                       f"    linux /vmlinuz-6.8 root=UUID=SAMPLE ro {unbalanced}\n}}\nEOF\n")
+                    self.assertNotEqual(subprocess.run(["bash", "-c", command], capture_output=True).returncode, 0)
             fixture.write_text("#!/bin/sh\nexit 0\n")
             self.assertNotEqual(subprocess.run(["bash", "-c", command], capture_output=True).returncode, 0)
 

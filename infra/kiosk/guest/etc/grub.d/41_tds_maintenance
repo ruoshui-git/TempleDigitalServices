@@ -5,22 +5,36 @@ set -euo pipefail
 # Keep its boot disk discovery, current kernel, initrd and root parameters.
 normal=$(/etc/grub.d/10_linux)
 awk '
-    # Drop standalone quiet flags. Quoted values stay intact, whitespace included.
-    function strip_quiet(line,    i, c, quoted, token, sep, out) {
-        for (i = 1; i <= length(line) + 1; i++) {
-            c = i <= length(line) ? substr(line, i, 1) : " "
-            if (!quoted && (c == " " || c == "\t")) {
+    # Drop standalone quiet flags. Quoted and escaped text follows GRUB
+    # quoting and stays intact, whitespace included.
+    function keep(token) {
+        return token !~ /^(quiet|splash|loglevel=[0-9]+|systemd\.show_status=.*)$/
+    }
+    function strip_quiet(line,    n, i, c, q, esc, token, sep, out) {
+        n = length(line)
+        for (i = 1; i <= n; i++) {
+            c = substr(line, i, 1)
+            if (esc) {
+                esc = 0
+            } else if (c == "\\" && q != "\047") {
+                esc = 1
+            } else if (q == "" && (c == "\"" || c == "\047")) {
+                q = c
+            } else if (c == q) {
+                q = ""
+            } else if (q == "" && (c == " " || c == "\t")) {
                 if (token != "") {
-                    if (token !~ /^(quiet|splash|loglevel=[0-9]+|systemd\.show_status=.*)$/) out = out sep token
+                    if (keep(token)) out = out sep token
                     token = ""
                     sep = ""
                 }
-                if (i <= length(line)) sep = sep c
-            } else {
-                if (c == "\"") quoted = !quoted
-                token = token c
+                sep = sep c
+                continue
             }
+            token = token c
         }
+        if (q != "" || esc) unbalanced = 1
+        if (token != "" && keep(token)) out = out sep token
         return out
     }
     /^menuentry / && !copy {
@@ -29,7 +43,12 @@ awk '
         next
     }
     copy && /^[[:space:]]+linux(efi)?[[:space:]]/ {
-        $0 = strip_quiet($0) " systemd.unit=multi-user.target systemd.mask=lightdm.service systemd.show_status=yes console=tty1"
+        $0 = strip_quiet($0)
+        if (unbalanced) {
+            print "41_tds_maintenance: unbalanced quote in the normal kernel line" > "/dev/stderr"
+            exit 1
+        }
+        $0 = $0 " systemd.unit=multi-user.target systemd.mask=lightdm.service systemd.show_status=yes console=tty1"
         kernel = 1
     }
     copy { print }
