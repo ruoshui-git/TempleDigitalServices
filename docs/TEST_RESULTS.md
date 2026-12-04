@@ -127,6 +127,19 @@ The slice ledger records 30 guest tests, 30 schema-enabled USB assertions with 1
 
 Physical Wi-Fi scan and connection, laptop UEFI and lid behavior, the temple network, and live Windows Internet Connection Sharing remain unverified. The VM used wired DHCP for LAN and an Ethernet NIC to simulate the cable backup. The Windows safety suite used mocked ICS. Screenshots and logs are stored in the private M10 evidence directory. [Physical kiosk acceptance matrix](project/ACCEPTANCE_CRITERIA.md#physical-kiosk-install)
 
+### M10 review fixes (contract v1.1)
+
+| Gate | Result |
+| --- | --- |
+| Windows `Test-KioskPreparation.ps1 -WithWslSchema` | 41 preparation checks, 37 USB assertions, 36 guest tests and 20 installer tests passed. Both rendered cloud-init seeds and the Subiquity schema passed. |
+| Windows `Test-KioskUsb.ps1` | 35 standalone assertions passed. |
+| Disposable Windows VHDX | Full write, CIDATA rewrite and clear-and-rebuild passed. An open file on a GUID-only FAT32 volume caused the native lock to fail before the destructive callback. Windows Storage requires a handoff of the dismounted target volume to the formatter. Other volume locks stay held through the call. |
+| Source checks | Windows PowerShell parsed all five changed scripts and modules. Bash syntax passed for four scripts, and `git diff --check` passed. ShellCheck was unavailable on the Linux-only WSL PATH. |
+
+- A fresh `-VhdPath` build booted under Gen2 Secure Boot and installed to a blank disk with the virtual NIC disconnected. Both first-boot screens appeared. Dynamic memory ran out during desktop package setup. After a restart with 2 GiB static RAM, provisioning completed and Chromium paired a fictional workstation over trusted `.local` HTTPS. The fixture pairing was revoked.
+- The installed GRUB prompted for credentials when editing the kiosk entry and accepted the private test GRUB password. Normal boot and maintenance boot reached the kiosk and text login without GRUB authentication. The installed configuration had two unrestricted entries and zero recovery entries. The saved maintenance password fixture did not match the installed hash. An authorized one-boot console ran `sudo tds-kiosk status` and `tds-kiosk logs`. Status printed the kiosk IPv4 and exited zero after hostwatch reconciliation, and logs showed the provisioning and hostwatch messages. Hyper-V switch-profile media still uses its existing GRUB configuration.
+- A temporary internal switch and scoped D-023 rule supported the cable rehearsal. The guest reached the Ubuntu archive over a backup Ethernet NIC standing in for Wi-Fi after three failed cable probes. Disconnecting and reconnecting the cable vNIC left the main cable default absent throughout fallback. The watchdog restored the route after the third simulated positive probe, with the probe result substituted because no live internet sharing was configured. The timer and a hostwatch reconcile produced zero routine journal lines.
+
 ## Outstanding acceptance
 
 | Requirement | Owner or release check |

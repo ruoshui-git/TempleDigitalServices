@@ -250,6 +250,16 @@ class FinishInstall(unittest.TestCase):
             self.assertEqual((target / "etc/default/grub.d/99-tds-security.cfg").read_text(),
                              "GRUB_DISABLE_RECOVERY=true\n")
             self.assertIn(("curtin", "in-target", "--target=/target", "--", "update-grub"), calls)
+            normal = (target / "etc/grub.d/10_linux").read_text()
+            distro = root / "fixture-grub"
+            distro.write_text("#!/bin/sh\ncat <<'EOF'\nmenuentry 'Ubuntu' {\n}\n"
+                              "submenu 'Advanced' {\n  menuentry 'Other kernel' {\n  }\n}\nEOF\n")
+            distro.chmod(0o755)
+            menu = install.subprocess.check_output(
+                ["sh", "-c", normal.replace("/usr/lib/tds-kiosk/10_linux", str(distro))], text=True)
+            self.assertIn("menuentry 'Ubuntu' --unrestricted {", menu)
+            self.assertIn("menuentry 'Other kernel' {", menu)
+            self.assertEqual(menu.count("--unrestricted"), 1)
             self.assertEqual((target / "etc/tds-kiosk/cidata.sha256").read_text(), "fixture")
             self.assertTrue((target / "etc/cloud/cloud-init.disabled").exists())
             self.assertFalse((target / "var/lib/tds-kiosk/install-debs").exists())
