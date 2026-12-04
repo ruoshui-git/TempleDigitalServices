@@ -1,0 +1,8 @@
+[Unit]
+Description=Check cable internet and select its default route
+After=NetworkManager.service tds-kiosk-hostwatch.service
+ConditionPathExists=/var/lib/tds-kiosk/network-chosen
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tds-kiosk watchdog

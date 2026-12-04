@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Regenerate from the distribution's normal boot entry on every update-grub.
+# Keep its boot disk discovery, current kernel, initrd and root parameters.
+normal=$(/etc/grub.d/10_linux)
+awk '
+    /^menuentry / && !copy {
+        copy = 1
+        print "menuentry \047TDS kiosk maintenance (text console)\047 --id tds-kiosk-maintenance {"
+        next
+    }
+    copy && /^[[:space:]]+linux(efi)?[[:space:]]/ {
+        $0 = $0 " systemd.unit=multi-user.target systemd.mask=lightdm.service console=tty1"
+        kernel = 1
+    }
+    copy { print }
+    copy && /^}/ { done = 1; exit }
+    END { if (!kernel || !done) exit 1 }
+' <<<"$normal"

@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+set -euo pipefail
+exec /usr/bin/python3 -B -E -s /usr/local/libexec/tds_kiosk_main.py "$@"
