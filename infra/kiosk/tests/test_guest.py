@@ -434,6 +434,21 @@ class FrontDoorTests(unittest.TestCase):
 
 
 class WifiAndSnapTests(unittest.TestCase):
+    @unittest.skipUnless(hasattr(os, "openpty"), "The picker needs a Unix terminal")
+    def test_dialog_uses_a_nonseekable_controlling_terminal(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+
+        def use_fixture_terminal(_path, *args, **kwargs):
+            return open(os.ttyname(slave), *args, **kwargs)
+
+        with (patch.object(wifi, "open", side_effect=use_fixture_terminal, create=True),
+              patch.object(wifi.subprocess, "run", return_value=subprocess.CompletedProcess(
+                  args=[], returncode=0, stderr="lan")) as run):
+            self.assertEqual(wifi.dialog("--menu"), (0, "lan"))
+            self.assertIs(run.call_args.kwargs["stdin"], run.call_args.kwargs["stdout"])
+
     def test_wifi_scan_handles_escape_characters_and_security(self):
         rows = wifi.scan_rows("A\\:B:80:WPA2 WPA3\nBack\\\\slash:50:--\n:10:WPA2\nignored\n")
         self.assertEqual(rows, {"A:B": ("80", "WPA2 WPA3"), "Back\\slash": ("50", "--")})

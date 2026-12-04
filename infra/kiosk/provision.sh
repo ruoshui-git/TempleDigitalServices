@@ -35,8 +35,9 @@ if [[ $platform == hardware ]]; then
     systemctl enable --now NetworkManager.service avahi-daemon.service
     systemctl mask --runtime --now getty@tty1.service
     trap 'systemctl unmask --runtime getty@tty1.service; if [[ ! -e $state/provisioned ]]; then systemctl --no-block start getty@tty1.service; fi' EXIT
-    # openvt owns the interactive console without changing Hyper-V console I/O.
-    TERM=linux openvt -c 1 -f -s -w -- /usr/local/sbin/tds-kiosk firstboot
+    # Keep tty1 as the active console after the picker returns so progress stays visible.
+    chvt 1
+    TERM=linux setsid --fork --wait --ctty /usr/local/sbin/tds-kiosk firstboot </dev/tty1 >/dev/tty1 2>&1
     [[ -e $state/network-chosen ]]
     exec > >(tee /dev/tty1) 2>&1
     /usr/local/sbin/tds-kiosk configure-watchdog

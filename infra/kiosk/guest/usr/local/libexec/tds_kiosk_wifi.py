@@ -7,7 +7,7 @@ from tds_kiosk_network import devices
 
 
 def dialog(*args):
-    with open("/dev/tty", "r+") as tty:
+    with open("/dev/tty", "rb+", buffering=0) as tty:
         response = subprocess.run(("whiptail", "--title", "TDS Visitor Kiosk", *args),
                                   stdin=tty, stdout=tty, stderr=subprocess.PIPE, check=False,
                                   encoding="utf-8", errors="replace")
