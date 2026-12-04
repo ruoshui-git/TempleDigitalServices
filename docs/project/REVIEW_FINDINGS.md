@@ -293,3 +293,12 @@ Reviewer: `codex_ws2` / `gpt-6.2-sol`, task `delegate-task:84730c8d-5ffe-4987-a0
 | M12R3-01 | Medium | A retry pending across `pagehide`/`pageshow` resyncs as a fresh request, and a transient failure there schedules nothing, leaving a visible paired kiosk unlocked | Fixed by root: every non-denial failure uses the bounded retry; `NotAllowedError` still waits for a visibility, page show or pairing change. The touch spec covers a transient failure on a fresh request. |
 | M12R3-02 | Low | The tests accept a reset threshold under 30 s and hide the page before revoking pairing | Fixed by root: 29,999 ms holds keep the budget, and pairing is revoked while visible with a retry pending. |
 | M12R3-03 | Low | The offline test checks runner-side counters that can arrive late | Fixed by root: the page records probe starts and aborts on its controlled clock; the test asserts the exact 10 s and 2 s gaps and peak concurrency. |
+
+### M12R4 check of the root wake-lock fix
+
+Reviewer: `codex_ws2` / `gpt-6.2-sol`, task `delegate-task:6a2588e5-fdba-43c9-baee-dd6cf3803daa`, range `eed51bb..e1ff68e`. Verdict: merge if the integration gate passes. A Node probe with a deferred request across `pagehide` and `pageshow` failed on `eed51bb` and recovered after 1,000 ms on `e1ff68e`. M12R3-01 and -03 are closed; M12R3-02 is partly closed by the items below.
+
+| ID | Sev | Finding (short) | Disposition |
+| --- | --- | --- | --- |
+| M12R4-01 | Low | The browser test retries a fresh request after `visibilitychange`, not a pending request across `pagehide`/`pageshow` | Deferred (test-only). The reviewer's probe covers the exact case. Add a deferred-request fixture in a later kiosk change. |
+| M12R4-02 | Low | After `clock.resume()`, a retry may fire before the page sees revocation, so the browser test may not exercise cancellation | Deferred (test-only). A stale retry only calls `sync()`, which releases when unpaired; the probe confirmed the timer is cleared. Hold the `/kiosk/state` poll in a later kiosk change. |
