@@ -162,3 +162,4 @@ Planned under D-027 against CONTRACTS v1.6 and [kiosk-install contract v1.4](con
 
 | Task | Assignment | Delegate task identifier | State |
 | --- | --- | --- | --- |
+| 12.0 | Orchestrator, `codex_ws2` / `gpt-6.2-sol` (high) | `delegate-task:1841fa14-4bd2-4a31-8507-da074186c54a` | Running |
