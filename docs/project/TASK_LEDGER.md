@@ -185,3 +185,10 @@ Planned under D-027 against CONTRACTS v1.6 and [kiosk-install contract v1.4](con
 | 12.R4 | Narrow check of the root wake-lock fix, `codex_ws2` / `gpt-6.2-sol` | `delegate-task:6a2588e5-fdba-43c9-baee-dd6cf3803daa` | Merge if the gate passes. Its Node probe reproduced M12R3-01 on `eed51bb` and verified recovery on `e1ff68e`. Two Low test gaps deferred (REVIEW_FINDINGS M12R4). |
 
 **M12 closed 2026-12-04.** Root merged `main`'s two earlier M12 delegation records into the integration branch, keeping these rows, and fast-forwarded `main` to the integration head. Root gate: `tools/dev/check.sh all` at `e1ff68e` (202 Service Desk, 172 Check Collect, lint, formatting, types); Playwright 34 passed and 2 skipped at `bdb3731`, with one retry allowed and none used; Windows site CA 114 at `b98b591`; 43 prep + 53 USB, 71 guest, 29 installer, 148 safety and 51 USB at `aa21bcf`, 0 failed. Three earlier Playwright runs on `e1ff68e` each failed different tests while another workload loaded the host; root changed the offline slow-probe assertion to check for overlapping probes (`bdb3731`). Owner acceptance remains: real site CA, Lenovo stick install, the iPhone test and its profile removal. Android is unverified.
+
+## M13 quiet kiosk console and battery display
+
+Planned under D-029 against CONTRACTS v1.7 and [kiosk-install contract v1.5](contracts/kiosk-install.md#13-amendments-v15-d-029-quiet-console-and-battery). Requirements: KI-14 and SD-29. The orchestrator integrates on `integration/m13-quiet-console-battery`. Baseline at `752e2aa`: 202 Service Desk and 172 Check Collect tests; Playwright 34 passed and 2 skipped; Windows 43 prep + 60 USB (58 standalone), 71 guest, 29 installer, 148 safety and 114 site CA.
+
+| Task | Assignment | Delegate task identifier | State |
+| --- | --- | --- | --- |

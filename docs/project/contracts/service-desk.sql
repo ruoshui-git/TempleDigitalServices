@@ -10,6 +10,11 @@ CREATE TABLE workstations (
     session_generation INTEGER NOT NULL DEFAULT 0 CHECK (session_generation >= 0),
     generation_changed_at TEXT NOT NULL,
     active_session_id INTEGER,
+    -- v1.7 (D-029), migration 2026_12_04_000001_add_workstation_battery
+    battery_level INTEGER CHECK (battery_level BETWEEN 0 AND 100),
+    battery_charging INTEGER CHECK (battery_charging IN (0, 1)),
+    battery_reported_at TEXT,
+    CHECK ((battery_level IS NULL) = (battery_charging IS NULL) AND (battery_level IS NULL) = (battery_reported_at IS NULL)),
     CHECK ((device_token_hash IS NULL) = (device_expires_at IS NULL)),
     CHECK ((device_token_hash IS NULL) = (paired_at IS NULL)),
     FOREIGN KEY (id, session_generation, active_session_id) REFERENCES service_sessions(workstation_id, generation, id) ON DELETE RESTRICT

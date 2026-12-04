@@ -4,7 +4,11 @@
 
 Updated 2026-12-04.
 
-## Latest milestone: M12 portable host trust and browser kiosks (closed 2026-12-04)
+## Current milestone: M13 quiet kiosk console and battery display (started 2026-12-04)
+
+The owner's first Lenovo install showed system messages printing over the first-boot Wi-Fi and host-name screens. M13 quiets the console while those screens and the maintenance menus are open and boots the kiosk quietly (KI-14). It also shows the battery: on the kiosk screen where the browser reports one, in the console beside the workstation's presence, and in `tds-kiosk status` (SD-29). See D-029, CONTRACTS v1.7, kiosk-install v1.5 and [TASK_LEDGER.md](TASK_LEDGER.md#m13-quiet-kiosk-console-and-battery-display). The same day, root fixed two USB stick build bugs found on the owner's PNY stick (`4e07a63`, `752e2aa`): removable media stay MBR after `Clear-Disk`, and they do not support `NoDefaultDriveLetter`.
+
+## M12 portable host trust and browser kiosks (closed 2026-12-04)
 
 One site certificate authority shared by every Windows host lets a Linux kiosk move between hosts with `tds-kiosk set-host` and a fresh pairing code. `tds-kiosk import-settings` replaces the trusted authority without reinstalling, and `-ReplaceSiteCA` retires the old root on Windows (D-027, D-028, CONTRACTS v1.6.1, kiosk-install v1.4.1). iPhone, iPad and Android devices run the kiosk as a home-screen web app with an offline connecting page and a screen wake lock. The console page **添加设备 · Add a device** and the host's `/device-setup/` page guide staff to verify the site CA before installing it. The fresh-media VM gate verified host-name confirmation, a same-authority host move, settings import and recovery. Owner checks remain: create the real site CA, build and install the Lenovo stick, and run the brief iPhone test (profile screen before install, Safari scroll, then remove the profile). Android is unverified. [M12 test results](../TEST_RESULTS.md#m12-portable-host-trust-and-browser-kiosks)
 

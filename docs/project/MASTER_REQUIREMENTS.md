@@ -65,6 +65,7 @@ _Authoritative synthesis of the owner's mission brief (received 2026-11-30). IDs
 ### Browser kiosks (M12, SHOULD; D-027)
 - **SD-27** iPad, iPhone and Android devices can run the kiosk as a home-screen web app over trusted HTTPS. It is usable by touch from phone to laptop sizes, keeps the screen awake while paired, and shows a bilingual connecting page instead of a browser error while the host is unreachable. The device is locked with Guided Access (iOS, iPadOS) or app pinning (Android); the setup guide documents the limits.
 - **SD-28** A console page, "Add a device", gives staff the device setup link as a QR code, the site certificate authority's SHA-256 fingerprint and the setup steps for each device type.
+- **SD-29** Where the browser reports a battery, the kiosk shows its level and charging state on screen and reports them to the host. The console shows them beside the workstation's presence, with a low-battery warning (D-029).
 
 ### Physical kiosk install (M10, SHOULD; contract: [kiosk-install.md](contracts/kiosk-install.md))
 - **KI-1** A single USB stick built on Windows installs the kiosk on a physical PC. The wipe-and-install boot entry is never the default.
@@ -80,6 +81,7 @@ _Authoritative synthesis of the owner's mission brief (received 2026-11-30). IDs
 - **KI-11** The kiosk never stays on a browser error page. While Service Desk is unreachable it shows a local bilingual connecting screen and retries until the host answers (D-026).
 - **KI-12** One site certificate authority, imported by every Windows host, so a kiosk built from any host trusts every host. Moving a kiosk to another host needs only `set-host` and a fresh pairing code (D-027).
 - **KI-13** `tds-kiosk import-settings` replaces the trusted authority and the browser settings from a settings-only stick without reinstalling (D-027).
+- **KI-14** System messages never print over the first-boot screens or the maintenance menus, and the normal kiosk boot is quiet. `tds-kiosk status` shows the battery (D-029).
 
 ## CC — Check Collect
 

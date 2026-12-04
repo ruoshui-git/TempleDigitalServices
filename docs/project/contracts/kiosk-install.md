@@ -1,4 +1,4 @@
-# Physical kiosk install contract v1.4.1 (frozen 2026-12-03; amended by D-024, D-025, D-026, D-027, D-028)
+# Physical kiosk install contract v1.5 (frozen 2026-12-03; amended by D-024, D-025, D-026, D-027, D-028, D-029)
 
 This contract fixes the interfaces shared by the M10 slices: the USB stick, the guest settings, the network modes, the first-boot screens, the maintenance tools and the Windows host side. Requirements are KI-1 to KI-10 in [MASTER_REQUIREMENTS](../MASTER_REQUIREMENTS.md). Decisions are D-022 and D-023. Changing anything here needs root approval and a decision entry.
 
@@ -245,3 +245,11 @@ These override every earlier section where they differ. Requirements are KI-12 a
    - **Menu and logs:** the maintenance menu lists it. `logs` and the journal record only the outcome and the fingerprints.
 6. **Status (§5).** `status` prints the trusted root's SHA-256 fingerprint and subject. It shows `WARN` when the root is not a site CA.
 7. **Unchanged.** KI-11 recovery, the lockdown, the firewall, the Hyper-V `switch` path and the cable and ICS behavior stay the same. The direct-cable firewall rule stays limited to 8111 and 8112, so cable kiosks do not get the device setup page.
+
+## 13. Amendments v1.5 (D-029, quiet console and battery)
+
+1. **Quiet console (KI-14):** `tds-kiosk firstboot`, the interactive `tds-kiosk` menu and `tds-kiosk wifi`, when attached to a virtual terminal, lower the kernel console log level to errors and pause systemd status messages for as long as they run. They restore the previous kernel level and status setting on every exit path, including failure and interrupt. Anything that prints to the console during first boot, such as cloud-init output, is kept off tty1 while the screens are open. Provisioning progress after the screens stays visible on tty1 as before.
+2. **Quiet boot:** the normal kiosk GRUB entry adds `quiet loglevel=3`. The maintenance entry keeps its status output; its menus quiet the console while open (point 1).
+3. **Battery in status:** `tds-kiosk status` prints one `INFO` line per kernel power supply of type `Battery` under `/sys/class/power_supply`, with its capacity percentage and status (Charging, Discharging, Full or Not charging), or `INFO No battery`. Battery lines never change the exit code.
+4. **UPower:** the hardware platform installs `upower` and keeps it running so Chromium's battery API works (CONTRACTS v1.7). The `vm` platform needs nothing new.
+5. **Unchanged:** the first-boot screens, Wi-Fi picker behavior, settings, recovery (KI-11), lockdown and the Windows host side.

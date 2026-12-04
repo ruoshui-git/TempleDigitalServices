@@ -643,6 +643,8 @@ export type Workstation = {
   last_seen_at: Timestamp | null;
   presence: "online" | "stale" | "offline";
   paired: boolean;
+  /** v1.7 (D-029): null unless paired, online or stale, and reported within 60 s. */
+  battery: { level: number; charging: boolean } | null;
   active_session: { public_id: Id | null; revision: Revision | null; own: boolean } | null;
 };
 export type SessionSummary = {
