@@ -309,14 +309,14 @@ Every file (image, signature, report, export) is authorized **through its parent
   - Builds both apps (`composer install --no-dev`, `npm ci && npm run build`).
   - Creates per-app data directories under `%LOCALAPPDATA%\TempleDigitalServices\data\<app>\`, each with a `.tds-demo-data` marker file.
   - Writes `.env` with distinct cookie names and keys.
-  - With `-SiteCA`, imports the shared site root and private key from the owner's encrypted backup into the private Caddy authority directory and trusts the root in the demo operator's Windows account. `-ReplaceSiteCA` authorizes a change from one site authority to another.
+  - With `-SiteCA`, imports the shared site root and private key from the owner's encrypted backup into the private Caddy authority directory and trusts the root in the demo operator's Windows account. `-ReplaceSiteCA` removes the previous site root from that account by thumbprint.
 - `Start-Demo.ps1`:
   - **Preflight:** runtime present; ports free; ≥ 3 GB free RAM (warn) / ≥ 5 GB with the kiosk VM; Chrome present.
   - Detects the Wi-Fi and Default Switch adapters and their current IPv4/prefix, then binds listeners to loopback plus those IPs only.
   - Checks firewall rules scoped to the **detected** subnets (prints the elevated `-ConfigureFirewall` command if they're missing).
   - Starts both apps hidden with PID and log files, and polls `/up`.
   - Opens the localhost-only **Demo Launcher** (interface URLs, demo accounts, member QR, kiosk pairing code).
-  - With a site CA, checks the leaf certificate names against the site constraints, issues a short-lived server certificate, and prepares the bilingual `/device-setup/` page, the public DER root and the unsigned Apple profile. Caddy serves these files with `no-store` over Service Desk HTTP and HTTPS. The console receives the setup URL and root fingerprint from the runtime environment.
+  - With a site CA, checks the leaf certificate names against the site constraints, issues a short-lived server certificate, and prepares the bilingual `/device-setup/` page, and the public DER root. Caddy serves these files with `no-store` over Service Desk HTTP and HTTPS. The console receives the setup URL and root fingerprint from the runtime environment.
 - `Reset-DemoData.ps1`:
   - Stops the app processes first.
   - Resolves each data path and refuses unless it is under `%LOCALAPPDATA%\TempleDigitalServices\data\` **and** contains the marker.
@@ -333,7 +333,7 @@ Every file (image, signature, report, export) is authorized **through its parent
 - UFW denies incoming traffic. The `lan` profile allows local-subnet mDNS replies. Hostwatch proves the discovered Service Desk endpoint over trusted HTTPS before updating the managed host mapping. Provisioning disables the distribution and snap printing services to close their TCP listener.
 - The guest checks the Service Desk `/up` endpoint and shows the bilingual connecting screen during a sustained outage. It returns to Service Desk automatically within 30 seconds of recovery. See [kiosk-install §11](contracts/kiosk-install.md#11-amendments-v13-d-026-veyon-retired).
 - The Windows USB builder requires a site CA. The hardware LAN first-boot flow confirms the target DNS label after connecting to the network. Moving to a host that shares the site CA changes the kiosk origin and requires a fresh pairing code. `import-settings` verifies the `CIDATA` payload and applies trust and browser settings as one operation with rollback. It updates the system trust anchor, the native probe CA file and Chromium NSS databases. See [kiosk-install §12](contracts/kiosk-install.md#12-amendments-v14-d-027-portable-host-trust).
-- The home-screen web app uses the same pairing and session protocol. Its service worker is scoped to `/kiosk`. It uses the network for navigation and serves the cached static bilingual connecting screen on a network error or HTTP 502, 503 or 504. That screen polls `/up` to return to the kiosk. A visible, paired page requests a screen wake lock. Staff set up devices using `/console/devices` and the host-served CA files. See [device setup](../DEVICE_KIOSK_SETUP.md).
+- The home-screen web app uses the same pairing and session protocol. Its service worker is scoped to `/kiosk`. It uses the network for navigation and serves the cached static bilingual connecting screen on a network error or HTTP 502, 503 or 504. The screen polls `/up` with one request in flight and a timeout of at least 10 seconds. It retries two seconds after the request settles and returns to the kiosk after HTTP 200. A visible, paired page requests a screen wake lock and retries within a bound after browser-initiated release. Staff set up devices using `/console/devices` and the host-served CA files. See [device setup](../DEVICE_KIOSK_SETUP.md).
 - Hyper-V checkpoints preserve the offline base and validated guest. See [VM acceptance](../KIOSK_SETUP.md#pairing-and-acceptance) and [physical setup](../KIOSK_PHYSICAL_SETUP.md).
 
 ## 9. Testing and evidence (T-1–T-6; AR-19)

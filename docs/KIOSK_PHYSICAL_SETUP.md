@@ -59,7 +59,7 @@ Start the destination Windows demo with `-KioskHostLink lan`. On the kiosk’s m
 
 ### Import a replacement CA or browser settings
 
-On a host with the desired site CA, refresh a previously built kiosk stick. Supply the intended host name, form origin and browser flags. Omitted form and browser options leave the form origin empty and both flags off on the stick.
+When replacing the authority, run `Install-Runtime.ps1 -SiteCA <file.pfx> -ReplaceSiteCA` with the demo stopped on each Windows host. The import removes the previous site root from the demo operator’s Windows user trust store. After the replacement, refresh a previously built kiosk stick on a host using the new site CA and import its settings on each installed kiosk. Supply the intended host name, form origin and browser flags. Omitted form and browser options leave the form origin empty and both flags off on the stick.
 
 ```powershell
 .\tools\windows\New-KioskUsb.ps1 -DiskNumber <number> -SettingsOnly -HostName <label> -WhatIf

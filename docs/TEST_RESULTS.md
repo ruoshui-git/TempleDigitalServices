@@ -201,7 +201,7 @@ M12 adds the shared site CA, the hardware LAN host-name prompt and guest setting
 | WSL app, contract and source checks | ROOT-GATE |
 | Playwright | ROOT-GATE |
 | Windows and WSL kiosk preparation and unit tests | ROOT-GATE |
-| Windows isolated setup routes | All six HTTP and trusted-HTTPS requests passed across the setup page, DER certificate and Apple profile. All six returned `Cache-Control: no-store`. The DER certificate and the profile's embedded certificate both matched the rig root's SHA-256 fingerprint. |
+| Windows isolated setup routes | Four HTTP and trusted-HTTPS requests passed across the setup page and DER certificate. All returned `Cache-Control: no-store`. Both certificate downloads had the expected media type and matched the rig root's SHA-256 fingerprint. D-028 route changes belong to ROOT-GATE because the VM rig used `ca19d96`. |
 
 ### Fresh-media hardware-profile VM
 
