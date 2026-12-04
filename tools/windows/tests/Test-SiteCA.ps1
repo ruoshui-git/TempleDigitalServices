@@ -271,6 +271,7 @@ function Test-WindowsInstall($Ca, [string]$Backup) {
     $installer = Join-Path $scripts 'Install-Runtime.ps1'
     $replaceBackup = Join-Path $root 'replacement.pfx'
     $replacement = New-TdsSiteCertificate
+    $sameSubject = New-TdsSiteCertificate
     try {
         Export-TdsSiteBackup $replacement $replaceBackup $password $password
         $authorityDir = Split-Path -Parent $paths.CA
@@ -298,12 +299,13 @@ function Test-WindowsInstall($Ca, [string]$Backup) {
             $store = [pscustomobject]@{
                 Entries = [Security.Cryptography.X509Certificates.X509Certificate2Collection]::new()
                 Added = 0
-                Removed = 0
+                Removed = @()
                 FailAdd = $false
+                FailRecord = $false
             }
             $null = $store.Entries.Add($old)
             $null = $store.Entries.Add($unrelated)
-            $null = $store.Entries.Add($replacement)
+            $null = $store.Entries.Add($sameSubject)
             $store | Add-Member ScriptProperty Certificates {
                 foreach ($entry in $this.Entries) { [Security.Cryptography.X509Certificates.X509Certificate2]::new($entry.RawData) }
             }
@@ -314,15 +316,25 @@ function Test-WindowsInstall($Ca, [string]$Backup) {
                 $null = $this.Entries.Add([Security.Cryptography.X509Certificates.X509Certificate2]::new($Cert.RawData))
                 $this.Added++
             }
-            $store | Add-Member ScriptMethod Remove { param($Cert) $this.Entries.Remove($Cert); $this.Removed++ }
+            $store | Add-Member ScriptMethod Remove {
+                param($Cert)
+                $this.Entries.Remove($Cert)
+                $this.Removed += $Cert.Thumbprint
+            }
             $store | Add-Member ScriptMethod Dispose {}
             $stages = & $module {
-                param($installer, $backup, $replaceBackup, $root, $secure, $incorrect, $store, $paths, $intermediate, $cached)
+                param($installer, $backup, $replaceBackup, $root, $secure, $incorrect, $store, $paths, $intermediate, $cached, $oldSite, $newSite)
                 function Import-Module {}
                 function Open-TdsCurrentUserRoot { return ,$store }
                 function Get-TdsChrome { 'fixture.exe' }
                 function Receive-TdsAsset {}
                 function Install-TdsRuntimeArchive {}
+                $trustRecord = Join-Path $root 'trusted-ca.json'
+                $writeAtomicText = ${function:Write-TdsAtomicText}
+                function Write-TdsAtomicText($Path, $Content) {
+                    if ($store.FailRecord -and $Path -ceq $trustRecord) { throw 'Fixture trust record failure.' }
+                    & $writeAtomicText $Path $Content
+                }
                 function Invoke-TdsNative($File, $Arguments) {
                     switch ($Arguments[0]) {
                         '-v' { "PHP $($paths.Lock.frankenphp.php)"; 'fixture CLI' }
@@ -354,7 +366,7 @@ function Test-WindowsInstall($Ca, [string]$Backup) {
                     (Get-TdsItem $intermediate) -and (Get-TdsItem $cached))
                 $null = & $installer -DataRoot $root -SiteCA $backup
                 $store.Added
-                $store.Removed
+                $store.Removed.Count
                 $installed = Get-TdsLocalCA $paths.CA
                 try { $installed.Thumbprint } finally { $installed.Dispose() }
                 $stamp = (Get-Item -LiteralPath $paths.CA).LastWriteTimeUtc
@@ -364,10 +376,28 @@ function Test-WindowsInstall($Ca, [string]$Backup) {
                 try { & $installer -DataRoot $root -SiteCA $replaceBackup } catch { $_.Exception.Message }
                 $null = & $installer -DataRoot $root
                 (Get-Item -LiteralPath $paths.CA).LastWriteTimeUtc -eq $stamp
+                $before = (Get-FileHash -LiteralPath $trustRecord).Hash
+                $store.FailRecord = $true
+                try { & $installer -DataRoot $root -SiteCA $replaceBackup -ReplaceSiteCA } catch { $_.Exception.Message }
+                finally { $store.FailRecord = $false }
+                $installed = Get-TdsLocalCA $paths.CA
+                try {
+                    ($installed.Thumbprint -ceq $oldSite.Thumbprint -and
+                        (Get-FileHash -LiteralPath $trustRecord).Hash -ceq $before -and
+                        $store.Entries.Contains($oldSite) -and !$store.Entries.Contains($newSite) -and
+                        $store.Removed.Count -eq 3 -and $store.Removed[1] -ceq $oldSite.Thumbprint -and
+                        $store.Removed[2] -ceq $newSite.Thumbprint)
+                } finally { $installed.Dispose() }
+                $store.Removed = @()
                 $null = & $installer -DataRoot $root -SiteCA $replaceBackup -ReplaceSiteCA
                 $installed = Get-TdsLocalCA $paths.CA
                 try { $installed.Thumbprint } finally { $installed.Dispose() }
-            } $installer $Backup $replaceBackup $root $password $wrong $store $paths $intermediate $cached
+                $stamp = (Get-Item -LiteralPath $paths.CA).LastWriteTimeUtc
+                $added = $store.Added
+                $null = & $installer -DataRoot $root -SiteCA $replaceBackup -ReplaceSiteCA
+                ($store.Added -eq $added -and $store.Removed.Count -eq 1 -and
+                    (Get-Item -LiteralPath $paths.CA).LastWriteTimeUtc -eq $stamp)
+            } $installer $Backup $replaceBackup $root $password $wrong $store $paths $intermediate $cached $Ca $replacement
 
             Assert-True $stages[0] 'Install-Runtime WhatIf skips prompting, installing and trusting the site CA'
             Assert-True ($stages[1] -match 'requires -SiteCA') 'Install-Runtime rejects replacement without a site backup'
@@ -376,10 +406,15 @@ function Test-WindowsInstall($Ca, [string]$Backup) {
             Assert-True ($stages[6] -eq 1 -and $stages[7] -eq 1 -and $stages[8] -ceq $Ca.Thumbprint) 'Install-Runtime imports and trusts a site CA and removes the exact old per-host CA'
             Assert-True ($stages[9] -eq 1 -and $stages[10]) 'Install-Runtime re-import of the same CA preserves files and does not call store Add again'
             Assert-True ($stages[11] -match 'different site CA.*-ReplaceSiteCA' -and $stages[12]) 'Install-Runtime guards a different site CA and preserves the root on an ordinary install'
-            Assert-True ($stages[13] -ceq $replacement.Thumbprint -and $store.Removed -eq 1 -and
-                $store.Entries.Contains($Ca) -and $store.Entries.Contains($replacement) -and
-                $store.Entries.Contains($unrelated) -and !$store.Entries.Contains($old)) `
-                'Explicit site replacement preserves site trust and unrelated per-host trust with the same subject'
+            Assert-True ($stages[13] -match 'Fixture trust record failure' -and $stages[14]) `
+                'Failure after retirement restores the previous site root, its trust and the prior trust record'
+            Assert-True ($stages[15] -ceq $replacement.Thumbprint -and $store.Removed.Count -eq 1 -and
+                $store.Removed[0] -ceq $Ca.Thumbprint -and !$store.Entries.Contains($Ca) -and
+                $store.Entries.Contains($replacement) -and $store.Entries.Contains($unrelated) -and !$store.Entries.Contains($old)) `
+                'Explicit site replacement removes exactly the previous site root thumbprint'
+            Assert-True ($Ca.Subject -ceq $sameSubject.Subject -and $store.Entries.Contains($sameSubject)) `
+                'An unrelated root with the same subject survives site replacement'
+            Assert-True $stages[16] 'Re-import with explicit replacement leaves the current root and trust untouched'
             Assert-True (!(Get-TdsItem $intermediate) -and !(Get-TdsItem $cached)) 'Import invalidates the previous intermediate and its cached leaves'
             # Match the path, not the localized Windows message (M12 root gate ran on a Spanish locale).
             Assert-Denied $usb 'elevated PowerShell|maintenance\.key' `
@@ -388,7 +423,7 @@ function Test-WindowsInstall($Ca, [string]$Backup) {
             Test-KioskVmPolicy $old
             Test-ExpiredSiteReplacement $replacement $store
         } finally { $old.Dispose(); $unrelated.Dispose() }
-    } finally { $replacement.Dispose() }
+    } finally { $replacement.Dispose(); $sameSubject.Dispose() }
 }
 
 function Test-SetupListener($Fixture, [string]$Config, [string]$Fingerprint, [string]$Executable, [switch]$Cable) {

@@ -34,7 +34,7 @@ Create the site CA once and keep its password-protected backup offline, outside 
 .\tools\windows\Install-Runtime.ps1 -SiteCA 'D:\offline\site-ca.pfx'
 ~~~
 
-The installer trusts the site CA in the operator’s Windows account. Importing the same backup again preserves the installed authority. Use `Install-Runtime.ps1 -SiteCA <file.pfx> -ReplaceSiteCA` when changing to a different site CA, then update trust on each kiosk and tablet. `New-KioskUsb.ps1` requires the site CA for both full media and `-SettingsOnly`. `New-KioskVM.ps1` can still build with a per-host CA and warns when it does.
+The installer trusts the site CA in the operator’s Windows account. Importing the same backup again preserves the installed authority. Use `Install-Runtime.ps1 -SiteCA <file.pfx> -ReplaceSiteCA` when changing to a different site CA. The installer removes the previous root from the operator’s trust store by thumbprint. Update trust on each kiosk and tablet after replacement. `New-KioskUsb.ps1` requires the site CA for both full media and `-SettingsOnly`. `New-KioskVM.ps1` can still build with a per-host CA and warns when it does.
 
 With the site CA installed, `Start-Demo.ps1` publishes the device setup link and SHA-256 fingerprint in Service Desk’s **Add a device** screen. A device opens the setup link over HTTP, downloads the public certificate, and compares the certificate’s fingerprint with the staff screen before enabling trust. The link on the setup page opens the kiosk over HTTPS. Use `-KioskHostLink lan` for the host’s `.local` name or `-KioskHostLink switch` for the Hyper-V Default Switch address. The direct cable provides the kiosk and mock form only.
 

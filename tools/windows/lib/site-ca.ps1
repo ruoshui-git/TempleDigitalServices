@@ -178,7 +178,7 @@ function Set-TdsImportedSiteTrust($Paths, $Certificate, $Previous) {
             $added = $true
             $thumbprints += $Certificate.Thumbprint
         }
-        if ($Previous -and !(Test-TdsSiteCA $Previous)) {
+        if ($Previous) {
             if ($Previous.Thumbprint -cin $trustedThumbprints) {
                 $store.Remove($Previous)
                 $removed = $true
