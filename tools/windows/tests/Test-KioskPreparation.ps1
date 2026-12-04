@@ -34,10 +34,9 @@ try {
     $rsa.Dispose()
 }
 
-function Read-Policy([string]$UserData) {
-    $config = ($UserData -split "`n", 2)[1] | ConvertFrom-Json
-    $embedded = $config.write_files | Where-Object path -eq '/etc/tds-kiosk/chromium-policy.json'
-    [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($embedded.content)) | ConvertFrom-Json
+function Read-EmbeddedFile($Config, [string]$Path) {
+    $embedded = $Config.write_files | Where-Object path -ceq $Path
+    [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($embedded.content))
 }
 
 $inputs = @{
@@ -46,24 +45,49 @@ $inputs = @{
     CertificatePath = $caPath
     PublicKeyPath = $keyPath
 }
-$policy = Read-Policy (New-TdsKioskUserData @inputs)
-Assert-Condition ($policy.URLAllowlist.Count -eq 2 -and $policy.URLBlocklist[0] -ceq '*' -and
-    'https://.192.0.2.10:8111' -cin $policy.URLAllowlist -and 'https://.192.0.2.10:8112' -cin $policy.URLAllowlist -and
-    $policy.DeveloperToolsAvailability -eq 2 -and $policy.DownloadRestrictions -eq 3 -and
-    $policy.IncognitoModeAvailability -eq 2) 'Default policies allow only the two demo origins and force Incognito'
-Assert-Condition ($policy.AllowFileSelectionDialogs -ceq $false -and
-    $policy.TranslateEnabled -ceq $false) 'Kiosk policy denies file pickers and suppresses browser translation prompts'
-Assert-Condition ($policy.NewTabPageLocation -ceq 'https://192.0.2.10:8111/kiosk' -and
-    $policy.DefaultSearchProviderEnabled -ceq $false) 'Kiosk tabs open Service Desk with browser search disabled'
-$memberUserData = New-TdsKioskUserData @inputs -ChMeetingsOrigin 'https://app.chmeetings.com' -PersistPairing
-$policy = Read-Policy $memberUserData
-Assert-Condition ($policy.URLAllowlist.Count -eq 3 -and 'https://.app.chmeetings.com:443' -cin $policy.URLAllowlist -and
-    $policy.IncognitoModeAvailability -eq 1) 'Member origin is exact and persistent pairing is explicit'
 $userData = New-TdsKioskUserData @inputs -ChMeetingsOrigin 'https://example-temple.chmeetings.com:443/' -PersistPairing
-$policy = Read-Policy $userData
-Assert-Condition ($policy.URLAllowlist.Count -eq 3 -and
-    'https://.example-temple.chmeetings.com:443' -cin $policy.URLAllowlist -and
-    $policy.URLBlocklist[0] -ceq '*') 'Public tenant origin is exact and the default deny remains active'
+$config = ($userData -split "`n", 2)[1] | ConvertFrom-Json
+$settings = Read-EmbeddedFile $config '/etc/tds-kiosk/kiosk.conf'
+$expectedSettings = @'
+TDS_PLATFORM=hyperv
+TDS_HOST_LINK=switch
+TDS_HOST_NAME=
+TDS_HOST_ADDRESS=192.0.2.10
+TDS_SD_PORT=8111
+TDS_MOCK_PORT=8112
+TDS_PERSIST_PAIRING=1
+TDS_CHMEETINGS_ORIGIN=https://example-temple.chmeetings.com:443/
+TDS_ALLOW_CONSOLE_SWITCH=0
+TDS_KIOSK_HOSTNAME=tds-kiosk
+'@
+Assert-Condition ($settings -ceq (($expectedSettings -replace "`r`n", "`n") + "`n")) 'Hyper-V seed carries the exact switch settings with LF line endings'
+$configFile = $config.write_files | Where-Object path -ceq '/etc/tds-kiosk/kiosk.conf'
+Assert-Condition ($configFile.owner -ceq 'root:root' -and $configFile.permissions -ceq '0644') 'The guest settings are owned by root with mode 0644'
+Assert-Condition (@($config.write_files.path | Where-Object { $_ -match '(browser\.env|chromium-policy\.json|host-ip)$' }).Count -eq 0) 'The seed leaves browser and host rendering to the guest'
+Assert-Condition ($config.users[0].name -ceq 'kiosk' -and $config.users[0].lock_passwd -and
+    !$config.users[0].PSObject.Properties['groups'] -and $config.users[1].name -ceq 'tds-maint' -and
+    $config.users[1].hashed_passwd -ceq $inputs.MaintenanceHash -and !$config.ssh_pwauth) 'The seed locks the unprivileged kiosk and keeps the hashed maintenance login'
+$lanSettings = New-TdsKioskSettings -Platform hardware -HostLink lan -HostName 'example-host' -AllowConsoleSwitch
+Assert-Condition ($lanSettings -cmatch '(?m)^TDS_HOST_NAME=example-host$' -and
+    $lanSettings -cmatch '(?m)^TDS_HOST_ADDRESS=$' -and
+    $lanSettings -cmatch '(?m)^TDS_ALLOW_CONSOLE_SWITCH=1$') 'LAN starts with a hostname and no learned IPv4 and permits an explicit console opt-in'
+$cableSettings = New-TdsKioskSettings -Platform hardware -HostLink cable -HostName 'example-host'
+Assert-Condition ($cableSettings -cmatch '(?m)^TDS_HOST_LINK=cable$' -and
+    $cableSettings -cmatch '(?m)^TDS_HOST_ADDRESS=192\.168\.137\.1$') 'Cable settings supply the fixed Windows host address'
+foreach ($invalidSettings in @(
+    @{ Platform = 'Hardware'; HostLink = 'lan'; HostName = 'example-host' },
+    @{ Platform = 'hardware'; HostLink = 'LAN'; HostName = 'example-host' },
+    @{ Platform = 'hardware'; HostLink = 'lan' },
+    @{ Platform = 'hardware'; HostLink = 'lan'; HostName = 'example-host.local' },
+    @{ Platform = 'hardware'; HostLink = 'lan'; HostName = 'example-host'; HostAddress = '192.000.2.10' },
+    @{ Platform = 'hardware'; HostLink = 'lan'; HostName = 'example-host'; KioskHostname = "kiosk`nTDS_HOST_LINK=cable" },
+    @{ Platform = 'hardware'; HostLink = 'cable'; HostAddress = '192.0.2.10' },
+    @{ Platform = 'hyperv'; HostLink = 'switch' }
+)) {
+    $rejected = $false
+    try { $null = New-TdsKioskSettings @invalidSettings } catch { $rejected = $true }
+    Assert-Condition $rejected ('Reject invalid settings for ' + (($invalidSettings.Keys | Sort-Object) -join ', '))
+}
 foreach ($case in @(
     @{ Key = 'HostAddress'; Value = '127.0.0.1'; Message = '*IPv4 unicast address*' },
     @{ Key = 'MaintenanceHash'; Value = 'sample-plaintext'; Message = '*SHA-512 crypt hash*' },
@@ -117,10 +141,13 @@ if ($WithWslSchema) {
     & wsl.exe -d Ubuntu -- cloud-init schema -c $linuxPath
     Assert-Condition (!$LASTEXITCODE) 'Installed cloud-init schema accepts the rendered user-data'
 
-    $config = ($userData -split "`n", 2)[1] | ConvertFrom-Json
-    $embedded = $config.write_files | Where-Object path -eq '/usr/local/sbin/tds-kiosk-provision'
-    $provisioner = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($embedded.content))
-    $session = [regex]::Match($provisioner, "(?ms)^cat >/usr/local/libexec/tds-kiosk-session <<'EOF'\n(.*?)^EOF$").Groups[1].Value
+    $sessionFile = '/usr/local/libexec/tds-kiosk-session'
+    $session = if ($sessionFile -cin $config.write_files.path) {
+        Read-EmbeddedFile $config $sessionFile
+    } else {
+        $provisioner = Read-EmbeddedFile $config '/usr/local/sbin/tds-kiosk-provision'
+        [regex]::Match($provisioner, "(?ms)^cat >/usr/local/libexec/tds-kiosk-session <<'EOF'\n(.*?)^EOF$").Groups[1].Value
+    }
     if (!$session) { throw 'Could not extract the kiosk session from the provisioner.' }
     $sessionPath = Join-Path $fixture 'kiosk-session.sh'
     [IO.File]::WriteAllText($sessionPath, $session)

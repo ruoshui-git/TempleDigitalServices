@@ -2,6 +2,8 @@
 
 This runbook covers the Windows 11 demo host and its dedicated Ubuntu 24.04 LTS / Xubuntu minimal X11 guest (SD-24, SD-25 and T-3). The build and first boot are unattended. Pairing and acceptance require an operator.
 
+For a laptop or other physical PC, follow the [USB installation and maintenance guide](KIOSK_PHYSICAL_SETUP.md).
+
 ## Build inputs
 
 - Run elevated PowerShell 7.4+ as the eventual Veyon operator. Use the existing Hyper-V **Default Switch**, 7-Zip on PATH, and the existing Windows demo runtime. The kiosk expects Service Desk HTTPS on TCP 8111 and the mock external form HTTPS on TCP 8112.
@@ -83,9 +85,7 @@ The [generic Noble cloud image](https://cloud-images.ubuntu.com/releases/noble/r
 
 ### Refresh the form origin on an existing guest
 
-Generate the policy with `New-TdsKioskUserData` from `tools/windows/lib/TdsKiosk.psm1`. Use the managed guest's current host address, certificate, Veyon public key, maintenance hash and pairing profile. Pass the new exact HTTPS origin as `-ChMeetingsOrigin`. Parse the JSON after the `#cloud-config` line in memory and Base64-decode only the `write_files` entry for `/etc/tds-kiosk/chromium-policy.json`. Keep the generated policy private.
-
-Transfer the policy through the trusted maintenance console and install it as `root:root` with mode `0644` at both `/etc/tds-kiosk/chromium-policy.json` and `/etc/chromium-browser/policies/managed/tds-kiosk.json`. Restart the kiosk browser with `sudo -u kiosk /usr/local/bin/kiosk-return`. Check that the configured form renders and that a forbidden destination still shows Chromium's administrative block page. End the test session and revoke test pairing before saving the offline checkpoint.
+On a guest built with `kiosk.conf`, sign in at the maintenance console and update `TDS_CHMEETINGS_ORIGIN` in `/etc/tds-kiosk/kiosk.conf` with the new exact HTTPS origin. Run `sudo tds-kiosk render`, then `sudo tds-kiosk restart-browser` (or reboot into the kiosk from maintenance). Check that the configured form renders and that a forbidden destination still shows Chromium's administrative block page. End the test session and revoke test pairing before saving the offline checkpoint. Rebuild older guests that lack `kiosk.conf` when adopting this procedure.
 
 ### Recover from a guest Snap Store timeout
 

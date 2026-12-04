@@ -18,7 +18,6 @@ Import-Module (Join-Path $PSScriptRoot 'lib/TdsKiosk.psm1') -DisableNameChecking
 $paths = Get-TdsPaths $DataRoot
 $kioskPaths = Get-TdsPaths (Join-Path $paths.Home 'kiosk')
 $vmName = if ($TestVMName) { $TestVMName } else { 'TDS-Kiosk' }
-$buildPaths = if ($TestVMName) { Get-TdsPaths (Join-Path $paths.Home 'm10') } else { $kioskPaths }
 if (!$MaintenanceHashFile) { $MaintenanceHashFile = Join-Path $kioskPaths.Home 'maintenance.key' }
 if (!$PublicKeyPath) { $PublicKeyPath = Join-Path $kioskPaths.Home 'servicedesk-public.pem' }
 $null = Get-TdsChMeetingsFilter $ChMeetingsOrigin
@@ -47,10 +46,14 @@ $sevenZip = (Get-Command 7z.exe -CommandType Application).Source
 $image = Get-TdsKioskAsset ubuntu
 $qemu = Get-TdsKioskAsset qemu
 $veyon = Get-TdsKioskAsset veyonGuest
-Initialize-TdsPrivateRoot $buildPaths
-
 $buildId = [guid]::NewGuid().ToString()
-$build = Join-Path $buildPaths.Home $buildId
+if ($TestVMName) {
+    $build = Join-Path $paths.Home "m10\$buildId"
+    Initialize-TdsPrivateRoot (Get-TdsPaths $build)
+} else {
+    Initialize-TdsPrivateRoot $kioskPaths
+    $build = Join-Path $kioskPaths.Home $buildId
+}
 $seed = Join-Path $build 'seed'
 $disk = Join-Path $build 'kiosk.vhdx'
 $iso = Join-Path $build 'cidata.iso'
