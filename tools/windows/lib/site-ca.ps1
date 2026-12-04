@@ -261,6 +261,7 @@ function Write-TdsDeviceSetup($Paths, $Certificate, [string]$KioskUrl) {
     Assert-TdsNoReparsePoints $root
     $null = New-Item -ItemType Directory -Force -Path $root
     Assert-TdsPrivateTree $root
+    [IO.File]::Delete((Join-Path $root 'site-ca.mobileconfig'))
     $fingerprint = $Certificate.GetCertHashString('SHA256')
     $displayFingerprint = [regex]::Replace($fingerprint, '(..)(?!$)', '$1 ')
     $url = [Net.WebUtility]::HtmlEncode($KioskUrl)
@@ -272,55 +273,22 @@ function Write-TdsDeviceSetup($Paths, $Certificate, [string]$KioskUrl) {
 <title>添加设备 · Add a device</title>
 <main>
   <h1>添加设备 <span lang="en">· Add a device</span></h1>
-  <p>安装证书前，请与工作人员核对 SHA-256 指纹。<br>
-    <span lang="en">Confirm the SHA-256 fingerprint with staff before installing the certificate.</span></p>
+  <p>请与工作人员核对证书的 SHA-256 指纹，再启用信任。<br>
+    <span lang="en">Confirm the certificate's SHA-256 fingerprint with staff before enabling trust.</span></p>
   <p><code>$displayFingerprint</code></p>
-  <ul>
-    <li><a href="site-ca.mobileconfig">下载 iPhone 和 iPad 配置描述文件 <span lang="en">· Download iPhone and iPad profile</span></a></li>
-    <li><a href="site-ca.crt">下载站点 CA 证书 <span lang="en">· Download site CA certificate</span></a></li>
-  </ul>
+  <p><a href="site-ca.crt">下载站点 CA 证书 <span lang="en">· Download site CA certificate</span></a></p>
+  <p>iPhone 和 iPad：下载证书，在“设置”中安装已下载的描述文件，在“更多详细信息”中核对 SHA-256 指纹，然后开启完全信任。<br>
+    <span lang="en">On iPhone and iPad, download the certificate and install the downloaded profile in Settings. Compare the SHA-256 fingerprint under More Details, then turn on full trust.</span></p>
   <p><a href="$url">打开服务台 <span lang="en">· Open Service Desk</span></a><br><code>$url</code></p>
 </main>
 </html>
 "@
-    # Format each half of the fingerprint as a UUID with version 8 and the RFC variant.
-    $profileUuid, $payloadUuid = foreach ($offset in 0, 32) {
-        $half = $fingerprint.Substring($offset, 32)
-        $variant = ([Convert]::ToInt32($half.Substring(16, 1), 16) -band 3) -bor 8
-        $uuid = $half.Substring(0, 12) + '8' + $half.Substring(13, 3) + $variant.ToString('X') + $half.Substring(17)
-        [guid]::ParseExact($uuid, 'N').ToString().ToUpperInvariant()
-    }
-    $der = $Certificate.RawData
-    $encoded = [Convert]::ToBase64String($der)
     $derPath = Join-Path $root 'site-ca.crt'
     $temporary = "$derPath.$([guid]::NewGuid()).tmp"
     try {
-        [IO.File]::WriteAllBytes($temporary, $der)
+        [IO.File]::WriteAllBytes($temporary, $Certificate.RawData)
         [IO.File]::Move($temporary, $derPath, $true)
     } finally { [IO.File]::Delete($temporary) }
-    Write-TdsAtomicText (Join-Path $root 'site-ca.mobileconfig') @"
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>PayloadType</key><string>Configuration</string>
-  <key>PayloadVersion</key><integer>1</integer>
-  <key>PayloadIdentifier</key><string>org.tds.demo.site-ca.$profileUuid</string>
-  <key>PayloadUUID</key><string>$profileUuid</string>
-  <key>PayloadDisplayName</key><string>Temple Digital Services demo</string>
-  <key>PayloadContent</key>
-  <array><dict>
-    <key>PayloadType</key><string>com.apple.security.root</string>
-    <key>PayloadVersion</key><integer>1</integer>
-    <key>PayloadIdentifier</key><string>org.tds.demo.site-ca.$payloadUuid</string>
-    <key>PayloadUUID</key><string>$payloadUuid</string>
-    <key>PayloadDisplayName</key><string>TDS Site CA</string>
-    <key>PayloadCertificateFileName</key><string>site-ca.crt</string>
-    <key>PayloadContent</key><data>$encoded</data>
-  </dict></array>
-</dict>
-</plist>
-"@
     Assert-TdsPrivateTree $root
     $root
 }
