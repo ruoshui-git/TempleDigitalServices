@@ -10,15 +10,12 @@ function Assert-Condition([bool]$Condition, [string]$Description) {
     Write-Host "Pass: $Description"
 }
 
-$cache = Join-Path $env:LOCALAPPDATA 'TempleDigitalServices/vm-cache'
-$fixture = Join-Path $cache "seed-test-$([guid]::NewGuid())"
+$fixture = Join-Path ([IO.Path]::GetTempPath()) "seed-test-$([guid]::NewGuid())"
 $seed = Join-Path $fixture 'seed'
 $null = New-Item -ItemType Directory -Path $seed
 $caPath = Join-Path $fixture 'sample-root.crt'
-$keyPath = Join-Path $fixture 'sample-public.pem'
-$invalidKeyPath = Join-Path $fixture 'sample-private.key'
+$invalidCaPath = Join-Path $fixture 'invalid-root.crt'
 $ecc = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
-$rsa = [Security.Cryptography.RSA]::Create(2048)
 try {
     $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
         'CN=Caddy Local Authority - 2026 ECC Root', $ecc, [Security.Cryptography.HashAlgorithmName]::SHA256)
@@ -27,11 +24,9 @@ try {
     $certificate = $request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1), [DateTimeOffset]::UtcNow.AddDays(1))
     try { [IO.File]::WriteAllText($caPath, $certificate.ExportCertificatePem()) }
     finally { $certificate.Dispose() }
-    [IO.File]::WriteAllText($keyPath, $rsa.ExportRSAPublicKeyPem())
-    [IO.File]::WriteAllText($invalidKeyPath, "-----BEGIN PRIVATE KEY-----`ninvalid`n-----END PRIVATE KEY-----")
+    [IO.File]::WriteAllText($invalidCaPath, 'Not a certificate')
 } finally {
     $ecc.Dispose()
-    $rsa.Dispose()
 }
 
 function Read-EmbeddedFile($Config, [string]$Path) {
@@ -43,7 +38,6 @@ $inputs = @{
     HostAddress = '192.0.2.10'
     MaintenanceHash = '$6$fixture$' + ('a' * 86)
     CertificatePath = $caPath
-    PublicKeyPath = $keyPath
 }
 $userData = New-TdsKioskUserData @inputs -ChMeetingsOrigin 'https://example-temple.chmeetings.com:443/' -PersistPairing
 $config = ($userData -split "`n", 2)[1] | ConvertFrom-Json
@@ -67,12 +61,10 @@ Assert-Condition (@($config.write_files.path | Where-Object { $_ -match '(browse
 $guestCli = $config.write_files | Where-Object path -ceq '/usr/local/sbin/tds-kiosk'
 $renderer = $config.write_files | Where-Object path -ceq '/usr/local/libexec/tds_kiosk_config.py'
 Assert-Condition ($guestCli.permissions -ceq '0755' -and $renderer.permissions -ceq '0644') 'The seed includes the executable guest command and its renderer module'
-$conntrackModule = $config.write_files | Where-Object path -ceq '/etc/modules-load.d/90-tds-kiosk.conf'
-$conntrackSysctl = $config.write_files | Where-Object path -ceq '/etc/sysctl.d/90-tds-kiosk.conf'
-Assert-Condition ($conntrackModule.permissions -ceq '0644' -and $conntrackSysctl.permissions -ceq '0644' -and
-    [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($conntrackModule.content)).Trim() -ceq 'nf_conntrack' -and
-    [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($conntrackSysctl.content)).Trim() -ceq
-        'net.netfilter.nf_conntrack_tcp_loose = 0') 'The Hyper-V seed loads nf_conntrack at boot and disables loose TCP pickup'
+$ca = Read-EmbeddedFile $config '/etc/tds-kiosk/demo-root.crt'
+Assert-Condition ($ca.Trim() -ceq [IO.File]::ReadAllText($caPath).Trim()) 'The Hyper-V seed carries the validated demo CA'
+Assert-Condition (!($config.write_files.path -match 'veyon|servicedesk-public\.pem|^/etc/(modules-load|sysctl)\.d/')) `
+    'The Hyper-V seed omits the retired key, package hash, helper and conntrack overrides'
 $online = Read-EmbeddedFile $config '/etc/systemd/system/tds-kiosk-provision.service.d/10-hyperv-network.conf'
 Assert-Condition ($online -cmatch '(?m)^Wants=network-online\.target$' -and
     $online -cmatch '(?m)^After=network-online\.target$') 'The Hyper-V seed waits for networking before provisioning'
@@ -118,8 +110,7 @@ foreach ($case in @(
     @{ Key = 'ChMeetingsOrigin'; Value = 'https://example-temple.chmeetings.com#test'; Message = '*HTTPS origin*' },
     @{ Key = 'ChMeetingsOrigin'; Value = 'https://example-temple.chmeetings.com/forms/fixture'; Message = '*HTTPS origin*' },
     @{ Key = 'ChMeetingsOrigin'; Value = 'https://app.chmeetings.com:8443'; Message = '*HTTPS origin*' },
-    @{ Key = 'PublicKeyPath'; Value = $invalidKeyPath; Message = '*public PEM key*' },
-    @{ Key = 'CertificatePath'; Value = $keyPath; Message = '*' }
+    @{ Key = 'CertificatePath'; Value = $invalidCaPath; Message = '*' }
 )) {
     $invalidInputs = $inputs.Clone()
     $invalidInputs[$case.Key] = $case.Value
@@ -135,12 +126,13 @@ foreach ($case in @(
 $userDataPath = Join-Path $seed 'user-data'
 [IO.File]::WriteAllText($userDataPath, $userData)
 [IO.File]::WriteAllText((Join-Path $seed 'meta-data'), "instance-id: fixture`n")
-Copy-Item -LiteralPath (Get-TdsKioskAsset veyonGuest) -Destination (Join-Path $seed 'veyon.deb')
 $iso = Join-Path $fixture 'cidata.iso'
 New-TdsKioskSeedIso $seed $iso
-$entries = @(& tar.exe -tf $iso)
-$listed = !$LASTEXITCODE -and @('user-data', 'meta-data', 'veyon.deb' | Where-Object { $_ -cnotin $entries }).Count -eq 0
-Assert-Condition $listed 'CIDATA ISO contains all three files with the expected names'
+$entries = @(& tar.exe -tf $iso | Where-Object { $_ -cne '.' })
+$expectedEntries = @('user-data', 'meta-data')
+$listed = !$LASTEXITCODE -and $entries.Count -eq $expectedEntries.Count -and
+    !(Compare-Object $expectedEntries $entries -CaseSensitive)
+Assert-Condition $listed 'CIDATA ISO contains exactly user-data and meta-data'
 # Read the ISO9660 primary volume descriptor without mounting it.
 $stream = [IO.File]::OpenRead($iso)
 try {

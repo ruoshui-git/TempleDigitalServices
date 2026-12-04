@@ -448,14 +448,6 @@ function Get-TdsHostName {
     "$label.local"
 }
 
-function ConvertTo-TdsVeyonAddress([string]$Address) {
-    $ip = $null
-    if ($Address -cmatch "\A$script:TdsDnsLabel\.local\z" -or
-        ([ipaddress]::TryParse($Address, [ref]$ip) -and $ip.AddressFamily -eq 'InterNetwork' -and
-            $ip.ToString() -ceq $Address)) { return $Address }
-    throw 'Kiosk address must be a canonical IPv4 address or a lowercase DNS label followed by .local.'
-}
-
 function Test-TdsCableAlias([string]$Alias) {
     $Alias -and $Alias -notin 'vEthernet (Default Switch)', 'Any' -and $Alias -notmatch '[*?\[\],\p{C}]'
 }

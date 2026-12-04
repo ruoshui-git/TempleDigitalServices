@@ -5,7 +5,7 @@ Build the private TDS kiosk installer on a USB disk or in a standalone VHDX.
 .DESCRIPTION
 Use an elevated Windows PowerShell 7 session. Full builds need 7-Zip and GnuPG
 (Git for Windows includes gpg.exe and gpgv.exe). VHDX builds need Hyper-V tools.
-Certificate, Veyon public key, maintenance hash and GRUB hash inputs default to the
+Certificate, maintenance hash and GRUB hash inputs default to the
 existing demo data root. SettingsOnly replaces CIDATA on an existing installer.
 .EXAMPLE
 ./New-KioskUsb.ps1 -DiskNumber 3 -WhatIf
@@ -24,7 +24,6 @@ param(
     [Parameter(ParameterSetName = 'GrubKey')][switch]$ReplaceGrubKey,
     [string]$DataRoot,
     [string]$MaintenanceHashFile,
-    [string]$PublicKeyPath,
     [ValidateSet('lan', 'cable', IgnoreCase = $false)][string]$HostLink = 'lan',
     [string]$HostName,
     [string]$KioskHostname = 'tds-kiosk',
@@ -77,7 +76,6 @@ if ($PSCmdlet.ParameterSetName -eq 'GrubKey') {
 }
 $usbPaths = Get-TdsPaths (Join-Path $paths.Home 'm10/usb')
 if (!$MaintenanceHashFile) { $MaintenanceHashFile = Join-Path $kioskRoot 'maintenance.key' }
-if (!$PublicKeyPath) { $PublicKeyPath = Join-Path $kioskRoot 'servicedesk-public.pem' }
 if (!$PSBoundParameters.ContainsKey('HostName')) { $HostName = $env:COMPUTERNAME.ToLowerInvariant() }
 $settings = New-TdsKioskSettings -Platform hardware -HostLink $HostLink -HostName $HostName `
     -KioskHostname $KioskHostname -ChMeetingsOrigin $ChMeetingsOrigin -PersistPairing:$PersistPairing `
@@ -120,7 +118,7 @@ $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.Wind
 if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Build kiosk installer media from an elevated PowerShell window.'
 }
-foreach ($inputPath in $paths.CA, $PublicKeyPath, $MaintenanceHashFile, $grubKey) {
+foreach ($inputPath in $paths.CA, $MaintenanceHashFile, $grubKey) {
     Assert-TdsNoReparsePoints ([IO.Path]::GetFullPath($inputPath))
 }
 Assert-TdsPrivateAcl $MaintenanceHashFile
@@ -130,7 +128,7 @@ if (!(Test-Path -LiteralPath $grubKey -PathType Leaf)) {
 Assert-TdsPrivateAcl $grubKey
 $grubHash = [IO.File]::ReadAllText($grubKey).Trim()
 Assert-TdsKioskGrubHash $grubHash
-$material = Get-TdsKioskPublicMaterial -CertificatePath $paths.CA -PublicKeyPath $PublicKeyPath `
+$material = Get-TdsKioskPublicMaterial -CertificatePath $paths.CA `
     -MaintenanceHash ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $MaintenanceHashFile).ProviderPath).Trim())
 
 Initialize-TdsPrivateRoot $usbPaths
@@ -144,10 +142,9 @@ $null = New-Item -ItemType Directory -Path $build
 try {
     $seed = Join-Path $build 'seed'
     $installer = Join-Path $build 'installer'
-    $veyon = Get-TdsKioskUsbAssetFile $assets.veyonGuest $cache
     $debs = @($assets.kioskOfflineDebs | ForEach-Object { Get-TdsKioskUsbAssetFile $_ $cache })
     New-TdsKioskUsbSeed -Directory $seed -Settings $settings -Material $material -GuestFiles (Get-TdsKioskGuestFiles) `
-        -Veyon $veyon -Debs $debs -MediaManifestSha256 $assets.ubuntuInstaller.mediaManifestSha256 -SnapBundle $SnapBundle `
+        -Debs $debs -MediaManifestSha256 $assets.ubuntuInstaller.mediaManifestSha256 -SnapBundle $SnapBundle `
         -GrubHash $grubHash `
         -Confirm:$false
     if (!$SettingsOnly) {

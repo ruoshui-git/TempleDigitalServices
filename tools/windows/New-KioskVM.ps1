@@ -3,7 +3,6 @@
 param(
     [string]$DataRoot,
     [string]$MaintenanceHashFile,
-    [string]$PublicKeyPath,
     [string]$ChMeetingsOrigin,
     [switch]$PersistPairing,
     [switch]$AllowConsoleSwitch,
@@ -19,7 +18,6 @@ $paths = Get-TdsPaths $DataRoot
 $kioskPaths = Get-TdsPaths (Join-Path $paths.Home 'kiosk')
 $vmName = if ($TestVMName) { $TestVMName } else { 'TDS-Kiosk' }
 if (!$MaintenanceHashFile) { $MaintenanceHashFile = Join-Path $kioskPaths.Home 'maintenance.key' }
-if (!$PublicKeyPath) { $PublicKeyPath = Join-Path $kioskPaths.Home 'servicedesk-public.pem' }
 $null = Get-TdsChMeetingsFilter $ChMeetingsOrigin
 Assert-TdsKioskMemory
 $existing = Get-TdsManagedKioskVM $vmName
@@ -33,19 +31,16 @@ if ($existing) { $action = "Replace existing VM registration and checkpoints (re
 if (!$PSCmdlet.ShouldProcess($vmName, $action)) { return }
 Assert-TdsFirewallAdministrator
 Assert-TdsNoReparsePoints $paths.CA
-Assert-TdsNoReparsePoints $PublicKeyPath
 Assert-TdsNoReparsePoints $MaintenanceHashFile
 Assert-TdsPrivateAcl $MaintenanceHashFile
 
 $userData = New-TdsKioskUserData -HostAddress $hostAddress `
     -MaintenanceHash ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $MaintenanceHashFile).ProviderPath).Trim()) `
     -CertificatePath (Resolve-Path -LiteralPath $paths.CA).ProviderPath `
-    -PublicKeyPath (Resolve-Path -LiteralPath $PublicKeyPath).ProviderPath `
     -ChMeetingsOrigin $ChMeetingsOrigin -PersistPairing:$PersistPairing -AllowConsoleSwitch:$AllowConsoleSwitch
 $sevenZip = (Get-Command 7z.exe -CommandType Application).Source
 $image = Get-TdsKioskAsset ubuntu
 $qemu = Get-TdsKioskAsset qemu
-$veyon = Get-TdsKioskAsset veyonGuest
 $buildId = [guid]::NewGuid().ToString()
 if ($TestVMName) {
     $build = Join-Path $paths.Home "m10\$buildId"
@@ -62,7 +57,6 @@ $null = New-Item -ItemType Directory -Path $seed, $tools
 try {
     [IO.File]::WriteAllText((Join-Path $seed 'user-data'), $userData)
     [IO.File]::WriteAllText((Join-Path $seed 'meta-data'), "instance-id: $buildId`nlocal-hostname: tds-kiosk`n")
-    Copy-Item -LiteralPath $veyon -Destination (Join-Path $seed 'veyon.deb')
     New-TdsKioskSeedIso $seed $iso
 
     & $sevenZip x -y "-o$tools" $qemu 'qemu-img.exe' '*.dll' | Out-Null

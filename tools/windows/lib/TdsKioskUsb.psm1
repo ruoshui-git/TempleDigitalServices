@@ -202,7 +202,6 @@ function New-TdsKioskUsbSeed {
         [string]$Settings,
         $Material,
         [System.Collections.IDictionary]$GuestFiles,
-        [string]$Veyon,
         [string[]]$Debs = @(),
         [string]$MediaManifestSha256,
         [string]$GrubHash,
@@ -214,9 +213,7 @@ function New-TdsKioskUsbSeed {
     $null = New-Item -ItemType Directory -Path $payload
     [IO.File]::WriteAllText((Join-Path $payload 'kiosk.conf'), $Settings)
     [IO.File]::WriteAllText((Join-Path $payload 'demo-root.crt'), ($Material.Certificate.TrimEnd() + "`n"))
-    [IO.File]::WriteAllText((Join-Path $payload 'servicedesk-public.pem'), ($Material.PublicKey.TrimEnd() + "`n"))
     [IO.File]::WriteAllText((Join-Path $payload 'grub.key'), ($GrubHash + "`n"))
-    Copy-Item -LiteralPath $Veyon -Destination (Join-Path $payload 'veyon.deb')
     if ($Debs.Count) {
         $packageDir = Join-Path $payload 'debs'
         $null = New-Item -ItemType Directory -Path $packageDir

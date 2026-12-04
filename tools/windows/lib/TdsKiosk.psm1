@@ -120,8 +120,7 @@ function New-TdsKioskSettings {
 function Get-TdsKioskPublicMaterial {
     param(
         [Parameter(Mandatory)][string]$MaintenanceHash,
-        [Parameter(Mandatory)][string]$CertificatePath,
-        [Parameter(Mandatory)][string]$PublicKeyPath
+        [Parameter(Mandatory)][string]$CertificatePath
     )
 
     if ($MaintenanceHash -cnotmatch '^\$6\$(rounds=[0-9]+\$)?[a-zA-Z0-9./]{1,16}\$[a-zA-Z0-9./]{86}$') {
@@ -129,16 +128,7 @@ function Get-TdsKioskPublicMaterial {
     }
     $validatedCA = Get-TdsLocalCA $CertificatePath
     try { $certificate = $validatedCA.ExportCertificatePem() } finally { $validatedCA.Dispose() }
-    $publicKey = [IO.File]::ReadAllText($PublicKeyPath)
-    if ($publicKey.Trim() -cnotmatch '(?s)\A-----BEGIN (RSA )?PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END (RSA )?PUBLIC KEY-----\z') {
-        throw 'Supply the exported Veyon public PEM key.'
-    }
-    $pem = [Security.Cryptography.RSA]::Create()
-    try {
-        $pem.ImportFromPem($publicKey)
-        if ($pem.KeySize -lt 2048) { throw 'Expected a Veyon RSA public key of at least 2048 bits.' }
-    } finally { $pem.Dispose() }
-    [pscustomobject]@{ Certificate = $certificate; PublicKey = $publicKey; MaintenanceHash = $MaintenanceHash }
+    [pscustomobject]@{ Certificate = $certificate; MaintenanceHash = $MaintenanceHash }
 }
 
 function Get-TdsKioskGuestFiles {
@@ -149,8 +139,6 @@ function Get-TdsKioskGuestFiles {
     $paths = @(
         '/etc/NetworkManager/dispatcher.d/90-tds-kiosk',
         '/etc/grub.d/41_tds_maintenance',
-        '/etc/modules-load.d/90-tds-kiosk.conf',
-        '/etc/sysctl.d/90-tds-kiosk.conf',
         '/etc/systemd/logind.conf.d/90-tds-kiosk.conf',
         '/etc/systemd/system/tds-kiosk-hostwatch.service',
         '/etc/systemd/system/tds-kiosk-hostwatch.timer',
@@ -159,7 +147,6 @@ function Get-TdsKioskGuestFiles {
         '/usr/local/libexec/tds_kiosk_config.py',
         '/usr/local/libexec/tds_kiosk_main.py',
         '/usr/local/libexec/tds_kiosk_network.py',
-        '/usr/local/libexec/tds_kiosk_veyon.py',
         '/usr/local/libexec/tds_kiosk_wifi.py',
         '/usr/local/sbin/tds-kiosk'
     )
@@ -184,7 +171,6 @@ function New-TdsKioskUserData {
         [Parameter(Mandatory)][string]$HostAddress,
         [Parameter(Mandatory)][string]$MaintenanceHash,
         [Parameter(Mandatory)][string]$CertificatePath,
-        [Parameter(Mandatory)][string]$PublicKeyPath,
         [string]$ChMeetingsOrigin,
         [switch]$PersistPairing,
         [switch]$AllowConsoleSwitch
@@ -192,14 +178,10 @@ function New-TdsKioskUserData {
 
     $settings = New-TdsKioskSettings -Platform hyperv -HostLink switch -HostAddress $HostAddress `
         -ChMeetingsOrigin $ChMeetingsOrigin -PersistPairing:$PersistPairing -AllowConsoleSwitch:$AllowConsoleSwitch
-    $material = Get-TdsKioskPublicMaterial -MaintenanceHash $MaintenanceHash -CertificatePath $CertificatePath `
-        -PublicKeyPath $PublicKeyPath
-    $assets = Get-Content -LiteralPath (Join-Path $script:Infra 'assets.lock.json') -Raw | ConvertFrom-Json
+    $material = Get-TdsKioskPublicMaterial -MaintenanceHash $MaintenanceHash -CertificatePath $CertificatePath
     $files = Get-TdsKioskGuestFiles
     $files['/etc/tds-kiosk/kiosk.conf'] = $settings
     $files['/etc/tds-kiosk/demo-root.crt'] = $material.Certificate
-    $files['/etc/tds-kiosk/servicedesk-public.pem'] = $material.PublicKey
-    $files['/etc/tds-kiosk/veyon.sha256'] = "$($assets.veyonGuest.sha256)  /var/lib/tds-kiosk/veyon.deb"
     $files['/etc/systemd/system/tds-kiosk-provision.service.d/10-hyperv-network.conf'] = @'
 [Unit]
 Wants=network-online.target

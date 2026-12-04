@@ -545,15 +545,6 @@ try {
             $null -eq $connections[0].Role -and $null -eq $connections[1].Role) 'ICS Remove disables only its pair and restores static network state'
     } $paths $module
 
-    foreach ($address in '192.168.137.2', 'tds-kiosk.local', 'k.local') {
-        Assert-True ((ConvertTo-TdsVeyonAddress $address) -ceq $address) "Veyon accepts $address"
-        & "$scripts/Install-VeyonMaster.ps1" -DataRoot $root -RegisterKiosk -KioskAddress $address -WhatIf
-    }
-    foreach ($invalid in '192.168.137.02', '192.168.137', '192.168.137.256', '::1', 'TDS-Kiosk.local',
-        'tds.local.', '-tds.local', 'tds_kiosk.local', 'a.b.local', 'tds.local:11100', 'https://tds.local') {
-        Assert-Denied { & "$scripts/Install-VeyonMaster.ps1" -DataRoot $root -RegisterKiosk -KioskAddress $invalid -WhatIf } 'canonical IPv4' "Veyon rejects $invalid"
-    }
-
     & $module {
         param($p)
         function Invoke-TdsNative($File, $Arguments, $Environment, $WorkingDirectory) {
