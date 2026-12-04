@@ -169,9 +169,17 @@ class VerifyPayload(unittest.TestCase):
 
     def test_payload_change_denied(self):
         digest = self.write_payload()
-        (self.source / "veyon.deb").write_bytes(b"updated fixture")
+        (self.source / "demo-root.crt").write_bytes(b"updated fixture")
         with self.assertRaisesRegex(ValueError, "file checksum mismatch"):
             install.verify_payload(self.source, self.dest, digest)
+
+    def test_retired_payload_entries_are_refused(self):
+        for name in ("veyon.deb", "servicedesk-public.pem"):
+            with self.subTest(name=name):
+                self.data[name] = b"retired fixture"
+                with self.assertRaisesRegex(ValueError, "Unexpected or duplicate"):
+                    install.verify_payload(self.source, self.dest, self.write_payload())
+                del self.data[name]
 
     def test_grub_payload_verified_and_private(self):
         self.data["grub.key"] = GRUB_FIXTURE.encode()
@@ -284,7 +292,6 @@ class FinishInstall(unittest.TestCase):
             hash_file = work / "maintenance.hash"
             hash_file.write_text("$6$fixture$" + "a" * 86)
             (payload / "grub.key").write_text(GRUB_FIXTURE)
-            (work / "cidata.sha256").write_text("fixture")
             provision = work / "guest/usr/local/sbin/tds-kiosk-provision"
             provision.parent.mkdir(parents=True)
             provision.write_text("#!/bin/sh\n")
@@ -338,10 +345,11 @@ class FinishInstall(unittest.TestCase):
             self.assertIn("menuentry 'Ubuntu' --unrestricted {", menu)
             self.assertIn("menuentry 'Other kernel' {", menu)
             self.assertEqual(menu.count("--unrestricted"), 1)
-            self.assertEqual((target / "etc/tds-kiosk/cidata.sha256").read_text(), "fixture")
+            self.assertEqual({file.name for file in (target / "etc/tds-kiosk").iterdir()},
+                             {"kiosk.conf", "demo-root.crt"})
             self.assertTrue((target / "etc/cloud/cloud-init.disabled").exists())
             self.assertFalse((target / "var/lib/tds-kiosk/install-debs").exists())
-            self.assertTrue((target / "var/lib/tds-kiosk/veyon.deb").is_file())
+            self.assertFalse((target / "var/lib/tds-kiosk/veyon.deb").exists())
             self.assertEqual((target / "usr/local/sbin/tds-kiosk-provision").stat().st_mode & 0o777, 0o755)
             self.assertEqual((target / "etc/hosts").read_text(), "127.0.0.1 localhost\n127.0.1.1\tfixture\n")
             self.assertEqual(list((target / "etc/netplan").iterdir()), [target / "etc/netplan/01-tds-kiosk.yaml"])

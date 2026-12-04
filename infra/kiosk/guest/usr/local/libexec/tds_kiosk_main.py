@@ -3,21 +3,20 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from tds_kiosk_browser import CONNECTED, CONNECTING, healthy
 from tds_kiosk_config import (CABLE_HOST, CONFIG, RUN, STATE, KioskError, atomic_write,
                               cmd, ipv4, origin, read_settings, render_files,
                               save_settings, succeeds, validate)
-from tds_kiosk_network import (VEYON_COMMENT, cable_adapters, configure_link, devices,
-                               local_prefixes, mdns_firewall, reconcile_rules,
-                               resolve, routes, saved_cable_iface, ufw_rules,
-                               veyon_rules, watchdog, wired_lan)
+from tds_kiosk_network import (cable_adapters, configure_link, devices, local_prefixes,
+                               mdns_firewall, resolve, routes, saved_cable_iface, watchdog, wired_lan)
 from tds_kiosk_wifi import accept, dialog, menu, message, picker
-from tds_kiosk_veyon import RECOVERY_MESSAGE, stage_veyon
 
 SETTINGS = CONFIG / "kiosk.conf"
 PIN = STATE / "host-pinned"
@@ -112,18 +111,11 @@ def firstboot(settings):
         return
 
 
-def clear_legacy_rules():
-    # Before the first renderer run, remove a stale allowance from an old or
-    # interrupted installation, including rules originally created by a seed.
-    reconcile_rules(VEYON_COMMENT, {})
-
-
 def refresh(settings):
     link = settings["TDS_HOST_LINK"]
-    verified_iface = ""
     failure = None
     try:
-        prefixes = local_prefixes()
+        prefixes = local_prefixes() if link == "lan" else []
         mdns_firewall(prefixes)
     except (KioskError, OSError, subprocess.SubprocessError, ValueError) as error:
         failure = error
@@ -131,26 +123,21 @@ def refresh(settings):
         found = ""
         if failure is None:
             try:
-                found, verified_iface = resolve(settings, prefixes, pinned(settings))
+                found, _ = resolve(settings, prefixes, pinned(settings))
             except (KioskError, OSError, subprocess.SubprocessError, ValueError) as error:
                 failure = error
-        updated = {**settings, "TDS_HOST_ADDRESS": found}
-        reconcile_rules(VEYON_COMMENT, veyon_rules(updated, verified_iface))
-        atomic_write(RUN / "veyon-interface", verified_iface)
         if found != settings["TDS_HOST_ADDRESS"]:
             settings["TDS_HOST_ADDRESS"] = found
             save_settings(SETTINGS, settings)
             print("LAN host resolved." if found else "LAN host unresolved.")
-    else:
-        if link == "cable":
-            watchdog(settings, reconcile=True)
-        reconcile_rules(VEYON_COMMENT, veyon_rules(settings))
+    elif link == "cable":
+        watchdog(settings, reconcile=True)
     render_files(settings)
     issue_dir = RUN.parent / "issue.d"
     issue_dir.mkdir(parents=True, exist_ok=True)
     issue = issue_dir / "90-tds-kiosk.issue"
     if link == "lan" and not settings["TDS_HOST_ADDRESS"]:
-        changed = atomic_write(issue, "WARN  LAN host unresolved. Run sudo tds-kiosk status or set-host.\n")
+        changed = atomic_write(issue, "WARN  Service Desk is unreachable. Run sudo tds-kiosk status or set-host.\n")
     else:
         changed = issue.exists()
         issue.unlink(missing_ok=True)
@@ -186,7 +173,6 @@ def set_host(settings, args):
     else:
         raise KioskError("Usage: tds-kiosk set-host --lan <name> | --cable | <ipv4>")
     validate(candidate)
-    clear_legacy_rules()
     if link != candidate["TDS_HOST_LINK"]:
         configure_link(candidate["TDS_HOST_LINK"], select_cable() if args == ["--cable"] else "")
     if pin:
@@ -237,26 +223,13 @@ def status(settings):
     if link == "lan":
         line("OK" if address else "WARN", "Host name",
              ("Manual address verified" if pinned(settings) else "Resolved via mDNS and verified") if address
-             else "Unverified. Check the host or try tds-kiosk set-host <ipv4>")
+             else "Service Desk is unreachable. Check the host or try tds-kiosk set-host <ipv4>")
     else:
         line("OK", "Host address", "Static host IPv4 configured")
     check(lambda: bool(address) and succeeds("ping", "-4", "-c", "1", "-W", "2", address, timeout=4),
           "Host reachability (ICMP)", "Host replied", "Check the link or host ICMP rules", "WARN")
-    check(lambda: succeeds("curl", "--fail", "--silent", "--noproxy", "*", "--max-time", "5",
-                           f"{origin(settings)}/up", timeout=8),
+    check(lambda: healthy(origin(settings)),
           "Service Desk HTTPS", "Health check and certificate verified", "Check the Service Desk host and demo CA")
-    check(lambda: succeeds("systemctl", "is-active", "--quiet", "veyon.service"), "Veyon service",
-          "Running", "Check tds-kiosk logs")
-    check(lambda: (CONFIG / "public/servicedesk/key").read_bytes() ==
-          (CONFIG / "servicedesk-public.pem").read_bytes(), "Veyon public key",
-          "Installed key matches the staged key", "Check the installed Veyon public key")
-    interface = RUN / "veyon-interface"
-    desired = veyon_rules(settings, interface.read_text() if interface.is_file() else "")
-    check(lambda: Path("/proc/sys/net/netfilter/nf_conntrack_tcp_loose").read_text().strip() == "0",
-          "Conntrack TCP loose pickup", "Off", "Check nf_conntrack and the kiosk sysctl drop-in")
-    check(lambda: sorted(text for _, text in ufw_rules(VEYON_COMMENT)) == sorted(desired),
-          "Veyon firewall", "Scoped to the configured host" if desired else "Closed while the host is unknown",
-          "Run tds-kiosk render and check UFW")
     if succeeds("systemctl", "is-active", "--quiet", "lightdm.service"):
         uid = cmd("id", "-u", "kiosk").stdout.strip()
         check(lambda: succeeds("runuser", "-u", "kiosk", "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
@@ -293,6 +266,47 @@ def install_snaps():
         raise KioskError("The signed bundle did not install Chromium.")
 
 
+def cleanup_retired():
+    # The original provisioner could leave either a masked unit or an enabled one.
+    unit = "veyon.service"
+    service = cmd("systemctl", "show", "--property=LoadState", "--value", unit, check=False)
+    if service.stdout.strip() in {"loaded", "masked", "error", "bad-setting"}:
+        cmd("systemctl", "stop", unit)
+
+    if shutil.which("ufw"):
+        for line in reversed(cmd("ufw", "status", "numbered").stdout.splitlines()):
+            match = re.fullmatch(r"\[\s*(\d+)\]\s*(.*?)", line)
+            if match and (match[2].endswith("# TDS Veyon Master")
+                          or re.search(r"(?<!\S)11100(?:/tcp)?(?=\s|$).*\bALLOW IN\b", match[2])):
+                cmd("ufw", "--force", "delete", match[1])
+
+    for package in ("veyon", "conntrack"):
+        installed = cmd("dpkg-query", "-W", "-f=${db:Status-Status}", package, check=False)
+        if installed.returncode == 0 and installed.stdout.strip() != "not-installed":
+            cmd("dpkg", "--purge", package)
+
+    systemd = CONFIG.parent / "systemd/system"
+    for directory in (CONFIG / "public", systemd / f"{unit}.d", CONFIG.parent / "veyon"):
+        if directory.is_symlink():
+            directory.unlink()
+        elif directory.is_dir():
+            shutil.rmtree(directory)
+    sysctl = CONFIG.parent / "sysctl.d/90-tds-kiosk.conf"
+    if sysctl.exists() and Path("/proc/sys/net/netfilter/nf_conntrack_tcp_loose").exists():
+        cmd("sysctl", "--quiet", "--write", "net.netfilter.nf_conntrack_tcp_loose=1")
+    for path in (
+        CONFIG / "servicedesk-public.pem", CONFIG / "veyon.sha256", CONFIG / "cidata.sha256",
+        STATE / "veyon.deb", STATE / "veyon.deb.part", STATE / "veyon-ready",
+        RUN / "veyon-revoke", RUN / "veyon-interface",
+        CONFIG.parent / "modules-load.d/90-tds-kiosk.conf", sysctl,
+        systemd / unit, systemd / f"multi-user.target.wants/{unit}",
+        Path(__file__).with_name("tds_kiosk_veyon.py"),
+    ):
+        path.unlink(missing_ok=True)
+    if service.stdout.strip() not in {"", "not-found"}:
+        cmd("systemctl", "daemon-reload")
+
+
 def wait_for_package_route(settings):
     if settings["TDS_HOST_LINK"] != "cable" or not any(
             kind == "wifi" and state == "connected" for _, kind, state in devices()):
@@ -320,14 +334,16 @@ def logs():
     messages = {
         "tds-kiosk-provision.service": {
             "Installing kiosk packages…", "Kiosk provisioning complete.",
-            RECOVERY_MESSAGE,
         },
         "tds-kiosk-hostwatch.service": {"LAN host resolved.", "LAN host unresolved."},
         "tds-kiosk-watchdog.service": {"Wi-Fi backup selected.", "Cable default route restored."},
+        "kiosk-browser.service": {CONNECTING, CONNECTED},
     }
-    for unit in (*messages, "veyon.service", "kiosk-browser.service"):
-        query = ("-u", unit) if unit != "kiosk-browser.service" else (
-            "USER_UNIT=kiosk-browser.service", f'_UID={cmd("id", "-u", "kiosk").stdout.strip()}', "_COMM=systemd")
+    for unit in messages:
+        query = ("-u", unit)
+        if unit == "kiosk-browser.service":
+            uid = f'_UID={cmd("id", "-u", "kiosk").stdout.strip()}'
+            query = ("_SYSTEMD_USER_UNIT=kiosk-browser.service", uid, "+", "USER_UNIT=kiosk-browser.service", uid)
         for line in cmd("journalctl", "--no-pager", "-n", "100", "-o", "cat", *query).stdout.splitlines():
             if line in messages.get(unit, ()) or re.fullmatch(
                     rf"{re.escape(unit)}: (?:"
@@ -377,8 +393,9 @@ def run(argv):
     if action == "install-snaps" and not args:
         install_snaps()
         return 0
-    if action == "stage-veyon" and not args and read_settings(SETTINGS)["TDS_PLATFORM"] == "hardware":
-        stage_veyon()
+    if action == "cleanup-retired" and not args:
+        with lock():
+            cleanup_retired()
         return 0
     if action == "logs" and not args:
         logs()

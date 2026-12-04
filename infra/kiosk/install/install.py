@@ -29,8 +29,8 @@ MEDIA_PACKAGES = {
     "wpasupplicant": "pool/main/w/wpa/wpasupplicant_2%3a2.10-21ubuntu0.4_amd64.deb",
     "wireless-regdb": "pool/main/w/wireless-regdb/wireless-regdb_2026.02.04-0ubuntu1~24.04.1_all.deb",
 }
-PUBLIC_CONFIG = {"kiosk.conf", "demo-root.crt", "servicedesk-public.pem"}
-REQUIRED_PAYLOAD = PUBLIC_CONFIG | {"veyon.deb", "grub.key"}
+PUBLIC_CONFIG = {"kiosk.conf", "demo-root.crt"}
+REQUIRED_PAYLOAD = PUBLIC_CONFIG | {"grub.key"}
 PACKAGE_FILES = re.compile(r"debs/[a-z0-9][a-z0-9A-Z_.+~%-]*\.deb")
 SNAP_FILES = re.compile(r"snaps/[a-z0-9][a-z0-9_.+-]*\.(snap|assert)")
 NETWORK_PACKAGES = (
@@ -324,7 +324,6 @@ def preflight(payload_digest, media_digest):
         raise ValueError("The installer or install target changed during preflight.")
     config = yaml.safe_load(CONFIG.read_text())
     (WORK / "target.json").write_text(json.dumps([seed, target, identity]))
-    (WORK / "cidata.sha256").write_text(f"{payload_digest}\n")
     arm_partition_guard()
     # Subiquity re-reads this file after early-commands. Its original match has no valid path.
     config["storage"] = storage_config(target, identity)
@@ -384,11 +383,6 @@ def finish():
     for name in PUBLIC_CONFIG:
         shutil.copyfile(payload / name, config / name)
         (config / name).chmod(0o644)
-    shutil.copyfile(payload / "veyon.deb", state / "veyon.deb")
-    with (state / "veyon.deb").open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    (config / "veyon.sha256").write_text(f"{digest}  {local}/veyon.deb\n")
-    shutil.copyfile(WORK / "cidata.sha256", config / "cidata.sha256")
     stage_snap_bundle(state)
     guest = WORK / "guest"
     shutil.copytree(guest, TARGET, copy_function=shutil.copy, dirs_exist_ok=True)

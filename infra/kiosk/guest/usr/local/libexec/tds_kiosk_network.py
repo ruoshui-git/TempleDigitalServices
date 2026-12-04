@@ -12,7 +12,6 @@ from tds_kiosk_config import (CABLE_GUEST, CABLE_HOST, ETC, RUN, KioskError,
 CABLE_PROFILE = "tds-direct-cable"
 CABLE_TABLE = "137"
 MDNS_COMMENT = "TDS mDNS local"
-VEYON_COMMENT = "TDS Veyon Master"
 
 
 def devices():
@@ -132,7 +131,7 @@ def local_prefixes():
     return sorted(prefixes)
 
 
-def verify_lan_host(name, address, dev):
+def verify_lan_host(name, address, dev, port):
     try:
         # An empty client context trusts only the explicitly loaded demo CA.
         trust = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -140,9 +139,9 @@ def verify_lan_host(name, address, dev):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as transport:
             transport.settimeout(3)
             transport.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, dev.encode() + b"\0")
-            transport.connect((address, 8111))
+            transport.connect((address, port))
             with trust.wrap_socket(transport, server_hostname=name) as tls:
-                tls.sendall(f"GET /up HTTP/1.1\r\nHost: {name}:8111\r\nConnection: close\r\n\r\n".encode("ascii"))
+                tls.sendall(f"GET /up HTTP/1.1\r\nHost: {name}:{port}\r\nConnection: close\r\n\r\n".encode("ascii"))
                 with HTTPResponse(tls) as response:
                     response.begin()
                     return 200 <= response.status < 300
@@ -163,7 +162,7 @@ def resolve(settings, prefixes, address=""):
             return "", ""
         address = parts[1]
     for dev in dict.fromkeys(dev for dev, prefix in prefixes if ipaddress.IPv4Address(address) in prefix):
-        if verify_lan_host(name, address, dev):
+        if verify_lan_host(name, address, dev, int(settings["TDS_SD_PORT"])):
             return address, dev
     return "", ""
 
@@ -171,7 +170,7 @@ def resolve(settings, prefixes, address=""):
 def ufw_rules(comment):
     output = cmd("ufw", "status", "numbered").stdout
     if not output.startswith("Status: active"):
-        raise KioskError("UFW is inactive. Enable it before starting Veyon.")
+        raise KioskError("UFW is inactive. Enable it before reconciling the firewall.")
     rules = []
     for line in output.splitlines():
         fields = re.fullmatch(r"\[\s*(\d+)\]\s*(.*?)\s+#\s*" + re.escape(comment), line)
@@ -182,24 +181,10 @@ def ufw_rules(comment):
 
 def reconcile_rules(comment, desired):
     rules = ufw_rules(comment)
-    pending = RUN / "veyon-revoke" if comment == VEYON_COMMENT else None
-    addresses = set(pending.read_text().split()) if pending and pending.exists() else set()
-    if not addresses and sorted(text for _, text in rules) == sorted(desired):
+    if sorted(text for _, text in rules) == sorted(desired):
         return
-    if pending:
-        addresses.update(text.split()[-1] for _, text in rules if ipv4(text.split()[-1]))
-        if addresses:
-            atomic_write(pending, "\n".join(sorted(addresses)) + "\n", mode=0o600)
     for number, _ in reversed(rules):
         cmd("ufw", "--force", "delete", number)
-    for address in sorted(addresses):
-        result = cmd("conntrack", "-D", "-f", "ipv4", "-p", "tcp", "--orig-src", address,
-                     "--dport", "11100", check=False)
-        if result.returncode and not (result.returncode == 1 and re.search(
-                r"(?m)^[^\n]*: 0 flow entries have been deleted\.$", result.stderr)):
-            raise KioskError("Could not drop old Veyon connections.")
-    if pending:
-        pending.unlink(missing_ok=True)
     for args in desired.values():
         cmd("ufw", "allow", *args, "comment", comment)
 
@@ -223,24 +208,6 @@ def mdns_firewall(prefixes):
         desired[f"5353/udp on {dev} ALLOW IN {source}"] = (
             "in", "on", dev, "from", source, "to", "any", "port", "5353", "proto", "udp")
     reconcile_rules(MDNS_COMMENT, desired)
-
-
-def veyon_rules(settings, verified_iface=""):
-    address = settings["TDS_HOST_ADDRESS"]
-    if not address:
-        return {}
-    if settings["TDS_HOST_LINK"] == "cable":
-        dev = saved_cable_iface()
-        if not dev:
-            return {}
-        return {f"{CABLE_GUEST} 11100/tcp on {dev} ALLOW IN {address}": (
-            "in", "on", dev, "from", address, "to", CABLE_GUEST, "port", "11100", "proto", "tcp")}
-    if settings["TDS_HOST_LINK"] == "lan":
-        if not verified_iface:
-            return {}
-        return {f"11100/tcp on {verified_iface} ALLOW IN {address}": (
-            "in", "on", verified_iface, "from", address, "to", "any", "port", "11100", "proto", "tcp")}
-    return {f"11100/tcp ALLOW IN {address}": ("from", address, "to", "any", "port", "11100", "proto", "tcp")}
 
 
 def update_watchdog(count, fallback, success, wifi):

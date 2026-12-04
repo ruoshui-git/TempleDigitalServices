@@ -1,5 +1,4 @@
 import contextlib
-import hashlib
 import io
 import ipaddress
 import json
@@ -10,15 +9,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 GUEST = Path(__file__).resolve().parents[1] / "guest"
 sys.path.insert(0, str(GUEST / "usr/local/libexec"))
 
+import tds_kiosk_browser as browser
 import tds_kiosk_config as config
 import tds_kiosk_main as main
 import tds_kiosk_network as network
-import tds_kiosk_veyon as veyon
 import tds_kiosk_wifi as wifi
 
 
@@ -99,7 +98,8 @@ class ConfigTests(unittest.TestCase):
     def test_exact_legacy_switch_policy(self):
         expected = {
             "URLBlocklist": ["*"],
-            "URLAllowlist": ["https://.192.0.2.10:8111", "https://.192.0.2.10:8112"],
+            "URLAllowlist": ["https://.192.0.2.10:8111", "https://.192.0.2.10:8112",
+                             config.CONNECTING_PAGE.as_uri()],
             "DeveloperToolsAvailability": 2,
             "DownloadRestrictions": 3,
             "AllowFileSelectionDialogs": False,
@@ -116,15 +116,16 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.policy(settings()), expected)
         self.assertEqual(config.policy(settings(TDS_CHMEETINGS_ORIGIN="https://example-temple.chmeetings.com:443/",
                                                 TDS_PERSIST_PAIRING="1")),
-                         expected | {"URLAllowlist": expected["URLAllowlist"] +
-                                     ["https://.example-temple.chmeetings.com:443"],
+                         expected | {"URLAllowlist": expected["URLAllowlist"][:2] +
+                                     ["https://.example-temple.chmeetings.com:443", config.CONNECTING_PAGE.as_uri()],
                                      "IncognitoModeAvailability": 1})
 
     def test_lan_and_cable_use_exact_origins(self):
         self.assertEqual(config.policy(lan(TDS_HOST_ADDRESS="192.0.2.10"))["URLAllowlist"],
-                         ["https://.fixture.local:8111", "https://.fixture.local:8112"])
+                         ["https://.fixture.local:8111", "https://.fixture.local:8112", config.CONNECTING_PAGE.as_uri()])
         self.assertEqual(config.policy(cable())["URLAllowlist"],
-                         ["https://.192.168.137.1:8111", "https://.192.168.137.1:8112"])
+                         ["https://.192.168.137.1:8111", "https://.192.168.137.1:8112",
+                          config.CONNECTING_PAGE.as_uri()])
 
     def test_render_idempotent_and_tty_switch_opt_in(self):
         with tempfile.TemporaryDirectory() as root:
@@ -134,13 +135,27 @@ class ConfigTests(unittest.TestCase):
             hosts = etc / "hosts"
             hosts.write_text("127.0.0.1 localhost\n")
             xorg = etc / "X11/xorg.conf.d/90-tds-kiosk.conf"
-            with patch.multiple(config, ETC=etc, CONFIG=conf):
+            page = etc / "tds-recovery/connecting.html"
+            with patch.multiple(config, ETC=etc, CONFIG=conf, CONNECTING_PAGE=page):
                 state = lan(TDS_HOST_ADDRESS="192.0.2.10")
                 config.render_files(state)
                 self.assertIn('Option "DontVTSwitch" "true"', xorg.read_text())
                 self.assertEqual((conf / "browser.env").read_text(), "KIOSK_URL=https://fixture.local:8111/kiosk\n")
                 policy_path = etc / "chromium-browser/policies/managed/tds-kiosk.json"
                 self.assertEqual(json.loads(policy_path.read_text()), config.policy(state))
+                self.assertEqual(list(page.parent.iterdir()), [page])
+                self.assertEqual(stat.S_IMODE(page.stat().st_mode), 0o444)
+                self.assertEqual(stat.S_IMODE(page.parent.stat().st_mode), 0o755)
+                self.assertEqual(page.stat().st_uid, os.geteuid())
+                contents = page.read_text(encoding="utf8")
+                self.assertIn('lang="zh-CN"', contents)
+                self.assertIn("正在连接服务台…", contents)
+                self.assertIn('<p lang="en">Connecting to Service Desk…</p>', contents)
+                self.assertNotIn("fixture.local", contents)
+                allow = json.loads(policy_path.read_text())["URLAllowlist"]
+                self.assertEqual([item for item in allow if item.startswith("file:")], [page.as_uri()])
+                self.assertNotIn(page.parent.as_uri() + "/", allow)
+                self.assertNotIn(page.with_name("other.html").as_uri(), allow)
                 initial = hosts.read_bytes()
                 config.render_files(state)
                 self.assertEqual(hosts.read_bytes(), initial)
@@ -166,7 +181,7 @@ class NetworkTests(unittest.TestCase):
                 self.assertEqual(network.resolve(lan(), prefixes), (expected, "eno1") if expected else ("", ""))
                 run.assert_called_once_with("avahi-resolve-host-name", "-4", "fixture.local", check=False, timeout=6)
                 if expected:
-                    verify.assert_called_once_with("fixture.local", expected, "eno1")
+                    verify.assert_called_once_with("fixture.local", expected, "eno1", 8111)
                     verify.return_value = False
                     self.assertEqual(network.resolve(lan(), prefixes), ("", ""))
         with patch.object(network, "cmd", side_effect=subprocess.TimeoutExpired("avahi", 6)):
@@ -179,21 +194,21 @@ class NetworkTests(unittest.TestCase):
             transport = socket.return_value.__enter__.return_value
             tls = context.return_value
             response.return_value.__enter__.return_value.status = 200
-            self.assertTrue(network.verify_lan_host("fixture.local", "192.0.2.10", "eno1"))
+            self.assertTrue(network.verify_lan_host("fixture.local", "192.0.2.10", "eno1", 8310))
             context.assert_called_once_with(network.ssl.PROTOCOL_TLS_CLIENT)
             tls.load_verify_locations.assert_called_once_with(cafile=network.CONFIG / "demo-root.crt")
             tls.load_default_certs.assert_not_called()
-            transport.connect.assert_called_once_with(("192.0.2.10", 8111))
+            transport.connect.assert_called_once_with(("192.0.2.10", 8310))
             transport.setsockopt.assert_called_once_with(network.socket.SOL_SOCKET, network.socket.SO_BINDTODEVICE, b"eno1\0")
             tls.wrap_socket.assert_called_once_with(transport, server_hostname="fixture.local")
             tls.wrap_socket.return_value.__enter__.return_value.sendall.assert_called_once_with(
-                b"GET /up HTTP/1.1\r\nHost: fixture.local:8111\r\nConnection: close\r\n\r\n")
+                b"GET /up HTTP/1.1\r\nHost: fixture.local:8310\r\nConnection: close\r\n\r\n")
             response.return_value.__enter__.return_value.status = 302
-            self.assertFalse(network.verify_lan_host("fixture.local", "192.0.2.10", "eno1"))
+            self.assertFalse(network.verify_lan_host("fixture.local", "192.0.2.10", "eno1", 8310))
             tls.wrap_socket.side_effect = network.ssl.SSLCertVerificationError()
-            self.assertFalse(network.verify_lan_host("fixture.local", "192.0.2.10", "eno1"))
+            self.assertFalse(network.verify_lan_host("fixture.local", "192.0.2.10", "eno1", 8310))
 
-    def test_failed_discovery_revokes_old_veyon_and_hosts_mapping(self):
+    def test_failed_discovery_clears_the_hosts_mapping(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
             run = root / "run" / "tds-kiosk"
@@ -203,13 +218,12 @@ class NetworkTests(unittest.TestCase):
                   patch.object(main, "local_prefixes", return_value=[]),
                   patch.object(main, "mdns_firewall", side_effect=config.KioskError("mDNS failed")),
                   patch.object(main, "resolve") as resolve,
-                  patch.object(main, "reconcile_rules") as rules, patch.object(main, "render_files") as render,
+                  patch.object(main, "render_files") as render,
                   patch.object(main, "succeeds") as agetty,
                   contextlib.redirect_stdout(io.StringIO())):
                 with self.assertRaisesRegex(config.KioskError, "mDNS failed"):
                     main.refresh(state)
                 resolve.assert_not_called()
-                rules.assert_called_once_with(network.VEYON_COMMENT, {})
                 self.assertEqual(config.read_settings(root / "kiosk.conf")["TDS_HOST_ADDRESS"], "")
                 render.assert_called_once_with(lan())
                 agetty.assert_called_once_with("agetty", "--reload")
@@ -222,7 +236,7 @@ class NetworkTests(unittest.TestCase):
             with (patch.multiple(main, PIN=root / "pin", SETTINGS=root / "kiosk.conf", RUN=root / "run/kiosk"),
                   patch.object(main, "local_prefixes", return_value=[]), patch.object(main, "mdns_firewall"),
                   patch.object(main, "resolve", side_effect=[("192.0.2.10", "eno1"), ("192.0.2.21", "eno1")]) as resolve,
-                  patch.object(main, "reconcile_rules"), patch.object(main, "render_files"),
+                  patch.object(main, "render_files"),
                   patch.object(main, "restart_browser") as restart, contextlib.redirect_stdout(io.StringIO()) as output):
                 main.set_host(lan(), ["192.0.2.10"])
                 active = config.read_settings(main.SETTINGS)
@@ -247,47 +261,32 @@ class NetworkTests(unittest.TestCase):
             configure.assert_not_called()
             save.assert_not_called()
 
-    def test_veyon_firewall_is_closed_until_resolved_and_scoped_on_cable(self):
-        self.assertEqual(network.veyon_rules(lan()), {})
-        self.assertEqual(network.veyon_rules(lan(TDS_HOST_ADDRESS="192.0.2.10")), {})
-        self.assertIn("11100/tcp on eno1 ALLOW IN 192.0.2.10",
-                      network.veyon_rules(lan(TDS_HOST_ADDRESS="192.0.2.10"), "eno1"))
-        self.assertEqual(list(network.veyon_rules(settings())), ["11100/tcp ALLOW IN 192.0.2.10"])
-        with patch.object(network, "saved_cable_iface", return_value="eno1"):
-            rules = network.veyon_rules(cable())
-            self.assertEqual(list(rules.values()), [
-                ("in", "on", "eno1", "from", config.CABLE_HOST, "to", config.CABLE_GUEST,
-                 "port", "11100", "proto", "tcp")])
-        with patch.object(network, "saved_cable_iface", return_value=""):
-            self.assertEqual(network.veyon_rules(cable()), {})
-
-    def test_ufw_removes_stale_rules_before_adding_current_source(self):
-        old = ("Status: active\n[ 1] 11100/tcp ALLOW IN 192.0.2.19 # TDS Veyon Master\n"
-               "[ 3] 11100/tcp ALLOW IN 192.0.2.24 # TDS Veyon Master\n")
-        with (tempfile.TemporaryDirectory() as root, patch.object(network, "RUN", Path(root)),
-              patch.object(network, "cmd", return_value=result(old)) as run):
-            network.reconcile_rules(network.VEYON_COMMENT, network.veyon_rules(settings()))
+    def test_mdns_removes_stale_rules_before_adding_current_subnet(self):
+        old = ("Status: active\n[ 1] 5353/udp on eno1 ALLOW IN 192.0.2.0/24 # TDS mDNS local\n"
+               "[ 3] 5353/udp on eno1 ALLOW IN 198.51.100.0/24 # TDS mDNS local\n")
+        desired = {"5353/udp on eno1 ALLOW IN 203.0.113.0/24":
+                   ("in", "on", "eno1", "from", "203.0.113.0/24", "to", "any", "port", "5353", "proto", "udp")}
+        with patch.object(network, "cmd", return_value=result(old)) as run:
+            network.reconcile_rules(network.MDNS_COMMENT, desired)
         self.assertEqual(run.call_args_list, [
             call("ufw", "status", "numbered"), call("ufw", "--force", "delete", "3"),
             call("ufw", "--force", "delete", "1"),
-            call("conntrack", "-D", "-f", "ipv4", "-p", "tcp", "--orig-src", "192.0.2.19", "--dport", "11100", check=False),
-            call("conntrack", "-D", "-f", "ipv4", "-p", "tcp", "--orig-src", "192.0.2.24", "--dport", "11100", check=False),
-            call("ufw", "allow", "from", "192.0.2.10", "to", "any", "port", "11100", "proto", "tcp",
-                 "comment", "TDS Veyon Master")])
+            call("ufw", "allow", *next(iter(desired.values())), "comment", network.MDNS_COMMENT)])
         with patch.object(network, "cmd", return_value=result("Status: inactive\n")):
             with self.assertRaises(config.KioskError):
-                network.reconcile_rules(network.VEYON_COMMENT, {})
+                network.reconcile_rules(network.MDNS_COMMENT, {})
 
-    def test_conntrack_failure_retries_before_reopening(self):
-        with (tempfile.TemporaryDirectory() as root, patch.object(network, "RUN", Path(root)),
-              patch.object(network, "ufw_rules", side_effect=[[("1", "11100/tcp ALLOW IN 192.0.2.19")], []]),
-              patch.object(network, "cmd", side_effect=[result(), result(code=2), result(), result()]) as run):
-            desired = network.veyon_rules(settings())
-            with self.assertRaises(config.KioskError):
-                network.reconcile_rules(network.VEYON_COMMENT, desired)
-            self.assertEqual([c.args[0] for c in run.call_args_list], ["ufw", "conntrack"])
-            network.reconcile_rules(network.VEYON_COMMENT, desired)
-            self.assertEqual([c.args[0] for c in run.call_args_list], ["ufw", "conntrack", "conntrack", "ufw"])
+    def test_switch_and_cable_never_allow_inbound_mdns(self):
+        for state in (settings(), cable()):
+            with (self.subTest(state=state), tempfile.TemporaryDirectory() as root,
+                  patch.object(main, "RUN", Path(root) / "run/tds-kiosk"),
+                  patch.object(main, "local_prefixes") as prefixes,
+                  patch.object(main, "mdns_firewall") as firewall, patch.object(main, "watchdog"),
+                  patch.object(main, "render_files"), patch.object(main, "resolve") as resolve):
+                main.refresh(state)
+                prefixes.assert_not_called()
+                firewall.assert_called_once_with([])
+                resolve.assert_not_called()
 
     def test_reconnect_reconciles_saved_fallback_without_probe_or_journal_output(self):
         with (tempfile.TemporaryDirectory() as root, patch.object(network, "RUN", Path(root)),
@@ -468,52 +467,31 @@ class FrontDoorTests(unittest.TestCase):
                 main.run(["invalid"])
 
     def test_service_status_uses_trusted_https_and_returns_fail(self):
-        commands = []
-
-        def succeeds(*args, **_):
-            commands.append(args)
-            return args[0] not in {"curl", "systemctl"}
-
         with (patch.object(main, "routes", return_value=[{"dev": "eno1"}]),
               patch.object(main, "cmd", return_value=result(
                   '[{"ifname":"eno1","addr_info":[{"local":"192.0.2.15"}],"ssid":"fixture secret"}]')),
-              patch.object(main, "succeeds", side_effect=succeeds),
-              patch.object(main, "ufw_rules", return_value=[]), contextlib.redirect_stdout(io.StringIO()) as output):
+              patch.object(main, "succeeds", side_effect=lambda *args, **_: args[0] != "systemctl"),
+              patch.object(main, "healthy", return_value=False) as health,
+              contextlib.redirect_stdout(io.StringIO()) as output):
             self.assertEqual(main.status(settings()), 1)
-        health = next(args for args in commands if args[0] == "curl")
-        self.assertIn("https://192.0.2.10:8111/up", health)
-        self.assertNotIn("-k", health)
+        health.assert_called_once_with("https://192.0.2.10:8111")
         self.assertIn("FAIL Service Desk HTTPS", output.getvalue())
         self.assertIn("IPv4 eno1: 192.0.2.15", output.getvalue())
         self.assertNotIn("fixture secret", output.getvalue())
 
-    def test_status_reports_effective_conntrack_tcp_pickup(self):
-        for guest in (settings(), lan()):
-            for value, label in (("0\n", "OK   Conntrack TCP loose pickup. Off"),
-                                 ("1\n", "FAIL Conntrack TCP loose pickup"),
-                                 (FileNotFoundError(), "FAIL Conntrack TCP loose pickup")):
-                with (self.subTest(platform=guest["TDS_PLATFORM"], value=value),
-                      patch.object(Path, "read_text", side_effect=[value]),
-                      patch.object(main, "routes", return_value=[]),
-                      patch.object(main, "cmd", return_value=result("[]")),
-                      patch.object(main, "succeeds", return_value=False),
-                      patch.object(main, "devices", return_value=[]),
-                      patch.object(main, "ufw_rules", return_value=[]),
-                      contextlib.redirect_stdout(io.StringIO()) as output):
-                    main.status(guest)
-                    self.assertIn(label, output.getvalue())
-
-    def test_logs_allowlist_provision_and_veyon_failure(self):
+    def test_logs_include_current_state_changes_and_exclude_retired_service(self):
         with (patch.object(main, "cmd", return_value=result(
-                "Installing kiosk packages…\nveyon.service: Main process exited, code=exited, status=1/FAILURE\n"
-                "veyon.service: Failed with result 'exit-code'.\nveyon.service: Main process exited, password=fixture\n"
-                "Wi-Fi SSID=fixture\nPrivate key data\n")), contextlib.redirect_stdout(io.StringIO()) as output):
+                f"Installing kiosk packages…\n{browser.CONNECTING}\n{browser.CONNECTED}\n"
+                "veyon.service: Failed with result 'exit-code'.\n"
+                "Wi-Fi SSID=fixture\nPrivate key data\n")) as run, contextlib.redirect_stdout(io.StringIO()) as output):
             main.logs()
         self.assertIn("Installing kiosk packages…", output.getvalue())
-        self.assertIn("veyon.service: Main process exited, code=exited, status=1/FAILURE", output.getvalue())
-        self.assertIn("veyon.service: Failed with result 'exit-code'.", output.getvalue())
+        self.assertIn(browser.CONNECTING, output.getvalue())
+        self.assertIn(browser.CONNECTED, output.getvalue())
+        self.assertNotIn("veyon", output.getvalue())
         self.assertNotIn("fixture", output.getvalue())
         self.assertNotIn("Private key", output.getvalue())
+        self.assertFalse(any("veyon.service" in query.args for query in run.call_args_list))
 
     @unittest.skipUnless(os.name == "posix", "GRUB generator uses Bash")
     def test_grub_reuses_boot_device_kernel_initrd_and_text_flags(self):
@@ -538,39 +516,115 @@ class FrontDoorTests(unittest.TestCase):
             self.assertNotEqual(subprocess.run(["bash", "-c", command], capture_output=True).returncode, 0)
 
 
-class VeyonRetryTests(unittest.TestCase):
-    def test_verified_installer_restages_missing_or_corrupt_package(self):
+class BrowserRecoveryTests(unittest.TestCase):
+    origin = "https://fixture.local:8310"
+    kiosk_url = f"{origin}/kiosk"
+
+    def test_health_checks_exact_origin_path_status_and_ca(self):
+        for reply, expected in ((result("200"), True), (result("204"), False),
+                                (result("302"), False), (result("503"), False),
+                                (result("200", code=60), False), (result("000", code=28), False)):
+            with (self.subTest(reply=reply), patch.object(browser, "cmd", return_value=reply) as curl):
+                self.assertEqual(browser.healthy(self.origin), expected)
+                curl.assert_called_once_with(
+                    "/usr/bin/curl", "--disable", "--silent", "--noproxy", "*",
+                    "--proto", "=https", "--cacert", str(config.CONFIG / "demo-root.crt"),
+                    "--capath", str(config.CONNECTING_PAGE.parent), "--max-time", "3",
+                    "--output", "/dev/null", "--write-out", "%{http_code}",
+                    "https://fixture.local:8310/up", check=False, timeout=4)
+        with patch.object(browser, "cmd", side_effect=subprocess.TimeoutExpired("curl", 4)):
+            self.assertFalse(browser.healthy(self.origin))
+
+    def simulate(self, checks, process_lifetimes):
+        processes = []
+        for intervals in process_lifetimes:
+            process = Mock()
+            process.poll.side_effect = [None] * (intervals + 1) + [0]
+            process.wait.side_effect = [subprocess.TimeoutExpired("chromium", 3)] * intervals + [0]
+            processes.append(process)
+        with (patch.object(browser, "healthy", side_effect=checks) as health,
+              patch.object(browser, "launch", side_effect=processes) as launch,
+              contextlib.redirect_stdout(io.StringIO()) as output):
+            browser.supervise(self.kiosk_url)
+        self.assertTrue(all(probe == call(self.origin) for probe in health.call_args_list))
+        return (launch.call_args_list, [process.terminate.call_count for process in processes],
+                output.getvalue().splitlines())
+
+    def test_healthy_start_and_single_failure_do_not_restart(self):
+        self.assertEqual(self.simulate([True, True, False, True], [3]),
+                         ([call(self.kiosk_url)], [0], [browser.CONNECTED]))
+
+    def test_offline_start_retries_until_two_consecutive_successes(self):
+        self.assertEqual(self.simulate([False, True, False, True, True], [4, 0]),
+                         ([call(config.CONNECTING_PAGE.as_uri()), call(self.kiosk_url)], [1, 0],
+                          [browser.CONNECTING, browser.CONNECTED]))
+
+    def test_post_load_outage_switches_back_and_forth_once(self):
+        self.assertEqual(self.simulate([True, False, False, False, True, True, True], [2, 3, 1]),
+                         ([call(self.kiosk_url), call(config.CONNECTING_PAGE.as_uri()), call(self.kiosk_url)],
+                          [1, 1, 0], [browser.CONNECTED, browser.CONNECTING, browser.CONNECTED]))
+
+
+class RetiredCleanupTests(unittest.TestCase):
+    def test_reprovision_removes_legacy_artifacts_and_inbound_rules(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            payload = root / "tds"
-            payload.mkdir()
-            (payload / "veyon.deb").write_bytes(b"package")
-            digest = hashlib.sha256(b"package").hexdigest()
-            manifest = f"{digest}  veyon.deb\n".encode("ascii")
-            (payload / "manifest.sha256").write_bytes(manifest)
-            (root / "veyon.sha256").write_text(f"{digest}  /unused\n")
-            (root / "cidata.sha256").write_text(hashlib.sha256(manifest).hexdigest())
-            local = root / "veyon.deb"
-            with (patch.multiple(veyon, CONFIG=root, STATE=root),
-                  patch.object(veyon, "mount_seed", side_effect=lambda: contextlib.nullcontext(payload)) as mount):
-                veyon.stage_veyon()
-                local.write_bytes(b"corrupt")
-                veyon.stage_veyon()
-                self.assertEqual(local.read_bytes(), b"package")
-                self.assertEqual(mount.call_count, 2)
-                veyon.stage_veyon()
-                self.assertEqual(mount.call_count, 2)
-                local.unlink()
-                (payload / "veyon.deb").write_bytes(b"altered")
-                with self.assertRaisesRegex(config.KioskError, "Insert the original verified"):
-                    veyon.stage_veyon()
-                self.assertFalse(local.exists())
-                (payload / "manifest.sha256").write_bytes(b"altered")
-                with self.assertRaisesRegex(config.KioskError, "Insert the original verified"):
-                    veyon.stage_veyon()
-                mount.side_effect = FileNotFoundError
-                with self.assertRaisesRegex(config.KioskError, "Insert the original verified"):
-                    veyon.stage_veyon()
+            config_dir = root / "etc/tds-kiosk"
+            state = root / "state"
+            runtime = root / "run"
+            old_helper = root / "libexec/tds_kiosk_veyon.py"
+            retired = [
+                config_dir / "public/servicedesk/key", config_dir / "servicedesk-public.pem",
+                config_dir / "veyon.sha256", config_dir / "cidata.sha256",
+                state / "veyon.deb", state / "veyon-ready", state / "veyon.deb.part",
+                runtime / "veyon-revoke", runtime / "veyon-interface", old_helper,
+                root / "etc/veyon/config", root / "etc/systemd/system/veyon.service",
+                root / "etc/systemd/system/veyon.service.d/tds-ready.conf",
+                root / "etc/systemd/system/multi-user.target.wants/veyon.service",
+                root / "etc/modules-load.d/90-tds-kiosk.conf", root / "etc/sysctl.d/90-tds-kiosk.conf",
+            ]
+            ca = config_dir / "demo-root.crt"
+            for path in [*retired, ca]:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            status = ("Status: active\n"
+                      "[ 1] 11100/tcp on eno1 ALLOW IN 192.0.2.15 # TDS Veyon Master\n"
+                      "[ 2] 5353/udp on eno1 ALLOW IN 192.0.2.0/24 # TDS mDNS local\n"
+                      "[ 3] 11100 (v6) ALLOW IN Anywhere (v6)\n"
+                      "[ 4] 11100/tcp ALLOW OUT Anywhere (out)\n")
+            with (patch.multiple(main, CONFIG=config_dir, STATE=state, RUN=runtime,
+                                 __file__=str(old_helper.with_name("tds_kiosk_main.py"))),
+                  patch.object(main.shutil, "which", return_value="/usr/sbin/ufw"),
+                  patch.object(Path, "exists", autospec=True) as exists,
+                  patch.object(main, "cmd", side_effect=[
+                      result("masked"), result(), result(status), result(), result(),
+                      result("installed"), result(), result("config-files"), result(), result(), result(),
+                  ]) as run):
+                real_exists = os.path.exists
+                exists.side_effect = lambda path: (
+                    str(path) == "/proc/sys/net/netfilter/nf_conntrack_tcp_loose" or real_exists(path))
+                main.cleanup_retired()
+            self.assertTrue(all(not path.exists() for path in retired))
+            self.assertTrue(ca.exists())
+            invoked = [item.args for item in run.call_args_list]
+            self.assertEqual([args for args in invoked if args[:3] == ("ufw", "--force", "delete")],
+                             [("ufw", "--force", "delete", "3"), ("ufw", "--force", "delete", "1")])
+            self.assertIn(("systemctl", "stop", "veyon.service"), invoked)
+            self.assertIn(("dpkg", "--purge", "veyon"), invoked)
+            self.assertIn(("dpkg", "--purge", "conntrack"), invoked)
+            self.assertIn(("sysctl", "--quiet", "--write", "net.netfilter.nf_conntrack_tcp_loose=1"), invoked)
+            self.assertEqual(invoked[-1], ("systemctl", "daemon-reload"))
+
+    def test_fresh_guest_has_no_retired_package_or_service_actions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (patch.multiple(main, CONFIG=root / "config", STATE=root / "state", RUN=root / "run"),
+                  patch.object(main.shutil, "which", return_value=None),
+                  patch.object(main, "cmd", side_effect=[result("not-found", code=1),
+                                                         result(code=1), result("not-installed")]) as run):
+                main.cleanup_retired()
+            self.assertEqual([item.args[:2] for item in run.call_args_list],
+                             [("systemctl", "show"), ("dpkg-query", "-W"), ("dpkg-query", "-W")])
 
 
 class WifiAndSnapTests(unittest.TestCase):
