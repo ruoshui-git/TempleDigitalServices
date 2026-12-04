@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, watch, type Ref } from 'vue';
 export function useKioskWakeLock(paired: Ref<boolean>) {
     let sentinel: WakeLockSentinel | undefined;
     let pending = false;
+    let resync = false;
     let active = false;
 
     const wanted = () => active && paired.value && !document.hidden;
@@ -18,8 +19,11 @@ export function useKioskWakeLock(paired: Ref<boolean>) {
             release();
             return;
         }
-        if (pending || (sentinel && !sentinel.released) || !navigator.wakeLock)
+        if (pending) {
+            resync = true;
             return;
+        }
+        if ((sentinel && !sentinel.released) || !navigator.wakeLock) return;
 
         pending = true;
         try {
@@ -30,6 +34,10 @@ export function useKioskWakeLock(paired: Ref<boolean>) {
             // Wake lock is optional and the browser may deny it.
         } finally {
             pending = false;
+            if (resync) {
+                resync = false;
+                void sync();
+            }
         }
     }
 

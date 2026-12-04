@@ -3,12 +3,9 @@ import { Head, Link } from '@inertiajs/vue3';
 import { QrcodeSvg } from 'qrcode.vue';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
+import type { DeviceSetupPage } from '../../../../../docs/project/contracts/contracts';
 
-const props = defineProps<{
-    kiosk_url: string;
-    setup_url: string | null;
-    ca_sha256: string | null;
-}>();
+const props = defineProps<DeviceSetupPage>();
 const { t } = useI18n();
 const fingerprint = computed(() => props.ca_sha256?.match(/.{2}/g)?.join(' '));
 </script>

@@ -27,10 +27,18 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__ . '/../routes/console.php',
         then: static function (): void {
             Route::get('/up', static fn() => response()->json(['status' => 'ok']));
-            Route::get('/manifest.webmanifest', static fn(): BinaryFileResponse => response()->file(
-                resource_path('kiosk/manifest.webmanifest'),
-                ['Content-Type' => 'application/manifest+json'],
-            ));
+            foreach ([
+                'manifest.webmanifest' => 'application/manifest+json',
+                'kiosk-sw.js' => 'text/javascript; charset=UTF-8',
+                'kiosk-offline.html' => 'text/html; charset=UTF-8',
+                'kiosk-icons/kiosk-192.png' => 'image/png',
+                'kiosk-icons/kiosk-512.png' => 'image/png',
+                'kiosk-icons/kiosk-maskable-512.png' => 'image/png',
+            ] as $path => $type) {
+                Route::get($path, static fn(): BinaryFileResponse => response()->file(resource_path("kiosk/{$path}"), [
+                    'Content-Type' => $type,
+                ]));
+            }
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {

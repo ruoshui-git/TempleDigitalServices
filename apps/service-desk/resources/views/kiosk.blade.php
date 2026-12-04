@@ -8,7 +8,7 @@
         <meta name="theme-color" content="#77481C">
         <meta name="apple-mobile-web-app-capable" content="yes">
         <meta name="apple-mobile-web-app-status-bar-style" content="default">
-        <meta name="apple-mobile-web-app-title" content="服务台">
+        <meta name="apple-mobile-web-app-title" content="{{ __('desk.product_name') }}">
         <link rel="manifest" href="/manifest.webmanifest">
         <link rel="apple-touch-icon" href="/kiosk-icons/kiosk-192.png">
         <title>{{ __('desk.kiosk') }}</title>

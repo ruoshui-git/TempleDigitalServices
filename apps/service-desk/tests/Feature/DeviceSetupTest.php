@@ -76,6 +76,7 @@ test('an active kiosk credential cannot access device setup', function (): void 
     [, $token] = Devices::pair(Devices::issue($station)['code']);
 
     $this
+        ->withCredentials()
         ->withCookie(Devices::COOKIE, $token)
         ->getJson('https://desk.example.test/kiosk/state')
         ->assertOk();
@@ -95,12 +96,53 @@ test('the kiosk shell scopes the manifest and worker to the same origin', functi
         ->not->toContain("worker-src 'self' blob:");
 });
 
-test('the public manifest is served without starting a session', function (): void {
-    $response = $this
-        ->get('https://desk.example.test/manifest.webmanifest')
+test('kiosk web app files are public and served without cookies', function (string $path, string $type): void {
+    $this
+        ->get('http://desk.example.test/' . $path)
         ->assertOk()
-        ->assertHeader('Content-Type', 'application/manifest+json')
+        ->assertHeader('Content-Type', $type)
         ->assertHeaderMissing('Set-Cookie');
+})->with([
+    ['manifest.webmanifest',               'application/manifest+json'],
+    ['kiosk-sw.js',                        'text/javascript; charset=UTF-8'],
+    ['kiosk-offline.html',                 'text/html; charset=UTF-8'],
+    ['kiosk-icons/kiosk-192.png',          'image/png'],
+    ['kiosk-icons/kiosk-512.png',          'image/png'],
+    ['kiosk-icons/kiosk-maskable-512.png', 'image/png'],
+]);
 
-    expect($response->baseResponse->getFile()->getContent())->toContain('"start_url": "/kiosk"');
+test('only known kiosk icons are served', function (): void {
+    $this->get('https://desk.example.test/kiosk-icons/missing.png')->assertNotFound();
+});
+
+test('the offline page policy allows its fixed inline script and styles', function (): void {
+    $response = $this->get('https://desk.example.test/kiosk-offline.html')->assertOk();
+    $html = $response->baseResponse->getFile()->getContent();
+    $policy = $response->headers->get('Content-Security-Policy');
+    foreach (['script', 'style'] as $tag) {
+        expect(preg_match("~<{$tag}>(.*?)</{$tag}>~s", $html, $matches))->toBe(1);
+        $hash = base64_encode(hash('sha256', $matches[1], true));
+        expect($policy)->toContain("{$tag}-src 'sha256-{$hash}'");
+    }
+    expect($policy)->toContain("connect-src 'self'")->not->toContain("'unsafe-inline'");
+});
+
+test('the manifest points to the kiosk and its three public icons', function (): void {
+    $response = $this->get('https://desk.example.test/manifest.webmanifest')->assertOk();
+
+    $manifest = json_decode($response->baseResponse->getFile()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+    expect($manifest)->toMatchArray([
+        'name' => '服务台',
+        'short_name' => '服务台',
+        'lang' => 'zh-CN',
+        'start_url' => '/kiosk',
+        'scope' => '/kiosk',
+        'display' => 'standalone',
+    ]);
+    expect(array_column($manifest['icons'], 'src'))->toBe([
+        '/kiosk-icons/kiosk-192.png',
+        '/kiosk-icons/kiosk-512.png',
+        '/kiosk-icons/kiosk-maskable-512.png',
+    ]);
+    expect($manifest['icons'][2]['purpose'])->toBe('maskable');
 });
