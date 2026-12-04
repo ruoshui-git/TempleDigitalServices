@@ -100,6 +100,22 @@ function Test-BackupEncryption([string]$Backup) {
         $contents.Count -eq 2 -and $contents[0].ConfidentialityMode -eq 'None' -and
         @($contents[0].GetBags())[0] -is [Security.Cryptography.Pkcs.Pkcs12ShroudedKeyBag] -and
         $contents[1].ConfidentialityMode -eq 'Password') 'The PKCS#12 has a password MAC, shrouded key and encrypted certificate safe'
+    if ($WithWslOpenSsl) {
+        $linuxPath = (wsl.exe --exec wslpath -u $Backup).Trim()
+        if ($LASTEXITCODE) { throw 'Could not map the backup fixture into WSL.' }
+        $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($password)
+        try {
+            # PowerShell feeds native stdin with CRLF. Strip the CR before OpenSSL reads the password.
+            $details = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) |
+                wsl.exe --exec sh -c 'tr -d "\r" | openssl pkcs12 -in "$1" -noout -info -passin stdin' verify $linuxPath 2>&1
+            $algorithm = 'PBES2, PBKDF2, AES-256-CBC, Iteration \d+, PRF hmacWithSHA256'
+            if ($LASTEXITCODE -ne 0) { throw ($details -join "`n") }
+            Assert-True ($LASTEXITCODE -eq 0 -and
+                @($details -match "^Shrouded Keybag: $algorithm$").Count -eq 1 -and
+                @($details -match "^PKCS7 Encrypted data: $algorithm$").Count -eq 1) `
+                'WSL OpenSSL confirms AES-256 and PBKDF2-HMAC-SHA256 for the key and certificate'
+        } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }
+    }
 }
 
 function Test-WindowsInstall($Ca, [string]$Backup) {
@@ -117,6 +133,7 @@ function Test-WindowsInstall($Ca, [string]$Backup) {
             $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new(
                 $true, $false, 0, $true))
             $old = $request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1), [DateTimeOffset]::UtcNow.AddDays(1))
+            $unrelated = $request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1), [DateTimeOffset]::UtcNow.AddDays(1))
         } finally { $key.Dispose() }
         try {
             Write-TdsAtomicText $paths.CA $old.ExportCertificatePem()
@@ -124,27 +141,35 @@ function Test-WindowsInstall($Ca, [string]$Backup) {
             $vhd = Join-Path $root 'm10/usb/fixture.vhdx'
             $usb = { & $usbBuilder -DataRoot $root -VhdPath $vhd -HostName fixture-host -Confirm:$false }
             Assert-Denied $usb 'requires a site CA.*New-SiteCA.ps1.*Install-Runtime.ps1' 'USB creation rejects the per-host CA before staging media'
+            $previewRoot = Join-Path $root 'preview'
+            & $installer -DataRoot $previewRoot -SiteCA $Backup -WhatIf
+            Assert-True (!(Get-TdsItem $previewRoot)) 'Install-Runtime WhatIf skips prompting, installing and trusting the site CA'
+            Assert-Denied { & $installer -DataRoot $root -ReplaceSiteCA -WhatIf } 'requires -SiteCA' 'Install-Runtime rejects replacement without a site backup'
             $intermediate = Join-Path $authorityDir 'intermediate.crt'
             $cached = Join-Path $paths.Caddy 'certificates/local/old.crt'
             Write-TdsAtomicText $intermediate 'fixture old intermediate'
             Write-TdsAtomicText $cached 'fixture cached leaf'
 
             $store = [pscustomobject]@{
-                Certificates = [Security.Cryptography.X509Certificates.X509Certificate2Collection]::new()
+                Entries = [Security.Cryptography.X509Certificates.X509Certificate2Collection]::new()
                 Added = 0
                 Removed = 0
                 FailAdd = $false
             }
-            $null = $store.Certificates.Add($old)
-            $null = $store.Certificates.Add($replacement)
+            $null = $store.Entries.Add($old)
+            $null = $store.Entries.Add($unrelated)
+            $null = $store.Entries.Add($replacement)
+            $store | Add-Member ScriptProperty Certificates {
+                foreach ($entry in $this.Entries) { [Security.Cryptography.X509Certificates.X509Certificate2]::new($entry.RawData) }
+            }
             $store | Add-Member ScriptMethod Add {
                 param($Cert)
                 if ($this.FailAdd) { throw 'Fixture trust store failure.' }
                 if ($Cert.HasPrivateKey) { throw 'Only the public certificate may enter the trust store.' }
-                $null = $this.Certificates.Add([Security.Cryptography.X509Certificates.X509Certificate2]::new($Cert.RawData))
+                $null = $this.Entries.Add([Security.Cryptography.X509Certificates.X509Certificate2]::new($Cert.RawData))
                 $this.Added++
             }
-            $store | Add-Member ScriptMethod Remove { param($Cert) $this.Certificates.Remove($Cert); $this.Removed++ }
+            $store | Add-Member ScriptMethod Remove { param($Cert) $this.Entries.Remove($Cert); $this.Removed++ }
             $store | Add-Member ScriptMethod Dispose {}
             $stages = & $module {
                 param($installer, $backup, $replaceBackup, $root, $secure, $store, $paths, $intermediate, $cached)
@@ -194,9 +219,11 @@ function Test-WindowsInstall($Ca, [string]$Backup) {
             Assert-True ($stages[7] -eq 1 -and $stages[8]) 'Install-Runtime re-import of the same CA preserves files and does not call store Add again'
             Assert-True ($stages[9] -match 'different site CA.*-ReplaceSiteCA' -and $stages[10]) 'Install-Runtime guards a different site CA and preserves the root on an ordinary install'
             Assert-True ($stages[11] -ceq $replacement.Thumbprint -and $store.Removed -eq 1 -and
-                $store.Certificates.Contains($Ca) -and $store.Certificates.Contains($replacement)) 'Explicit site replacement preserves existing site trust'
+                $store.Entries.Contains($Ca) -and $store.Entries.Contains($replacement) -and
+                $store.Entries.Contains($unrelated) -and !$store.Entries.Contains($old)) `
+                'Explicit site replacement preserves site trust and unrelated per-host trust with the same subject'
             Assert-True (!(Get-TdsItem $intermediate) -and !(Get-TdsItem $cached)) 'Import invalidates the previous intermediate and its cached leaves'
-        } finally { $old.Dispose() }
+        } finally { $old.Dispose(); $unrelated.Dispose() }
     } finally { $replacement.Dispose() }
 }
 

@@ -44,7 +44,7 @@ function Test-TdsSiteCA($Certificate) {
     } catch [System.Formats.Asn1.AsnContentException] { $false }
 }
 
-function Assert-TdsSiteCA($Certificate) {
+function Assert-TdsSiteCA($Certificate, [switch]$RequireCurrent) {
     $basic = $Certificate.Extensions['2.5.29.19']
     $usage = $Certificate.Extensions['2.5.29.15']
     $key = [Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPublicKey($Certificate)
@@ -57,7 +57,8 @@ function Assert-TdsSiteCA($Certificate) {
         }
         Assert-TdsSelfSignedCA $Certificate
         $now = [DateTime]::UtcNow
-        if ($Certificate.NotBefore.ToUniversalTime() -gt $now -or $Certificate.NotAfter.ToUniversalTime() -le $now) {
+        if ($RequireCurrent -and ($Certificate.NotBefore.ToUniversalTime() -gt $now -or
+            $Certificate.NotAfter.ToUniversalTime() -le $now)) {
             throw 'The TDS Site CA is not currently valid.'
         }
     } finally { if ($key) { $key.Dispose() } }
@@ -75,7 +76,8 @@ function New-TdsSiteCertificate {
         $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509KeyUsageExtension]::new(
             'KeyCertSign, CrlSign', $true))
         $request.CertificateExtensions.Add((Get-TdsSiteNameConstraints))
-        $request.CreateSelfSigned($date.AddMinutes(-5), $date.AddYears(10))
+        $start = $date.AddMinutes(-5)
+        $request.CreateSelfSigned($start, $start.AddYears(10))
     } finally { $key.Dispose() }
 }
 
@@ -138,7 +140,7 @@ function Read-TdsSiteBackup([string]$Path, [securestring]$Password) {
         throw 'Could not open the site CA backup. Check the password and PKCS#12 file.'
     }
     try {
-        Assert-TdsSiteCA $certificate
+        Assert-TdsSiteCA $certificate -RequireCurrent
         if (!$certificate.HasPrivateKey) { throw 'The site CA backup must contain its private key.' }
         $certificate
     } catch {
@@ -168,19 +170,25 @@ function Set-TdsImportedSiteTrust($Paths, $Certificate, $Previous) {
     $added = $false
     $removed = $false
     try {
-        if (!$store.Certificates.Contains($Certificate)) {
+        $trustedThumbprints = @($store.Certificates | ForEach-Object {
+            try { $_.Thumbprint } finally { $_.Dispose() }
+        })
+        if ($Certificate.Thumbprint -cnotin $trustedThumbprints) {
             $store.Add($Certificate)
             $added = $true
             $thumbprints += $Certificate.Thumbprint
         }
         if ($Previous -and !(Test-TdsSiteCA $Previous)) {
-            if ($store.Certificates.Contains($Previous)) {
+            if ($Previous.Thumbprint -cin $trustedThumbprints) {
                 $store.Remove($Previous)
                 $removed = $true
             }
             $thumbprints = @($thumbprints | Where-Object { $_ -cne $Previous.Thumbprint })
         }
-        Write-TdsAtomicText $state (@{ root_id = $Paths.RootId; thumbprints = $thumbprints } | ConvertTo-Json -Compress)
+        Write-TdsAtomicText $state (@{
+            root_id = $Paths.RootId
+            thumbprints = @($thumbprints | Sort-Object -Unique)
+        } | ConvertTo-Json -Compress)
     } catch {
         if ($removed) { $store.Add($Previous) }
         if ($added) { $store.Remove($Certificate) }
@@ -191,7 +199,7 @@ function Set-TdsImportedSiteTrust($Paths, $Certificate, $Previous) {
 function Install-TdsSiteCA($Paths, $Certificate, [switch]$ReplaceSiteCA) {
     Assert-TdsOutsideCheckout $Paths.Caddy
     Assert-TdsPrivateTree $Paths.Caddy
-    Assert-TdsSiteCA $Certificate
+    Assert-TdsSiteCA $Certificate -RequireCurrent
     $previous = if (Get-TdsItem $Paths.CA) { Get-TdsLocalCA $Paths.CA }
     try {
         if ($previous -and $previous.Thumbprint -ceq $Certificate.Thumbprint) {
@@ -247,7 +255,7 @@ function Get-TdsDeviceSetupHost($Network, [string]$Link, [string]$HostName) {
 }
 
 function Write-TdsDeviceSetup($Paths, $Certificate, [string]$KioskUrl) {
-    Assert-TdsSiteCA $Certificate
+    Assert-TdsSiteCA $Certificate -RequireCurrent
     Assert-TdsPrivateAcl $Paths.Run
     $root = Join-Path $Paths.Run 'device-setup'
     Assert-TdsNoReparsePoints $root

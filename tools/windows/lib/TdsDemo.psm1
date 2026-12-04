@@ -830,7 +830,8 @@ function New-TdsServiceDeskCertificate($Paths, [string[]]$Addresses, [string]$Ho
     $issuer = $null
     try {
         if ($IncludeCable) { $Addresses += $script:TdsCableAddress }
-        if (Test-TdsSiteCA $authority) { Assert-TdsSiteSANs $Addresses $HostName }
+        $siteCA = Test-TdsSiteCA $authority
+        if ($siteCA) { Assert-TdsSiteSANs $Addresses $HostName }
         $issuer = [Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPemFile($Paths.CA, $authorityKey)
         $key = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
         # OpenSSL treats a dotted common name as DNS when the leaf has IP SANs only.
@@ -850,9 +851,10 @@ function New-TdsServiceDeskCertificate($Paths, [string[]]$Addresses, [string]$Ho
         $now = [DateTimeOffset]::UtcNow
         $expiry = [DateTimeOffset]$issuer.NotAfter.ToUniversalTime()
         if ($expiry -le $now) { throw 'The demo Caddy CA has expired. Renew it before starting Service Desk.' }
-        if ($expiry -gt $now.AddDays(7)) { $expiry = $now.AddDays(7) }
         $start = [DateTimeOffset]$issuer.NotBefore.ToUniversalTime()
         if ($start -lt $now.AddMinutes(-5)) { $start = $now.AddMinutes(-5) }
+        $limit = if ($siteCA) { $start.AddDays(7) } else { $now.AddDays(7) }
+        if ($expiry -gt $limit) { $expiry = $limit }
         $leaf = $request.Create($issuer, $start, $expiry, [Security.Cryptography.RandomNumberGenerator]::GetBytes(16))
         try {
             $certificate = Join-Path $Paths.Run 'service-desk.crt'

@@ -22,7 +22,9 @@
 		header /device-setup/site-ca.crt Content-Type application/x-x509-ca-cert
 		header /device-setup/site-ca.mobileconfig Content-Type application/x-apple-aspen-config
 		uri strip_prefix /device-setup
-		file_server
+		file_server {
+			index index.html
+		}
 	}
 }
 
