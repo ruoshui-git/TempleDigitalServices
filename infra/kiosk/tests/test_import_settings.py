@@ -44,6 +44,8 @@ class ImportSettings(unittest.TestCase):
         self.root = Path(temporary.name)
         self.run_dir = self.root / "run"
         self.run_dir.mkdir()
+        self.state_dir = self.root / "state"
+        self.state_dir.mkdir()
         self.mountpoint = self.run_dir / "cidata-fixture"
         self.mountpoint.mkdir()
         self.anchor = self.root / "tds-demo-root.crt"
@@ -60,7 +62,7 @@ class ImportSettings(unittest.TestCase):
         self.hosts = self.guest_config.parent / "hosts"
         self.hosts.write_text("127.0.0.1 localhost\n")
         self.page = self.root / "snap/common/tds-recovery/connecting.html"
-        self.enterContext(patch.multiple(main, RUN=self.run_dir, CONFIG=self.guest_config,
+        self.enterContext(patch.multiple(main, RUN=self.run_dir, STATE=self.state_dir, CONFIG=self.guest_config,
                                          SETTINGS=self.settings_file, PIN=self.pin, TRUST_ANCHOR=self.anchor))
         self.enterContext(patch.multiple(config, ETC=self.guest_config.parent, CONFIG=self.guest_config,
                                          CONNECTING_PAGE=self.page, TRUST_ANCHOR=self.anchor))
@@ -273,6 +275,7 @@ class ImportSettings(unittest.TestCase):
             self.assertEqual(main.run(["import-settings"]), 0)
         restart.assert_called_once()
         self.assertEqual([c.args[0] for c in nss.call_args_list], ["snapshot", "trust"])
+        self.assertFalse(list(self.state_dir.iterdir()))
         self.assertEqual(self.anchor.read_text(), self.new_ca)
         self.assertEqual(self.probe.read_text(), self.new_ca)
         self.assertFalse(self.pin.exists())
@@ -357,7 +360,55 @@ class ImportSettings(unittest.TestCase):
                 self.assertEqual(nss_contents[0], self.old_ca)
                 self.assertEqual(system_trust[0], self.old_ca)
                 self.assertFalse(main.issue_path().exists())
+                self.assertFalse(list(self.state_dir.iterdir()))
                 self.assertIn("Settings import failed.", runner.call_args.args[-1])
+
+    def test_failed_nss_rollback_keeps_all_recovery_files_and_reports_the_path(self):
+        original_paths = (self.anchor, self.probe, self.settings_file, self.pin,
+                          *config.rendered_paths(), main.issue_path())
+        original = {str(path): (path.read_bytes(), stat.S_IMODE(path.stat().st_mode)) if path.exists() else None
+                    for path in original_paths}
+        diagnostic = "private fixture diagnostic"
+
+        def nss(action, backup):
+            self.assertEqual(stat.S_IMODE(backup.parent.stat().st_mode), 0o700)
+            self.assertEqual(backup.parent.stat().st_uid, os.getuid())
+            if action == "snapshot":
+                (backup / "0").mkdir()
+                (backup / "0/cert9.db").write_bytes(b"original NSS fixture")
+            if action == "restore":
+                raise OSError(diagnostic)
+
+        stderr = io.StringIO()
+        with (contextlib.redirect_stderr(stderr),
+              patch.object(main.os, "geteuid", return_value=0),
+              patch.object(main.sys, "argv", ["tds-kiosk", "import-settings"]),
+              patch.object(main, "read_import_payload", return_value=self.public),
+              patch.object(main.sys.stdin, "isatty", return_value=True),
+              patch("builtins.input", return_value="y"),
+              patch.object(main.os, "chown"),
+              patch.object(main.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=1000, pw_gid=1000)),
+              patch.object(main, "cmd") as runner, patch.object(main, "stop_browser"),
+              patch.object(main, "restart_browser", side_effect=[OSError(diagnostic), None]) as restart,
+              patch.object(main, "nss", side_effect=nss) as nss_mock,
+              patch.object(main, "local_prefixes", return_value=[]),
+              patch.object(main, "resolve", return_value=("", ""))):
+            self.assertEqual(main.main(), 1)
+
+        self.assertEqual(restart.call_count, 2)
+        self.assertEqual([c.args[0] for c in nss_mock.call_args_list], ["snapshot", "trust", "restore"])
+        backup, = self.state_dir.iterdir()
+        self.assertIn(str(backup), stderr.getvalue())
+        self.assertNotIn(diagnostic, stderr.getvalue())
+        self.assertEqual((backup / "nss/0/cert9.db").read_bytes(), b"original NSS fixture")
+        files = json.loads((backup / "files.json").read_text())
+        self.assertEqual(files.keys(), original.keys())
+        for path, snapshot in files.items():
+            saved = backup / snapshot if snapshot is not None else None
+            restored = (saved.read_bytes(), stat.S_IMODE(saved.stat().st_mode)) if saved is not None else None
+            self.assertEqual(restored, original[path])
+        self.assertRegex(runner.call_args.args[-1], main.IMPORT_EVENT)
+        self.assertNotIn(str(backup), runner.call_args.args[-1])
 
     def test_import_can_replace_missing_or_invalid_current_root(self):
         for old_pem in (None, "invalid"):
@@ -468,6 +519,32 @@ class ImportSettings(unittest.TestCase):
             config.nss_action(["restore", str(backup)])
         self.assertEqual([(db / "cert9.db").read_bytes() for db in dbs[:3]], [b"original NSS fixture"] * 3)
         self.assertFalse(any(db.exists() for db in dbs[3:]))
+
+    def test_nss_staging_failure_leaves_active_databases_and_snapshots_intact(self):
+        backup = self.root / "nss"
+        databases = [self.root / "home" / str(i) for i in range(2)]
+        for i, db in enumerate(databases):
+            saved = backup / str(i)
+            saved.mkdir(parents=True)
+            (saved / "cert9.db").write_bytes(b"original NSS fixture")
+            db.mkdir(parents=True)
+            (db / "cert9.db").write_bytes(b"active NSS fixture")
+
+        copytree = config.shutil.copytree
+
+        def stage(source, target, **kwargs):
+            if source == backup / "1":
+                raise OSError("fixture staging failure")
+            return copytree(source, target, **kwargs)
+
+        with (patch.object(config.shutil, "copytree", side_effect=stage),
+              self.assertRaisesRegex(OSError, "fixture staging failure")):
+            config.restore_nss_databases(databases, backup)
+
+        self.assertEqual(list(sorted(databases[0].parent.iterdir())), databases)
+        for i, db in enumerate(databases):
+            self.assertEqual((db / "cert9.db").read_bytes(), b"active NSS fixture")
+            self.assertEqual((backup / str(i) / "cert9.db").read_bytes(), b"original NSS fixture")
 
     def test_nss_startup_skips_matching_roots_with_correct_trust(self):
         home = self.root / "home"
