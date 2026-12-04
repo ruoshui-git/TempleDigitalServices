@@ -292,15 +292,21 @@ class NetworkTests(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(network.socket, "SO_BINDTODEVICE"), "Cable probes require Linux")
     def test_tls_probe_binds_socket_to_cable_and_requires_trusted_tls(self):
-        with (patch.object(network.socket, "socket") as socket,
+        address = ("192.0.2.20", 443)
+        with (patch.object(network.socket, "getaddrinfo", return_value=[
+                (network.socket.AF_INET, network.socket.SOCK_STREAM, 6, "", address)
+              ]) as resolve,
+              patch.object(network.socket, "socket") as socket,
               patch.object(network.ssl, "create_default_context") as context):
             transport = socket.return_value.__enter__.return_value
             self.assertTrue(network.probe_cable("eno1"))
+            resolve.assert_called_once_with("archive.ubuntu.com", 443, network.socket.AF_INET,
+                                            network.socket.SOCK_STREAM)
             transport.setsockopt.assert_called_once_with(network.socket.SOL_SOCKET,
                                                          network.socket.SO_BINDTODEVICE, b"eno1\0")
-            transport.connect.assert_called_once_with(("1.1.1.1", 443))
+            transport.connect.assert_called_once_with(address)
             wrap = context.return_value.wrap_socket
-            wrap.assert_called_once_with(transport, server_hostname="1.1.1.1")
+            wrap.assert_called_once_with(transport, server_hostname="archive.ubuntu.com")
             wrap.side_effect = network.ssl.SSLCertVerificationError()
             self.assertFalse(network.probe_cable("eno1"))
 

@@ -210,15 +210,16 @@ def update_watchdog(count, fallback, success, wifi):
 
 
 def probe_cable(dev):
-    # A trusted TLS connection to a public IPv4 requires no DNS and works
-    # before any post-picker packages are installed.
-    address = "1.1.1.1"
+    # DNS can use the working default route. The TLS connection itself must
+    # cross the cable, including while the cable's main default is removed.
+    host = "archive.ubuntu.com"
     try:
+        address = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)[0][4]
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as transport:
             transport.settimeout(4)
             transport.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, dev.encode() + b"\0")
-            transport.connect((address, 443))
-            with ssl.create_default_context().wrap_socket(transport, server_hostname=address):
+            transport.connect(address)
+            with ssl.create_default_context().wrap_socket(transport, server_hostname=host):
                 return True
     except OSError:
         return False

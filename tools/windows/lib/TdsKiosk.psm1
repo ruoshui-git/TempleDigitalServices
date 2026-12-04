@@ -226,7 +226,7 @@ function New-TdsKioskUserData {
         runcmd = @(
             @('systemctl', 'daemon-reload'),
             @('systemctl', 'enable', 'tds-kiosk-provision.service'),
-            @('systemctl', 'start', 'tds-kiosk-provision.service')
+            @('systemctl', 'start', '--no-block', 'tds-kiosk-provision.service')
         )
     }
     "#cloud-config`n" + ($config | ConvertTo-Json -Depth 10) + "`n"
