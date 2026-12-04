@@ -68,41 +68,13 @@ def on_virtual_terminal():
             and any(re.fullmatch(r"TTY=tty[1-9][0-9]*", prop) for prop in properties))
 
 
-@contextmanager
-def pause_systemd_console():
-    # PID 1 writes status directly to /dev/console, including notices that
-    # bypass its runtime ShowStatus override. Preserve its policy by diverting
-    # those writes. A nonblocking sink avoids stalling PID 1 if its buffer fills.
-    with CONSOLE.open("rb+", buffering=0) as console:
-        master, sink = pty.openpty()
-        redirected = False
-        try:
-            os.set_blocking(sink, False)
-            mask = signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPT_SIGNALS)
-            try:
-                fcntl.ioctl(sink, termios.TIOCCONS)
-                redirected = True
-            finally:
-                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
-            yield
-        finally:
-            mask = signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPT_SIGNALS)
-            try:
-                if redirected:
-                    fcntl.ioctl(console, termios.TIOCCONS)
-            finally:
-                os.close(master)
-                os.close(sink)
-                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
-
-
-@contextmanager
-def quiet_console():
+def quiet_console(screen, *args):
     if not on_virtual_terminal():
-        yield
-        return
-    # Only the first signal interrupts the screen. Later signals, and any that
-    # arrive once cleanup starts, wait until both console settings are restored.
+        return screen(*args)
+    # Signals stay blocked except while the screen runs, so setup and both
+    # restores finish. Only the first signal interrupts the screen; later ones
+    # are deferred and raised once both console settings are restored. The
+    # screen runs in this frame, so no context-manager handoff can intervene.
     state = {"armed": True, "deferred": False}
 
     def interrupt(_signum, _frame):
@@ -111,33 +83,53 @@ def quiet_console():
             raise KeyboardInterrupt
         state["deferred"] = True
 
-    # The console redirect is exclusive. Hold it until printk has been restored.
-    # A signal raised while disarming also disarms, so each restore still runs.
-    # A deferred signal takes precedence over a screen failure (exit 130).
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPT_SIGNALS)
+    handlers = {}
     try:
-        with interrupt_signals(interrupt), pause_systemd_console():
-            try:
-                fields = PRINTK.read_text(encoding="ascii").split()
-                if not fields:
-                    raise KioskError("Could not read the kernel console level.")
-                level = int(fields[0])
+        try:
+            for sig in INTERRUPT_SIGNALS:
+                handlers[sig] = signal.signal(sig, interrupt)
+            fields = PRINTK.read_text(encoding="ascii").split()
+            if not fields:
+                raise KioskError("Could not read the kernel console level.")
+            level = int(fields[0])
+            # PID 1 writes status directly to /dev/console, including notices that
+            # bypass its runtime ShowStatus override. Preserve its policy by diverting
+            # those writes. A nonblocking sink avoids stalling PID 1 if its buffer fills.
+            with CONSOLE.open("rb+", buffering=0) as console:
+                master, sink = pty.openpty()
                 try:
-                    # printk prints priorities strictly below the threshold (error is 3).
-                    if level > 4:
-                        PRINTK.write_text("4\n", encoding="ascii")
-                    yield
-                finally:
+                    os.set_blocking(sink, False)
+                    fcntl.ioctl(sink, termios.TIOCCONS)
                     try:
-                        state["armed"] = False
-                    finally:
+                        # printk prints priorities strictly below the threshold (error is 3).
                         if level > 4:
-                            PRINTK.write_text(f"{level}\n", encoding="ascii")
+                            PRINTK.write_text("4\n", encoding="ascii")
+                        try:
+                            try:
+                                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+                                return screen(*args)
+                            finally:
+                                try:
+                                    state["armed"] = False
+                                finally:
+                                    signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPT_SIGNALS)
+                        finally:
+                            if level > 4:
+                                PRINTK.write_text(f"{level}\n", encoding="ascii")
+                    finally:
+                        fcntl.ioctl(console, termios.TIOCCONS)
+                finally:
+                    os.close(master)
+                    os.close(sink)
+        finally:
+            # Pending signals reach the disarmed handler before the old ones return.
+            state["armed"] = False
+            try:
+                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
             finally:
-                state["armed"] = False
-    except GeneratorExit:
-        # Closed after an interrupt at the caller's exit: that interrupt already ends the run.
-        state["deferred"] = False
-        raise
+                for sig, handler in handlers.items():
+                    signal.signal(sig, handler)
     finally:
         if state["deferred"]:
             raise KeyboardInterrupt
@@ -820,8 +812,7 @@ def maintenance():
 
 def run(argv):
     if not argv:
-        with quiet_console():
-            return maintenance()
+        return quiet_console(maintenance)
     action, *args = argv
     if action == "_read-cidata" and len(args) == 1:
         try:
@@ -857,12 +848,10 @@ def run(argv):
     if action == "firstboot" and not args:
         settings = read_settings(SETTINGS, before_firstboot=not CHOICE.exists())
         if settings["TDS_PLATFORM"] == "hardware" and not CHOICE.exists():
-            with quiet_console():
-                firstboot(settings)
+            quiet_console(firstboot, settings)
         return 0
     if action == "wifi" and not args:
-        with quiet_console():
-            connect_wifi()
+        quiet_console(connect_wifi)
         return 0
     if action == "status" and not args:
         return status(read_settings(SETTINGS))

@@ -98,21 +98,34 @@ class QuietConsoleTests(unittest.TestCase):
 
     def test_preserves_stricter_console_threshold(self):
         self.printk.write_text("3\n")
-        with main.quiet_console():
+
+        def screen():
             self.assertEqual(self.printk.read_text(), "3\n")
             self.assertTrue(self.redirected)
+            return "fixture result"
+
+        self.assertEqual(main.quiet_console(screen), "fixture result")
         self.assertEqual(self.printk.read_text(), "3\n")
         self.assertFalse(self.redirected)
 
     def test_restores_on_failure_interrupt_and_sigterm(self):
-        for action in (lambda: signal.raise_signal(signal.SIGINT), lambda: signal.raise_signal(signal.SIGTERM)):
-            self.ioctl.reset_mock()
-            with self.assertRaises(KeyboardInterrupt), main.quiet_console():
-                action()
-            self.assert_restored()
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(sig=sig):
+                self.ioctl.reset_mock()
+                with self.assertRaises(KeyboardInterrupt):
+                    main.quiet_console(signal.raise_signal, sig)
+                self.assert_restored()
         self.ioctl.reset_mock()
-        with self.assertRaises(OSError), main.quiet_console():
-            raise OSError("fixture screen failed")
+        with self.assertRaises(OSError):
+            main.quiet_console(Mock(side_effect=OSError("fixture screen failed")))
+        self.assert_restored()
+
+    def test_console_is_restored_before_a_retained_interrupt_reaches_the_caller(self):
+        try:
+            main.quiet_console(signal.raise_signal, signal.SIGTERM)
+        except KeyboardInterrupt as error:
+            retained = error
+        self.assertIsNotNone(retained.__traceback__)
         self.assert_restored()
 
     def test_sigterm_after_ctrl_c_waits_for_the_console_restore(self):
@@ -122,8 +135,8 @@ class QuietConsoleTests(unittest.TestCase):
             self.redirect(target, operation)
 
         self.ioctl.side_effect = interrupt_restore
-        with self.assertRaises(KeyboardInterrupt), main.quiet_console():
-            signal.raise_signal(signal.SIGINT)
+        with self.assertRaises(KeyboardInterrupt):
+            main.quiet_console(signal.raise_signal, signal.SIGINT)
         self.assert_restored()
 
     def test_signal_deferred_during_a_screen_failure_still_exits_130(self):
@@ -140,29 +153,18 @@ class QuietConsoleTests(unittest.TestCase):
             self.assertEqual(main.main(), 130)
         self.assert_restored()
 
-    def test_interrupt_as_the_screen_returns_restores_before_main_exits(self):
-        original = contextlib._GeneratorContextManager.__exit__
-
-        def exit_after_signal(manager, *exc):
-            if manager.gen.__name__ == "quiet_console":
-                signal.raise_signal(signal.SIGTERM)
-            return original(manager, *exc)
-
-        with (patch.object(contextlib._GeneratorContextManager, "__exit__", exit_after_signal),
-              patch.object(main, "maintenance", return_value=0),
-              patch.object(main.os, "geteuid", return_value=0),
-              patch.object(main.sys, "argv", ["tds-kiosk"])):
-            self.assertEqual(main.main(), 130)
-        self.assert_restored()
-
     def test_only_the_first_signal_interrupts_before_cleanup(self):
-        reached = False
-        with self.assertRaises(KeyboardInterrupt), main.quiet_console():
+        reached = []
+
+        def screen():
             with self.assertRaises(KeyboardInterrupt):
                 signal.raise_signal(signal.SIGINT)
             signal.raise_signal(signal.SIGTERM)
-            reached = True
-        self.assertTrue(reached)
+            reached.append(True)
+
+        with self.assertRaises(KeyboardInterrupt):
+            main.quiet_console(screen)
+        self.assertEqual(reached, [True])
         self.assert_restored()
 
     def test_signal_during_printk_restore_is_raised_after_both_restores(self):
@@ -177,15 +179,14 @@ class QuietConsoleTests(unittest.TestCase):
                     signal.raise_signal(signal.SIGTERM)
                 return printk.write_text(text, **kwargs)
 
-        with (patch.object(main, "PRINTK", SignalOnRestore()),
-              self.assertRaises(KeyboardInterrupt), main.quiet_console()):
-            self.assertTrue(self.redirected)
+        with patch.object(main, "PRINTK", SignalOnRestore()), self.assertRaises(KeyboardInterrupt):
+            main.quiet_console(lambda: self.assertTrue(self.redirected))
         self.assert_restored()
 
     def test_denied_console_claim_preserves_previous_redirection_and_restores_printk(self):
         self.ioctl.side_effect = OSError("fixture console busy")
-        with self.assertRaises(OSError), main.quiet_console():
-            self.fail("menu opened without a quiet console")
+        with self.assertRaises(OSError):
+            main.quiet_console(self.fail, "menu opened without a quiet console")
         self.assertEqual(self.printk.read_text(), "7\n")
         self.ioctl.assert_called_once()
 
@@ -196,27 +197,33 @@ class QuietConsoleTests(unittest.TestCase):
                 signal.raise_signal(signal.SIGTERM)
 
         self.ioctl.side_effect = interrupt_claim
-        with self.assertRaises(KeyboardInterrupt), main.quiet_console():
-            self.fail("menu opened after being interrupted")
+        with self.assertRaises(KeyboardInterrupt):
+            main.quiet_console(self.fail, "menu opened after being interrupted")
         self.assert_restored()
 
+    def test_handlers_and_signal_mask_are_restored(self):
+        before = {sig: signal.getsignal(sig) for sig in main.INTERRUPT_SIGNALS}
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+        main.quiet_console(lambda: None)
+        with self.assertRaises(KeyboardInterrupt):
+            main.quiet_console(signal.raise_signal, signal.SIGTERM)
+        self.assertEqual({sig: signal.getsignal(sig) for sig in main.INTERRUPT_SIGNALS}, before)
+        self.assertEqual(signal.pthread_sigmask(signal.SIG_BLOCK, []), mask)
+
     def test_noninteractive_and_remote_pty_skip_console_controls(self):
+        screen = lambda: self.assertEqual(self.printk.read_text(), "7\n")
         self.set_terminal(0, 0)
-        with main.quiet_console():
-            self.assertEqual(self.printk.read_text(), "7\n")
+        main.quiet_console(screen)
         self.set_terminal(136, 3)
-        with (patch.object(main, "cmd", return_value=result("TTY=pts/3\nType=tty\n")),
-              main.quiet_console()):
-            self.assertEqual(self.printk.read_text(), "7\n")
+        with patch.object(main, "cmd", return_value=result("TTY=pts/3\nType=tty\n")):
+            main.quiet_console(screen)
         self.ioctl.assert_not_called()
 
     def test_sudo_pty_in_local_vt_session_uses_console_controls(self):
         self.set_terminal(136, 3)
-        with (patch.object(main, "cmd", return_value=result("TTY=tty1\nType=tty\n")),
-              main.quiet_console()):
-            self.assertTrue(self.redirected)
+        with patch.object(main, "cmd", return_value=result("TTY=tty1\nType=tty\n")):
+            main.quiet_console(lambda: self.assertTrue(self.redirected))
         self.assert_restored()
-
 
 class BatteryTests(unittest.TestCase):
     def test_multiple_batteries_and_missing_or_invalid_attributes(self):
@@ -735,7 +742,7 @@ class FrontDoorTests(unittest.TestCase):
             fixture.write_text("#!/bin/sh\ncat <<'EOF'\nmenuentry 'Ubuntu' {\n"
                                "    search --fs-uuid --set=root SAMPLE\n"
                                "    linux /vmlinuz-6.8 root=UUID=SAMPLE ro quiet loglevel=3 splash"
-                               f" {quoted} systemd.show_status=no\n"
+                               f" {quoted} systemd.show_status=no \"quiet\" sp\\lash 'loglevel=3' # don't print\n"
                                "    initrd /initrd.img-6.8\n}\nmenuentry 'Other' {\n}\nEOF\n")
             fixture.chmod(0o755)
             command = script.replace("/etc/grub.d/10_linux", str(fixture))
@@ -746,7 +753,8 @@ class FrontDoorTests(unittest.TestCase):
             self.assertIn(f"root=UUID=SAMPLE ro {quoted} systemd.unit=multi-user.target", rendered)
             self.assertIn("systemd.show_status=yes", rendered)
             self.assertNotIn("systemd.show_status=no", rendered)
-            self.assertNotRegex(rendered.replace(quoted, ""), r"\b(?:quiet|splash|loglevel)\b")
+            self.assertIn("systemd.show_status=yes console=tty1 # don't print\n", rendered)
+            self.assertNotRegex(rendered.replace(quoted, ""), r"\b(?:quiet|splash|sp\\lash|loglevel)\b")
             self.assertIn("systemd.mask=lightdm.service", rendered)
             self.assertIn("initrd /initrd.img-6.8", rendered)
             self.assertNotIn("Other", rendered)
