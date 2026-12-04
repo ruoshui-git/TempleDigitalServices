@@ -71,10 +71,10 @@ def on_virtual_terminal():
 def quiet_console(screen, *args):
     if not on_virtual_terminal():
         return screen(*args)
-    # Signals stay blocked except while the screen runs, so setup and both
-    # restores finish. Only the first signal interrupts the screen; later ones
-    # are deferred and raised once both console settings are restored. The
-    # screen runs in this frame, so no context-manager handoff can intervene.
+    # Signals stay blocked except while the screen runs, so setup and every
+    # restore finish. Only the first signal interrupts the screen; later ones
+    # are deferred and raised once the console, handlers and mask are back.
+    # The screen runs in this frame, so no context-manager handoff intervenes.
     state = {"armed": True, "deferred": False}
 
     def interrupt(_signum, _frame):
@@ -83,12 +83,14 @@ def quiet_console(screen, *args):
             raise KeyboardInterrupt
         state["deferred"] = True
 
-    mask = signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPT_SIGNALS)
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, [])
     handlers = {}
     try:
         try:
+            signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPT_SIGNALS)
             for sig in INTERRUPT_SIGNALS:
-                handlers[sig] = signal.signal(sig, interrupt)
+                handlers[sig] = signal.getsignal(sig)
+                signal.signal(sig, interrupt)
             fields = PRINTK.read_text(encoding="ascii").split()
             if not fields:
                 raise KioskError("Could not read the kernel console level.")
@@ -107,7 +109,7 @@ def quiet_console(screen, *args):
                             PRINTK.write_text("4\n", encoding="ascii")
                         try:
                             try:
-                                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+                                signal.pthread_sigmask(signal.SIG_SETMASK, previous)
                                 return screen(*args)
                             finally:
                                 try:
@@ -120,19 +122,38 @@ def quiet_console(screen, *args):
                     finally:
                         fcntl.ioctl(console, termios.TIOCCONS)
                 finally:
-                    os.close(master)
-                    os.close(sink)
+                    try:
+                        os.close(master)
+                    finally:
+                        os.close(sink)
         finally:
-            # Pending signals reach the disarmed handler before the old ones return.
             state["armed"] = False
             try:
-                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+                # Collect signals that arrived during the restores. Return the
+                # previous handlers while blocked, then the previous mask.
+                for sig in signal.sigpending() & set(INTERRUPT_SIGNALS):
+                    if signal.sigtimedwait([sig], 0) is not None:
+                        state["deferred"] = True
             finally:
-                for sig, handler in handlers.items():
-                    signal.signal(sig, handler)
+                try:
+                    restore_signal_handlers(handlers)
+                finally:
+                    signal.pthread_sigmask(signal.SIG_SETMASK, previous)
     finally:
         if state["deferred"]:
             raise KeyboardInterrupt
+
+
+def restore_signal_handlers(handlers):
+    error = None
+    for sig, handler in handlers.items():
+        try:
+            if handler is not None:
+                signal.signal(sig, handler)
+        except BaseException as caught:
+            error = error or caught
+    if error:
+        raise error
 
 
 def set_link(settings, link, name=None):

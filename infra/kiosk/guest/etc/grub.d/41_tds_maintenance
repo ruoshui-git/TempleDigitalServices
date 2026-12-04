@@ -17,7 +17,8 @@ awk '
             c = substr(line, i, 1)
             if (esc) {
                 esc = 0
-                word = word c
+                # In double quotes GRUB keeps a backslash before other characters.
+                word = word (q == "\"" && c != "\\" && c != "\"" && c != "$" ? "\\" : "") c
             } else if (c == "\\" && q != "\047") {
                 esc = 1
             } else if (q == "" && (c == "\"" || c == "\047")) {

@@ -201,6 +201,27 @@ class QuietConsoleTests(unittest.TestCase):
             main.quiet_console(self.fail, "menu opened after being interrupted")
         self.assert_restored()
 
+    def test_sink_is_closed_when_closing_the_master_fails(self):
+        opened = []
+        real_openpty, real_close = main.pty.openpty, os.close
+
+        def openpty():
+            opened.extend(real_openpty())
+            return tuple(opened)
+
+        def close(fd):
+            real_close(fd)
+            if fd == opened[0]:
+                raise OSError("fixture close failed")
+
+        with (patch.object(main.pty, "openpty", openpty), patch.object(main.os, "close", close),
+              self.assertRaises(OSError)):
+            main.quiet_console(lambda: None)
+        for fd in opened:
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+        self.assert_restored()
+
     def test_handlers_and_signal_mask_are_restored(self):
         before = {sig: signal.getsignal(sig) for sig in main.INTERRUPT_SIGNALS}
         mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
@@ -736,7 +757,7 @@ class FrontDoorTests(unittest.TestCase):
     def test_grub_reuses_boot_device_kernel_initrd_and_text_flags(self):
         script = (GUEST / "etc/grub.d/41_tds_maintenance").read_text()
         # GRUB quoting: backslash escapes outside quotes and in double quotes, none in single quotes.
-        quoted = r"""example="keep \" quiet  here" other='keep quiet \' bare=a\ quiet"""
+        quoted = r"""example="keep \" quiet  here" other='keep quiet \' bare=a\ quiet "\quiet" mid#hash"""
         with tempfile.TemporaryDirectory() as root:
             fixture = Path(root) / "grub-source"
             fixture.write_text("#!/bin/sh\ncat <<'EOF'\nmenuentry 'Ubuntu' {\n"
