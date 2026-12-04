@@ -4,9 +4,9 @@
 
 Updated 2026-12-04.
 
-## M11 kiosk recovery and iframe-only external forms
+## Latest milestone: M11 retire Veyon (closed 2026-12-04)
 
-M11 is integrated for root review under D-026. The hardware-profile Gen2 guest verified offline installation, trusted LAN pairing, the local connecting page, recovery within 30 seconds and no TCP listener outside loopback. Service Desk uses iframe-only external forms. [M11 test results](../TEST_RESULTS.md#m11-kiosk-recovery-and-iframe-only-external-forms)
+The kiosk is now a locked-down Chromium kiosk without Veyon (D-026, CONTRACTS v1.5, kiosk-install v1.3). Staff supervise through the console mirror and in person. The hardware-profile Gen2 guest verified offline installation, trusted LAN pairing, the local connecting page, recovery within 30 seconds and no TCP listener outside loopback. A fresh install from media rebuilt after the review fixes showed the connecting page 7.0 s after a disconnect and Service Desk 5.4 s after reconnecting. Service Desk uses iframe-only external forms. Owner acceptance on the laptop and the temple network remains open, as for M10. [M11 test results](../TEST_RESULTS.md#m11-kiosk-recovery-and-iframe-only-external-forms)
 
 ## M10 physical kiosk install (closed 2026-12-03)
 
