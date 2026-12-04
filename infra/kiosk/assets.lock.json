@@ -15,5 +15,88 @@
   "veyonMaster": {
     "url": "https://github.com/veyon/veyon/releases/download/v4.11.6/veyon-4.11.6.0-win64-setup.exe",
     "sha256": "c58842739372dee01f0adc88ede71a9b9e4517dcc44044950468af202509207a"
-  }
+  },
+  "ubuntuInstaller": {
+    "url": "https://releases.ubuntu.com/24.04.5/ubuntu-24.04.5-live-server-amd64.iso",
+    "sha256": "97f3d7ffb032c3eb3b23d2c8be9cc76e60c2c1f2c0146ba5ba9fe01cafae0fd8",
+    "signerFingerprint": "843938DF228D22F7B3742BC0D94AA3F0EFE21092",
+    "signerUrl": "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x843938DF228D22F7B3742BC0D94AA3F0EFE21092",
+    "mediaManifestSha256": "d6b3083bf8960bd4bf95ba1cd07da31959263158ac007c4db66e000539886202"
+  },
+  "subiquitySchema": {
+    "url": "https://raw.githubusercontent.com/canonical/subiquity/24.04.5/autoinstall-schema.json",
+    "sha256": "0e022b0dd2232868eab0039c8efa5b19d6f7c5ce2a751c7936080dde6cba95d4"
+  },
+  "kioskOfflineDebs": [
+    {
+      "name": "libavahi-common-data",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/a/avahi/libavahi-common-data_0.8-13ubuntu6.2_amd64.deb",
+      "sha256": "9a03de928ae470c8d127a22dcb8fb8b582922a8f9406fc3ea879f5e98a02eab4"
+    },
+    {
+      "name": "libavahi-common3",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/a/avahi/libavahi-common3_0.8-13ubuntu6.2_amd64.deb",
+      "sha256": "edd1f7a4a21e70504d0872c429600f2e13fdff7775c0952145f1afeacede1c82"
+    },
+    {
+      "name": "libavahi-core7",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/a/avahi/libavahi-core7_0.8-13ubuntu6.2_amd64.deb",
+      "sha256": "3c7ca01b3a637124b0f3a536770e1ce0d9feae5af8eecd9862094e3e338787d0"
+    },
+    {
+      "name": "libdaemon0",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/libd/libdaemon/libdaemon0_0.14-7.1ubuntu4_amd64.deb",
+      "sha256": "165aab6c0ec703172d8bdb0a95e2617addbcf94c024b32e9bc7f723dca223b8c"
+    },
+    {
+      "name": "avahi-daemon",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/a/avahi/avahi-daemon_0.8-13ubuntu6.2_amd64.deb",
+      "sha256": "f6dd154ae1ee8b7496810a3c2de8a4927173d96034b16a9debaf69d479c54b4c"
+    },
+    {
+      "name": "libavahi-client3",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/a/avahi/libavahi-client3_0.8-13ubuntu6.2_amd64.deb",
+      "sha256": "00609b52ea5a1a9e35fcee4bfba03b6ff743a8015649026cb9109c356762f4d9"
+    },
+    {
+      "name": "avahi-utils",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/a/avahi/avahi-utils_0.8-13ubuntu6.2_amd64.deb",
+      "sha256": "e4f91bfe2909302b3b936ad10276a9c55dadf06d26a5dc5bfda85219b984d378"
+    },
+    {
+      "name": "libbluetooth3",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/b/bluez/libbluetooth3_5.72-0ubuntu5.8_amd64.deb",
+      "sha256": "90e6caad0eb80d5e5485ec22faf1e3ea51cdd24bc93bde5f2758fe838c9e1eed"
+    },
+    {
+      "name": "libndp0",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/libn/libndp/libndp0_1.8-1fakesync1ubuntu0.24.04.1_amd64.deb",
+      "sha256": "f72438cc66faf3b9e1f0b0cd37fe941c83acfcddd8c45d8bd40d541a97b77890"
+    },
+    {
+      "name": "libnm0",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/n/network-manager/libnm0_1.46.0-1ubuntu2.9_amd64.deb",
+      "sha256": "44d6a034b68b3a5659c780ad9d1c574495a2a64ba07af633a6e84621e1494557"
+    },
+    {
+      "name": "libnss-mdns",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/n/nss-mdns/libnss-mdns_0.15.1-4build1_amd64.deb",
+      "sha256": "a08a47e5094be0ea83dc42483a498972bdca9a36b36dcf4abb3bf488e71dc242"
+    },
+    {
+      "name": "libpcsclite1",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/p/pcsc-lite/libpcsclite1_2.0.3-1build1_amd64.deb",
+      "sha256": "703bacc9204a7ecc24486ac8c96d15d0b9e2c91c385388e132ad4fd8f56f035a"
+    },
+    {
+      "name": "libteamdctl0",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/libt/libteam/libteamdctl0_1.31-1build3_amd64.deb",
+      "sha256": "7c39ef215498d1cd70735bba99ff72857550e43a09dca41d5eab41a587f8e49f"
+    },
+    {
+      "name": "network-manager",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/n/network-manager/network-manager_1.46.0-1ubuntu2.9_amd64.deb",
+      "sha256": "1ddfe4d149071b0c8c1a9cf0a47e076e12e82a44ed86b499c997129d6b02824d"
+    }
+  ]
 }
