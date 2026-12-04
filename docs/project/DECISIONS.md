@@ -158,3 +158,11 @@ Agents verify everything in Hyper-V VMs. Wi-Fi scanning, laptop hardware and the
 - **Internet sharing** is enabled only by the owner or root on the owner's request.
 - **Known limitation:** the fixed `192.168.137.0/24` subnet conflicts with a host LAN that uses the same range.
 
+## D-024 — Kiosk install contract v1.1 (2026-12-03, from review M10R)
+
+Root approved [kiosk-install contract v1.1](contracts/kiosk-install.md#9-amendments-v11-d-024-from-review-m10r) after the independent M10 review:
+- **Install disk:** the install refuses unless exactly one candidate internal disk exists, instead of taking the largest. It carries that disk's stable identity into the wipe.
+- **Boot menu password:** GRUB editing, the GRUB console and recovery need a boot-menu password. Normal and maintenance boot stay password-free.
+- **Verified host address:** an mDNS answer opens Veyon only after the host proves its demo certificate over HTTPS.
+- **Defaults and cleanup:** the Hyper-V demo keeps its Default Switch default. The supporting packages are added on both platforms.
+

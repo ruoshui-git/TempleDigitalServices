@@ -201,3 +201,25 @@ Independent static review of both apps at `cf82344`. The reviewer traced money h
 | M5-CC-02 | Initial and amended handover could commit with a missing or modified report PDF. | Verify the stored PDF checksum and manifest before recording either handover. |
 | M5-CC-03 | Nearly transparent signature pixels on a white canvas could be indistinguishable from a blank image. | Check visible ink after alpha compositing and retain support for visible translucent strokes. |
 | M5-SD-01 | An interrupted signing process could leave unreferenced signature material or intermediate PDFs on private storage. | Resolved at `b3308f3`. The on-demand purge checks age, database references, and active publication locks. Forced process termination left five recoverable files. Native Windows passed 17 focused tests. |
+
+## M10 physical kiosk install review
+
+Reviewer: `codex_ws5` / `gpt-6.2-sol`, task `delegate-task:e8fbb8c7-4442-401b-9d38-1f31c9bdbd12`, at `ecf594e`. Verdict: rework before physical deployment. Root accepted every finding. Contract changes are D-024 (v1.1).
+
+| ID | Sev | Finding (short) | Disposition |
+| --- | --- | --- | --- |
+| M10R-01 | High | The installer passes only a `/dev` path to the wipe, and the largest-disk rule can pick a data disk | Accepted. v1.1 §9.1: exactly one candidate, stable identity re-verified before partitioning |
+| M10R-02 | High | The USB builder doesn't lock volumes before `Clear-Disk` or format | Accepted. v1.1 §9.2 |
+| M10R-03 | High | GRUB editing and console bypass the maintenance login | Accepted. v1.1 §9.3: GRUB superuser password, recovery entries disabled |
+| M10R-04 | High | An unauthenticated mDNS answer opens TCP 11100 | Accepted. v1.1 §9.4: HTTPS proof against the demo CA first, interface-bound rule |
+| M10R-05 | Medium | Revoked Veyon rule leaves established flows; reconcile order | Accepted. v1.1 §9.4 |
+| M10R-06 | High | A configured cable changes the Hyper-V demo's default and mock-form origin | Accepted. v1.1 §9.9 |
+| M10R-07 | Medium | Cable setup and removal may act on a stale interface index | Accepted. v1.1 §9.9 |
+| M10R-08 | Medium | A cable reconnect restores its default route during fallback | Accepted. v1.1 §9.5 |
+| M10R-09 | Medium | Physical retry can't restage a deleted Veyon package | Accepted. v1.1 §9.6 |
+| M10R-10 | Low | Runbook disk-tie and kiosk-address cues are inaccurate | Accepted. v1.1 §9.1, §9.7 and runbook |
+| M10R-D1 | Low | `tds-kiosk logs` omits the provisioner's own messages and the reasons Veyon fails | Accepted. v1.1 §9.7 |
+| M10R-D2 | Low | Hyper-V package-set deviation (avahi, curl, ping) | Accepted into the contract. v1.1 §9.8 |
+| M10R-R1 | Low (root) | The en dash in the GRUB install entry renders blank | Accepted. v1.1 §9.10 |
+| M10R-R2 | Low (root) | The watchdog timer writes three journal lines every 30 s | Accepted. v1.1 §9.5 |
+

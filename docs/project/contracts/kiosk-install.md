@@ -1,4 +1,4 @@
-# Physical kiosk install contract v1 (frozen 2026-12-03)
+# Physical kiosk install contract v1.1 (frozen 2026-12-03; amended by D-024)
 
 This contract fixes the interfaces shared by the M10 slices: the USB stick, the guest settings, the network modes, the first-boot screens, the maintenance tools and the Windows host side. Requirements are KI-1 to KI-10 in [MASTER_REQUIREMENTS](../MASTER_REQUIREMENTS.md). Decisions are D-022 and D-023. Changing anything here needs root approval and a decision entry.
 
@@ -151,3 +151,37 @@ The **Wi-Fi picker** is the same code as `tds-kiosk wifi`:
 - SSH is off.
 - Logs never contain passwords, tokens or personal data.
 - Nothing host-specific is committed (D-012).
+
+## 9. Amendments v1.1 (D-024, from review M10R)
+
+These override the earlier sections where they differ.
+
+1. **Install disk (§1, M10R-01).**
+   - **Candidates:** every disk that is not the stick's own disk, not USB, not removable, not read-only and at least 16 GiB. Hot-pluggable internal disks count.
+   - **Exactly one candidate:** the install refuses unless there is exactly one, and lists what it found. It never chooses by size.
+   - **Stable identity:** the target is recorded by a stable identifier (WWN or serial, with model and size). The storage step re-verifies that identity immediately before partitioning and aborts on any mismatch.
+2. **Stick write (§1, M10R-02).** Before clearing the disk or formatting a partition, the builder holds exclusive access to the confirmed disk and every volume on it, including volumes reachable only by GUID path. It aborts if any volume can't be locked or dismounted.
+3. **Boot menu password (§1, §5, M10R-03).**
+   - **Restricted by default:** the installed GRUB has a superuser with a PBKDF2 password. Editing entries, the GRUB console and every entry not marked `--unrestricted` need that password.
+   - **No password needed** for the normal kiosk entry and "TDS kiosk maintenance (text console)", which still requires the `tds-maint` login.
+   - **Recovery entries are disabled.**
+   - **The hash:** the stick carries only the PBKDF2 hash, from the private kiosk directory, never the password. The owner may reuse the maintenance password.
+   - **Firmware:** the runbook tells the owner to set a firmware password and turn off external boot after installation.
+4. **Verified host address (§3, M10R-04, M10R-05).**
+   - **Verification:** in `lan`, a resolved candidate becomes `TDS_HOST_ADDRESS` only after an HTTPS request to `https://<TDS_HOST_NAME>.local:8111/up`, connected to that candidate address, succeeds against the demo CA alone.
+   - **Interface binding:** the Veyon allowance is bound to the interface where the candidate was verified.
+   - **On change or loss of the host address:** the old allowance is removed first. Then established TCP 11100 flows from the old address are dropped (conntrack). Then the new allowance is added.
+   - **Failure order:** a failure in mDNS firewall reconciliation must not prevent revoking Veyon.
+5. **Cable default route (§3, M10R-08).**
+   - **One owner:** the watchdog owns the main-table cable default route. NetworkManager link events trigger a watchdog reconcile from its saved state, so a reconnect never restores the cable route during fallback.
+   - **Quiet logging:** routine watchdog and hostwatch runs add no journal lines; only state changes are logged.
+6. **Veyon package retry (M10R-09).** On `hardware`, a missing or corrupt staged Veyon package is restaged from the CIDATA payload when the stick is present and its manifest verifies. Otherwise provisioning stops with a message naming the remedy.
+7. **Status and logs (§5, M10R-10).**
+   - `tds-kiosk status` prints the kiosk's IPv4 address on each interface.
+   - `tds-kiosk logs` includes the provisioner's own messages and Veyon service failure lines, filtered so they never show passwords, keys or Wi-Fi details.
+8. **Packages (§6).** Both platforms also install `avahi-daemon`, `curl`, `iputils-ping` and `conntrack`. The `hyperv` path otherwise keeps today's package set.
+9. **Windows demo default (§7, M10R-06, M10R-07).**
+   - **Without `-KioskHostLink`:** the demo keeps the pre-M10 Default Switch precedence for the launcher and the mock-form origin, even when a cable is configured.
+   - **Adapter checks:** cable setup and removal re-resolve the adapter by its recorded GUID and exact alias under the lifecycle lock, and revalidate it, immediately before each change.
+10. **Boot menu text (§1).** Menu entries use plain ASCII, for example "Install TDS kiosk - ERASES this computer's disk".
+
