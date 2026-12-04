@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -eu
+
+[[ -e /var/lib/tds-kiosk/network-ready ]] || exit 0
+case "$2" in
+    up|down|dhcp4-change|reapply)
+        systemctl --no-block start tds-kiosk-hostwatch.service
+        ;;
+esac

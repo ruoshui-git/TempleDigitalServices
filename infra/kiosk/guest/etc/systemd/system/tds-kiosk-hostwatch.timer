@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh the kiosk host address every minute
+
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=60s
+AccuracySec=1s
+Unit=tds-kiosk-hostwatch.service
+
+[Install]
+WantedBy=timers.target

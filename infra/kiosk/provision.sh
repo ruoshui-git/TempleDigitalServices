@@ -17,49 +17,86 @@ if [[ -e $state/provisioned ]]; then
     exit 0
 fi
 
-host_ip=$(cat "$config/host-ip")
+platform=$(/usr/local/sbin/tds-kiosk platform)
 id kiosk >/dev/null
 id tds-maint >/dev/null
+hostnamectl set-hostname "$(/usr/local/sbin/tds-kiosk hostname)"
 
 # Keep the display and network services offline until their configuration is in place.
-systemctl mask lightdm.service veyon.service ssh.service ssh.socket ctrl-alt-del.target
+systemctl mask lightdm.service veyon.service ssh.service ssh.socket ctrl-alt-del.target \
+    sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
 for unit in lightdm.service veyon.service ssh.socket ssh.service; do
     if systemctl is-active --quiet "$unit"; then
         systemctl stop "$unit"
     fi
 done
 
-if [[ ! -f $state/veyon.deb ]]; then
-    seed=$(mktemp -d)
-    trap 'if mountpoint -q "$seed"; then umount "$seed"; fi; rmdir "$seed"' EXIT
-    mount -o ro,nosuid,nodev,noexec /dev/disk/by-label/CIDATA "$seed"
-    install -m 0644 "$seed/veyon.deb" "$state/veyon.deb.part"
-    mv "$state/veyon.deb.part" "$state/veyon.deb"
-    umount "$seed"
-    rmdir "$seed"
-    trap - EXIT
+if [[ $platform == hardware ]]; then
+    systemctl enable --now NetworkManager.service avahi-daemon.service
+    systemctl mask --runtime --now getty@tty1.service
+    trap 'systemctl unmask --runtime getty@tty1.service; if [[ ! -e $state/provisioned ]]; then systemctl --no-block start getty@tty1.service; fi' EXIT
+    # openvt owns the interactive console without changing Hyper-V console I/O.
+    TERM=linux openvt -c 1 -f -s -w -- /usr/local/sbin/tds-kiosk firstboot
+    [[ -e $state/network-chosen ]]
+    exec > >(tee /dev/tty1) 2>&1
+    /usr/local/sbin/tds-kiosk configure-watchdog
+    /usr/local/sbin/tds-kiosk wait-for-package-route
 fi
-if ! sha256sum --check "$config/veyon.sha256"; then
+echo 'Installing kiosk packages…'
+
+if [[ ! -f $state/veyon.deb && $platform == hyperv ]]; then
+    (
+        seed=$(mktemp -d)
+        trap 'if mountpoint -q "$seed"; then umount "$seed"; fi; rmdir "$seed"' EXIT
+        mount -o ro,nosuid,nodev,noexec /dev/disk/by-label/CIDATA "$seed"
+        install -m 0644 "$seed/veyon.deb" "$state/veyon.deb.part"
+        mv "$state/veyon.deb.part" "$state/veyon.deb"
+    )
+fi
+veyon_digest=
+read -r veyon_digest _ < "$config/veyon.sha256" || true
+if [[ ! $veyon_digest =~ ^[[:xdigit:]]{64}$ ]] ||
+    ! printf '%s  %s\n' "$veyon_digest" "$state/veyon.deb" | sha256sum --check --strict; then
     rm -f "$state/veyon.deb"
     exit 1
 fi
 
 export DEBIAN_FRONTEND=noninteractive
+packages=(xubuntu-desktop-minimal dbus-x11 fonts-noto-cjk libnss3-tools snapd ufw
+    x11-xserver-utils xserver-xorg-input-all avahi-daemon curl iputils-ping)
+if [[ $platform == hardware ]]; then
+    packages+=(linux-generic-hwe-24.04 linux-firmware network-manager wpasupplicant avahi-utils
+        libnss-mdns whiptail xserver-xorg-video-all)
+else
+    packages+=(linux-cloud-tools-virtual xserver-xorg-video-fbdev)
+fi
 apt-get -o Acquire::Retries=3 update
-apt-get -o Acquire::Retries=3 -y --no-install-recommends install \
-    xubuntu-desktop-minimal dbus-x11 fonts-noto-cjk libnss3-tools \
-    linux-cloud-tools-virtual snapd ufw x11-xserver-utils xserver-xorg-input-all xserver-xorg-video-fbdev
+apt-get -o Acquire::Retries=3 -y --no-install-recommends install "${packages[@]}"
 
+ufw --force reset
 ufw default deny incoming
 ufw default allow outgoing
-ufw allow from "$host_ip" to any port 11100 proto tcp comment 'TDS Veyon Master'
+ufw default deny routed
 ufw --force enable
+systemctl enable --now avahi-daemon.service
+touch "$state/network-ready"
+/usr/local/sbin/tds-kiosk hostwatch
+systemctl enable --now tds-kiosk-hostwatch.timer
 
 apt-get -o Acquire::Retries=3 -y --no-install-recommends install "$state/veyon.deb"
 # Veyon updates systemd enablement on every configuration write. Permit that
 # operation while keeping the service stopped until key import succeeds.
 install -d -m 0755 /etc/systemd/system/veyon.service.d
-printf '[Unit]\nConditionPathExists=%s/veyon-ready\n' "$state" > /etc/systemd/system/veyon.service.d/tds-ready.conf
+cat >/etc/systemd/system/veyon.service.d/tds-ready.conf <<'EOF'
+[Unit]
+ConditionPathExists=/var/lib/tds-kiosk/veyon-ready
+Requires=tds-kiosk-hostwatch.service
+After=tds-kiosk-hostwatch.service
+
+[Service]
+StandardOutput=null
+StandardError=null
+EOF
 systemctl unmask veyon.service
 systemctl daemon-reload
 veyon-cli config set Authentication/Method 1
@@ -76,10 +113,7 @@ fi
 install -m 0644 "$config/demo-root.crt" /usr/local/share/ca-certificates/tds-demo-root.crt
 update-ca-certificates
 snap wait system seed.loaded
-if ! snap list chromium >/dev/null 2>&1; then
-    snap install chromium --channel=latest/stable
-fi
-install -D -m 0644 "$config/chromium-policy.json" /etc/chromium-browser/policies/managed/tds-kiosk.json
+/usr/local/sbin/tds-kiosk install-snaps
 if ! snap connections chromium | awk '$2 == "chromium:etc-chromium-browser-policies" && $3 != "-" { connected=1 } END { exit !connected }'; then
     snap connect chromium:etc-chromium-browser-policies
 fi
@@ -97,20 +131,11 @@ greeter-hide-users=true
 greeter-show-manual-login=true
 EOF
 
-cat >/etc/X11/xorg.conf.d/90-tds-kiosk.conf <<'EOF'
-Section "ServerFlags"
-    Option "DontVTSwitch" "true"
-    Option "DontZap" "true"
-    Option "BlankTime" "0"
-    Option "StandbyTime" "0"
-    Option "SuspendTime" "0"
-    Option "OffTime" "0"
-EndSection
-EOF
-
 cat >/etc/default/grub.d/99-tds-maintenance.cfg <<'EOF'
+GRUB_DEFAULT=0
 GRUB_TIMEOUT_STYLE=menu
 GRUB_TIMEOUT=5
+GRUB_RECORDFAIL_TIMEOUT=5
 EOF
 update-grub
 
@@ -189,6 +214,8 @@ ExecStart=/snap/bin/chromium --kiosk --no-first-run --noerrdialogs --hide-crash-
 Restart=always
 RestartSec=2
 TimeoutStopSec=20
+StandardOutput=null
+StandardError=null
 EOF
 
 cat >/usr/local/bin/kiosk-return <<'EOF'
@@ -210,3 +237,4 @@ systemctl enable lightdm.service veyon.service
 systemctl set-default graphical.target
 systemctl start lightdm.service veyon.service
 touch "$state/provisioned"
+echo 'Kiosk provisioning complete.'

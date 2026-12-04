@@ -1,0 +1,512 @@
+import contextlib
+import io
+import ipaddress
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import call, patch
+
+GUEST = Path(__file__).resolve().parents[1] / "guest"
+sys.path.insert(0, str(GUEST / "usr/local/libexec"))
+
+import tds_kiosk_config as config
+import tds_kiosk_main as main
+import tds_kiosk_network as network
+import tds_kiosk_wifi as wifi
+
+
+def settings(**overrides):
+    return config.DEFAULTS | {
+        "TDS_PLATFORM": "hyperv",
+        "TDS_HOST_LINK": "switch",
+        "TDS_HOST_ADDRESS": "192.0.2.10",
+    } | overrides
+
+
+def lan(**overrides):
+    return settings(**({
+        "TDS_PLATFORM": "hardware",
+        "TDS_HOST_LINK": "lan",
+        "TDS_HOST_NAME": "fixture",
+        "TDS_HOST_ADDRESS": "",
+    } | overrides))
+
+
+def cable():
+    return lan(TDS_HOST_LINK="cable", TDS_HOST_ADDRESS=config.CABLE_HOST)
+
+
+def result(stdout="", code=0):
+    return subprocess.CompletedProcess([], code, stdout, "")
+
+
+class ConfigTests(unittest.TestCase):
+    def test_defaults_and_round_trip(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "kiosk.conf"
+            path.write_text("# fixture\nTDS_PLATFORM=hyperv\nTDS_HOST_LINK=switch\nTDS_HOST_ADDRESS=192.0.2.10\n")
+            self.assertEqual(config.read_settings(path), settings())
+            config.save_settings(path, lan(TDS_CHMEETINGS_ORIGIN="https://app.chmeetings.com:443/"))
+            self.assertEqual(config.read_settings(path), lan(TDS_CHMEETINGS_ORIGIN="https://app.chmeetings.com:443/"))
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o644)
+
+    def test_input_cannot_execute_and_unknown_or_duplicate_keys_fail(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "kiosk.conf"
+            target = Path(root) / "substitution"
+            config.save_settings(path, settings())
+            valid = path.read_text()
+            for line in ("TDS_WIFI_PASSWORD=sample", "TDS_SD_PORT=42", "export TDS_HOST_LINK=switch",
+                         f"TDS_HOST_ADDRESS=$(touch {target})", "broken"):
+                with self.subTest(line=line):
+                    path.write_text(valid + line + "\n")
+                    with self.assertRaises(config.KioskError):
+                        config.read_settings(path)
+            path.write_text(valid.replace("tds-kiosk", f"$(touch {target})"))
+            with self.assertRaises(config.KioskError):
+                config.read_settings(path)
+            self.assertFalse(target.exists())
+
+    def test_invalid_platform_link_names_addresses_ports_flags_and_origins(self):
+        cases = (
+            {"TDS_PLATFORM": "hardware"}, {"TDS_HOST_LINK": "lan"}, {"TDS_HOST_NAME": "Upper"},
+            {"TDS_HOST_ADDRESS": ""}, {"TDS_HOST_ADDRESS": "192.000.2.10"},
+            {"TDS_HOST_ADDRESS": "127.0.0.1"}, {"TDS_HOST_ADDRESS": "224.0.0.1"},
+            {"TDS_HOST_ADDRESS": "192.0.2.10/32"}, {"TDS_HOST_ADDRESS": "169.254.1.1"},
+            {"TDS_HOST_ADDRESS": "256.0.0.1"}, {"TDS_KIOSK_HOSTNAME": "two.labels"},
+            {"TDS_SD_PORT": "8112"}, {"TDS_SD_PORT": "65536"}, {"TDS_SD_PORT": "08111"},
+            {"TDS_ALLOW_CONSOLE_SWITCH": "true"}, {"TDS_PERSIST_PAIRING": "2"},
+            *({"TDS_CHMEETINGS_ORIGIN": origin} for origin in (
+                "http://app.chmeetings.com", "https://www.chmeetings.com", "https://a.b.chmeetings.com",
+                "https://App.chmeetings.com", "https://app.chmeetings.com/?q=x",
+                "https://app.chmeetings.com:444", "https://app.chmeetings.com.evil.test",
+                "https://app.chmeetings.com/path", "https://app.chmeetings.com@other.test",
+            )),
+        )
+        for case in cases:
+            with self.subTest(case=case), self.assertRaises(config.KioskError):
+                config.validate(settings(**case))
+        with self.assertRaises(config.KioskError):
+            config.validate(cable() | {"TDS_HOST_ADDRESS": "192.0.2.10"})
+
+    def test_exact_legacy_switch_policy(self):
+        expected = {
+            "URLBlocklist": ["*"],
+            "URLAllowlist": ["https://.192.0.2.10:8111", "https://.192.0.2.10:8112"],
+            "DeveloperToolsAvailability": 2,
+            "DownloadRestrictions": 3,
+            "AllowFileSelectionDialogs": False,
+            "TranslateEnabled": False,
+            "NewTabPageLocation": "https://192.0.2.10:8111/kiosk",
+            "DefaultSearchProviderEnabled": False,
+            "IncognitoModeAvailability": 2,
+            "BackgroundModeEnabled": False,
+            "BrowserSignin": 0,
+            "PasswordManagerEnabled": False,
+            "PrintingEnabled": False,
+            "ExtensionInstallBlocklist": ["*"],
+        }
+        self.assertEqual(config.policy(settings()), expected)
+        self.assertEqual(config.policy(settings(TDS_CHMEETINGS_ORIGIN="https://example-temple.chmeetings.com:443/",
+                                                TDS_PERSIST_PAIRING="1")),
+                         expected | {"URLAllowlist": expected["URLAllowlist"] +
+                                     ["https://.example-temple.chmeetings.com:443"],
+                                     "IncognitoModeAvailability": 1})
+
+    def test_lan_and_cable_use_exact_origins(self):
+        self.assertEqual(config.policy(lan(TDS_HOST_ADDRESS="192.0.2.10"))["URLAllowlist"],
+                         ["https://.fixture.local:8111", "https://.fixture.local:8112"])
+        self.assertEqual(config.policy(cable())["URLAllowlist"],
+                         ["https://.192.168.137.1:8111", "https://.192.168.137.1:8112"])
+
+    def test_render_idempotent_and_tty_switch_opt_in(self):
+        with tempfile.TemporaryDirectory() as root:
+            etc = Path(root)
+            conf = etc / "tds-kiosk"
+            conf.mkdir()
+            hosts = etc / "hosts"
+            hosts.write_text("127.0.0.1 localhost\n")
+            xorg = etc / "X11/xorg.conf.d/90-tds-kiosk.conf"
+            with patch.multiple(config, ETC=etc, CONFIG=conf):
+                state = lan(TDS_HOST_ADDRESS="192.0.2.10")
+                config.render_files(state)
+                self.assertIn('Option "DontVTSwitch" "true"', xorg.read_text())
+                self.assertEqual((conf / "browser.env").read_text(), "KIOSK_URL=https://fixture.local:8111/kiosk\n")
+                policy_path = etc / "chromium-browser/policies/managed/tds-kiosk.json"
+                self.assertEqual(json.loads(policy_path.read_text()), config.policy(state))
+                initial = hosts.read_bytes()
+                config.render_files(state)
+                self.assertEqual(hosts.read_bytes(), initial)
+                config.render_files(lan(TDS_ALLOW_CONSOLE_SWITCH="1"))
+                self.assertIn('Option "DontVTSwitch" "false"', xorg.read_text())
+                self.assertEqual(hosts.read_text(), "127.0.0.1 localhost\n")
+            with self.assertRaises(config.KioskError):
+                config.hosts_entries(f"{config.BEGIN}\n", state)
+
+
+class NetworkTests(unittest.TestCase):
+    def test_lan_resolves_only_current_local_prefixes(self):
+        prefixes = [("eno1", ipaddress.IPv4Network("192.0.2.0/24"))]
+        for answer, expected in [
+            (result("fixture.local\t192.0.2.10\n"), "192.0.2.10"),
+            (result("other.local\t192.0.2.10\n"), ""),
+            (result("fixture.local\t198.51.100.10\n"), ""),
+            (result("fixture.local\t169.254.1.1\n"), ""),
+            (result(code=1), ""),
+        ]:
+            with self.subTest(answer=answer), patch.object(network, "cmd", return_value=answer) as run:
+                self.assertEqual(network.resolve(lan(), prefixes), expected)
+                run.assert_called_once_with("avahi-resolve-host-name", "-4", "fixture.local", check=False, timeout=6)
+        with patch.object(network, "cmd", side_effect=subprocess.TimeoutExpired("avahi", 6)):
+            self.assertEqual(network.resolve(lan(), prefixes), "")
+
+    def test_failed_discovery_revokes_old_veyon_and_hosts_mapping(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            run = root / "run" / "tds-kiosk"
+            run.mkdir(parents=True)
+            state = lan(TDS_HOST_ADDRESS="192.0.2.10")
+            with (patch.multiple(main, RUN=run, PIN=root / "pin", SETTINGS=root / "kiosk.conf"),
+                  patch.object(main, "local_prefixes", return_value=[]),
+                  patch.object(main, "mdns_firewall"), patch.object(main, "resolve", return_value=""),
+                  patch.object(main, "reconcile_rules") as rules, patch.object(main, "render_files") as render,
+                  patch.object(main, "succeeds") as agetty,
+                  contextlib.redirect_stdout(io.StringIO())):
+                main.refresh(state)
+                self.assertEqual(rules.call_args_list, [call(network.VEYON_COMMENT, {})] * 2)
+                self.assertEqual(config.read_settings(root / "kiosk.conf")["TDS_HOST_ADDRESS"], "")
+                render.assert_called_once_with(lan())
+                agetty.assert_called_once_with("agetty", "--reload")
+                self.assertIn("WARN", (root / "run/issue.d/90-tds-kiosk.issue").read_text())
+
+    def test_lan_pin_blocks_mdns_and_next_lan_clears_pin(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            with (patch.multiple(main, PIN=root / "pin", SETTINGS=root / "kiosk.conf", RUN=root / "run/kiosk"),
+                  patch.object(main, "local_prefixes", return_value=[]), patch.object(main, "mdns_firewall"),
+                  patch.object(main, "resolve", return_value="192.0.2.21") as resolve,
+                  patch.object(main, "reconcile_rules"), patch.object(main, "render_files"),
+                  patch.object(main, "restart_browser") as restart, contextlib.redirect_stdout(io.StringIO()) as output):
+                main.set_host(lan(), ["192.0.2.10"])
+                active = config.read_settings(main.SETTINGS)
+                self.assertTrue(main.pinned(active))
+                self.assertEqual(config.origin(active), "https://fixture.local:8111")
+                resolve.assert_not_called()
+                main.set_host(active, ["--lan", "next"])
+                resolve.assert_called_once()
+                self.assertFalse(main.PIN.exists())
+                self.assertEqual(config.read_settings(main.SETTINGS)["TDS_HOST_ADDRESS"], "192.0.2.21")
+                self.assertEqual(restart.call_count, 2)
+                self.assertEqual(output.getvalue().count("Pair the kiosk again"), 2)
+
+    def test_denied_set_host_has_no_effect(self):
+        with patch.object(main, "configure_link") as configure, patch.object(main, "save_settings") as save:
+            for state, args in [(lan(), ["--lan", "UPPER"]), (cable(), ["192.0.2.10"]),
+                                (settings(), ["--cable"]), (lan(), ["--anything"])]:
+                with self.subTest(args=args), self.assertRaises(config.KioskError):
+                    main.set_host(state, args)
+            configure.assert_not_called()
+            save.assert_not_called()
+
+    def test_veyon_firewall_is_closed_until_resolved_and_scoped_on_cable(self):
+        self.assertEqual(network.veyon_rules(lan()), {})
+        self.assertEqual(list(network.veyon_rules(settings())), ["11100/tcp ALLOW IN 192.0.2.10"])
+        with patch.object(network, "saved_cable_iface", return_value="eno1"):
+            rules = network.veyon_rules(cable())
+            self.assertEqual(list(rules.values()), [
+                ("in", "on", "eno1", "from", config.CABLE_HOST, "to", config.CABLE_GUEST,
+                 "port", "11100", "proto", "tcp")])
+        with patch.object(network, "saved_cable_iface", return_value=""):
+            self.assertEqual(network.veyon_rules(cable()), {})
+
+    def test_ufw_removes_stale_rules_before_adding_current_source(self):
+        old = ("Status: active\n[ 1] 11100/tcp ALLOW IN 192.0.2.19 # TDS Veyon Master\n"
+               "[ 3] 11100/tcp ALLOW IN 192.0.2.24 # TDS Veyon Master\n")
+        with patch.object(network, "cmd", return_value=result(old)) as run:
+            network.reconcile_rules(network.VEYON_COMMENT, network.veyon_rules(settings()))
+        self.assertEqual(run.call_args_list, [
+            call("ufw", "status", "numbered"), call("ufw", "--force", "delete", "3"),
+            call("ufw", "--force", "delete", "1"),
+            call("ufw", "allow", "from", "192.0.2.10", "to", "any", "port", "11100", "proto", "tcp",
+                 "comment", "TDS Veyon Master")])
+        with patch.object(network, "cmd", return_value=result("Status: inactive\n")):
+            with self.assertRaises(config.KioskError):
+                network.reconcile_rules(network.VEYON_COMMENT, {})
+
+    def test_mdns_uses_interface_and_local_prefix_and_removes_broad_stock_rules(self):
+        with tempfile.TemporaryDirectory() as root:
+            etc = Path(root)
+            (etc / "ufw").mkdir()
+            for filename in ("before.rules", "before6.rules"):
+                (etc / "ufw" / filename).write_text(
+                    "-A ufw-before-input -p udp --dport 5353 -j ACCEPT\n"
+                    "-A ufw-before-input -p udp --dport 1900 -j ACCEPT\nCOMMIT\n")
+            with (patch.object(network, "ETC", etc), patch.object(network, "cmd") as run,
+                  patch.object(network, "reconcile_rules") as rules):
+                network.mdns_firewall([("eno1", ipaddress.IPv4Network("192.0.2.0/24"))])
+                self.assertEqual((etc / "ufw/before.rules").read_text(), "COMMIT\n")
+                self.assertEqual((etc / "ufw/before6.rules").read_text(), "COMMIT\n")
+                run.assert_called_once_with("ufw", "reload")
+                rules.assert_called_once_with(network.MDNS_COMMENT, {
+                    "5353/udp on eno1 ALLOW IN 192.0.2.0/24":
+                    ("in", "on", "eno1", "from", "192.0.2.0/24", "to", "any", "port", "5353", "proto", "udp")})
+
+    def test_watchdog_requires_three_consecutive_results_and_wifi(self):
+        state = (0, False)
+        for ok, expected in [
+            (False, (-1, False)), (False, (-2, False)), (True, (1, False)),
+            (False, (-1, False)), (False, (-2, False)), (False, (-3, True)),
+            (True, (1, True)), (False, (-1, True)), (True, (1, True)), (True, (2, True)), (True, (3, False)),
+        ]:
+            state = network.update_watchdog(*state, ok, True)
+            self.assertEqual(state, expected)
+        self.assertEqual(network.update_watchdog(-2, False, False, False), (-3, False))
+        self.assertEqual(network.update_watchdog(-3, True, False, False), (-3, False))
+
+    def test_watchdog_bound_probe_and_only_eligible_wifi_can_trigger_backup(self):
+        with tempfile.TemporaryDirectory() as root:
+            run_dir = Path(root)
+            marker = run_dir / "watchdog"
+            marker.write_text("-2 0\n")
+            for kind, expect in [("ethernet", "0"), ("wifi", "1")]:
+                with self.subTest(kind=kind):
+                    with (patch.object(network, "RUN", run_dir),
+                          patch.object(network, "routes", side_effect=[
+                              [{"dev": "eno1", "prefsrc": config.CABLE_GUEST}], [{"dev": "backup0"}]]),
+                          patch.object(network, "devices", return_value=[("backup0", kind, "connected")]),
+                          patch.object(network, "saved_cable_iface", return_value="eno1"),
+                          patch.object(network, "ensure_cable_routes"),
+                          patch.object(network, "probe_cable", return_value=False) as probe,
+                          patch.object(network, "set_default_route") as default,
+                          contextlib.redirect_stdout(io.StringIO()) as output):
+                        network.watchdog(cable())
+                        self.assertEqual(marker.read_text(), f"-3 {expect}\n")
+                        probe.assert_called_once_with("eno1")
+                        default.assert_called_once_with("eno1", True, expect == "1")
+                        self.assertEqual("Wi-Fi backup selected." in output.getvalue(), expect == "1")
+
+    @unittest.skipUnless(hasattr(network.socket, "SO_BINDTODEVICE"), "Cable probes require Linux")
+    def test_tls_probe_binds_socket_to_cable_and_requires_trusted_tls(self):
+        with (patch.object(network.socket, "socket") as socket,
+              patch.object(network.ssl, "create_default_context") as context):
+            transport = socket.return_value.__enter__.return_value
+            self.assertTrue(network.probe_cable("eno1"))
+            transport.setsockopt.assert_called_once_with(network.socket.SOL_SOCKET,
+                                                         network.socket.SO_BINDTODEVICE, b"eno1\0")
+            transport.connect.assert_called_once_with(("1.1.1.1", 443))
+            wrap = context.return_value.wrap_socket
+            wrap.assert_called_once_with(transport, server_hostname="1.1.1.1")
+            wrap.side_effect = network.ssl.SSLCertVerificationError()
+            self.assertFalse(network.probe_cable("eno1"))
+
+    def test_cable_profile_sets_fixed_addresses_and_restores_lan_on_exit(self):
+        with tempfile.TemporaryDirectory() as root:
+            etc = Path(root)
+            conf = etc / "NetworkManager/conf.d"
+            conf.mkdir(parents=True)
+            with (patch.object(network, "ETC", etc), patch.object(network, "RUN", etc),
+                  patch.object(network, "saved_cable_iface", side_effect=["", "", "eno1"]),
+                  patch.object(network, "devices", return_value=[("eno2", "ethernet", "connected")]),
+                  patch.object(network, "cmd") as cmd, patch.object(network, "ensure_cable_routes"),
+                  patch.object(network, "clear_cable_routes") as clear):
+                network.configure_link("cable", "eno1")
+                args = next(c.args for c in cmd.call_args_list if c.args[:3] == ("nmcli", "connection", "add"))
+                self.assertIn("192.168.137.2/24", args)
+                self.assertIn("192.168.137.1", args)
+                self.assertIn("100", args)
+                path = conf / "90-tds-no-auto-wired.conf"
+                self.assertIn("match-device=interface-name:=eno2", path.read_text())
+                network.configure_link("lan")
+                cmd.assert_any_call("nmcli", "connection", "delete", "id", network.CABLE_PROFILE)
+                cmd.assert_any_call("nmcli", "-w", "5", "device", "connect", "eno1", check=False)
+                self.assertFalse(path.exists())
+                clear.assert_called_once_with()
+
+    def test_cable_policy_routes_are_fail_closed_when_interface_down(self):
+        with (patch.object(network, "routes", return_value=[]),
+              patch.object(network, "cmd") as run, patch.object(network, "replace_rule") as rule):
+            network.ensure_cable_routes("eno1")
+            rule.assert_called_once_with("9137", "to", config.CABLE_HOST)
+            self.assertIn(call("ip", "-4", "route", "replace", "unreachable", "default", "metric", "32767",
+                               "table", network.CABLE_TABLE), run.call_args_list)
+            self.assertIn(call("ip", "-4", "route", "del", "default", "metric", "100",
+                               "table", network.CABLE_TABLE, check=False), run.call_args_list)
+
+    def test_cable_selection_prefers_carrier_and_requires_choice_if_ambiguous(self):
+        with (patch.object(network, "devices", return_value=[
+                ("none", "ethernet", "unavailable"), ("eno1", "ethernet", "connected"),
+                ("wlan0", "wifi", "connected")]), patch.object(main, "saved_cable_iface", return_value="")):
+            self.assertEqual(main.select_cable(), "eno1")
+        with (patch.object(main, "saved_cable_iface", return_value=""),
+              patch.object(main, "cable_adapters", return_value=["eno1", "eno2"]),
+              patch.object(main.os, "isatty", return_value=False), patch.object(main, "menu") as menu):
+            with self.assertRaises(config.KioskError):
+                main.select_cable()
+            menu.assert_not_called()
+            with patch.object(main.os, "isatty", return_value=True):
+                menu.return_value = "eno2"
+                self.assertEqual(main.select_cable(), "eno2")
+
+
+class FrontDoorTests(unittest.TestCase):
+    def test_wired_lan_skips_picker_and_persists_choice_once(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            with (patch.multiple(main, CHOICE=root / "chosen", PIN=root / "pin", SETTINGS=root / "kiosk.conf"),
+                  patch.object(main, "menu", return_value="lan") as menu, patch.object(main, "configure_link"),
+                  patch.object(main, "wired_lan", return_value=True), patch.object(main, "picker") as picker):
+                main.firstboot(lan())
+                main.firstboot(lan())
+                self.assertTrue(main.CHOICE.exists())
+                self.assertEqual(config.read_settings(main.SETTINGS), lan())
+                menu.assert_called_once()
+                picker.assert_not_called()
+
+    def test_cable_can_skip_backup_and_hyperv_bypasses_ui(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            with (patch.multiple(main, CHOICE=root / "chosen", PIN=root / "pin", SETTINGS=root / "kiosk.conf"),
+                  patch.object(main, "menu", return_value="cable") as menu,
+                  patch.object(main, "accept", return_value=False), patch.object(main, "picker") as picker,
+                  patch.object(main, "select_cable", return_value="eno1"), patch.object(main, "configure_link") as link):
+                main.firstboot(settings())
+                menu.assert_not_called()
+                main.firstboot(lan())
+                link.assert_called_once_with("cable", "eno1")
+                self.assertEqual(config.read_settings(main.SETTINGS), cable())
+                picker.assert_not_called()
+
+    def test_non_root_and_unknown_command_denied(self):
+        with patch.object(main.os, "geteuid", return_value=1000), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main.main(), 1)
+        with (patch.object(main, "read_settings", return_value=lan()),
+              patch.object(main, "lock", return_value=contextlib.nullcontext())):
+            with self.assertRaises(config.KioskError):
+                main.run(["invalid"])
+
+    def test_service_status_uses_trusted_https_and_returns_fail(self):
+        commands = []
+
+        def succeeds(*args, **_):
+            commands.append(args)
+            return args[0] not in {"curl", "systemctl"}
+
+        with (patch.object(main, "routes", return_value=[{"dev": "eno1"}]),
+              patch.object(main, "succeeds", side_effect=succeeds),
+              patch.object(main, "ufw_rules", return_value=[]), contextlib.redirect_stdout(io.StringIO()) as output):
+            self.assertEqual(main.status(settings()), 1)
+        health = next(args for args in commands if args[0] == "curl")
+        self.assertIn("https://192.0.2.10:8111/up", health)
+        self.assertNotIn("-k", health)
+        self.assertIn("FAIL Service Desk HTTPS", output.getvalue())
+
+    @unittest.skipUnless(os.name == "posix", "GRUB generator uses Bash")
+    def test_grub_reuses_boot_device_kernel_initrd_and_text_flags(self):
+        script = (GUEST / "etc/grub.d/41_tds_maintenance").read_text()
+        with tempfile.TemporaryDirectory() as root:
+            fixture = Path(root) / "grub-source"
+            fixture.write_text("#!/bin/sh\ncat <<'EOF'\nmenuentry 'Ubuntu' {\n"
+                               "    search --fs-uuid --set=root SAMPLE\n"
+                               "    linux /vmlinuz-6.8 root=UUID=SAMPLE ro quiet\n"
+                               "    initrd /initrd.img-6.8\n}\nmenuentry 'Other' {\n}\nEOF\n")
+            fixture.chmod(0o755)
+            command = script.replace("/etc/grub.d/10_linux", str(fixture))
+            rendered = subprocess.run(["bash", "-c", command], check=True, capture_output=True, text=True).stdout
+            self.assertIn("TDS kiosk maintenance (text console)", rendered)
+            self.assertIn("search --fs-uuid --set=root SAMPLE", rendered)
+            self.assertIn("root=UUID=SAMPLE ro quiet systemd.unit=multi-user.target", rendered)
+            self.assertIn("systemd.mask=lightdm.service", rendered)
+            self.assertIn("initrd /initrd.img-6.8", rendered)
+            self.assertNotIn("Other", rendered)
+            fixture.write_text("#!/bin/sh\nexit 0\n")
+            self.assertNotEqual(subprocess.run(["bash", "-c", command], capture_output=True).returncode, 0)
+
+
+class WifiAndSnapTests(unittest.TestCase):
+    def test_wifi_scan_handles_escape_characters_and_security(self):
+        rows = wifi.scan_rows("A\\:B:80:WPA2 WPA3\nBack\\\\slash:50:--\n:10:WPA2\nignored\n")
+        self.assertEqual(rows, {"A:B": ("80", "WPA2 WPA3"), "Back\\slash": ("50", "--")})
+        self.assertEqual(wifi.security_mode("WPA2 WPA3"), "wpa-psk")
+        self.assertEqual(wifi.security_mode("WPA3"), "sae")
+        self.assertEqual(wifi.security_mode("--"), "open")
+        self.assertIsNone(wifi.security_mode("WPA2 802.1X"))
+        self.assertFalse(wifi.valid_password("wpa-psk", "short"))
+        self.assertTrue(wifi.valid_password("wpa-psk", "A" * 64))
+        self.assertFalse(wifi.valid_password("wpa-psk", "Z" * 64))
+        self.assertFalse(wifi.valid_password("sae", "invalid\nnewline"))
+
+    def test_no_adapter_offers_continue_and_retry(self):
+        with patch.object(wifi, "devices", return_value=[]), patch.object(wifi, "menu", return_value="Continue") as menu:
+            self.assertFalse(wifi.picker(allow_skip=True))
+            self.assertIn(("Continue", "Continue without Wi-Fi"), menu.call_args.args[1])
+
+    def test_open_network_does_not_ask_for_password(self):
+        with (patch.object(wifi, "devices", return_value=[("wlan0", "wifi", "disconnected")]),
+              patch.object(wifi, "cmd", return_value=result("Sample:50:--\n")),
+              patch.object(wifi, "menu", return_value="0"),
+              patch.object(wifi, "dialog") as dialog, patch.object(wifi, "message") as message,
+              patch.object(wifi, "connect", return_value="") as connect):
+            self.assertTrue(wifi.picker(allow_skip=True))
+            dialog.assert_not_called()
+            connect.assert_called_once_with("wlan0", "Sample", "open", "", False)
+            message.assert_called_once_with("Wi-Fi connected.")
+
+    def test_password_is_only_in_0600_profile_and_failed_attempt_is_removed(self):
+        with tempfile.TemporaryDirectory() as root:
+            etc = Path(root)
+            directory = etc / "NetworkManager/system-connections"
+            directory.mkdir(parents=True)
+            password = "fictional\\ test password"
+            for success in (False, True):
+                def nmcli(*args, **_):
+                    self.assertNotIn(password, " ".join(args))
+                    if args[1:3] == ("connection", "load"):
+                        profile = Path(args[-1])
+                        self.assertEqual(stat.S_IMODE(profile.stat().st_mode), 0o600)
+                        self.assertIn(r"psk=fictional\\\stest\spassword", profile.read_text())
+                        self.assertIn("ssid=65;58;66;", profile.read_text())
+                    if args[1:3] == ("-w", "35") and not success:
+                        return result(code=3)
+                    if "GENERAL.REASON" in args:
+                        return result("7 (Secrets were required)\n")
+                    return result()
+
+                with self.subTest(success=success), patch.multiple(wifi, ETC=etc, cmd=nmcli):
+                    message = wifi.connect("wlan0", "A:B", "wpa-psk", password, True)
+                    self.assertNotIn(password, message)
+                    self.assertEqual(bool(message), not success)
+                    self.assertEqual(len(list(directory.iterdir())), int(success))
+
+    def test_bundled_snaps_are_acknowledged_before_install(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(main, "STATE", Path(root)):
+            bundle = Path(root) / "snaps"
+            bundle.mkdir()
+            for name in ("chromium_1", "core22_2"):
+                (bundle / f"{name}.snap").touch()
+                (bundle / f"{name}.assert").touch()
+            with patch.object(main, "cmd") as cmd, patch.object(main, "succeeds", return_value=True):
+                main.install_snaps()
+                self.assertEqual(cmd.call_args_list, [
+                    call("snap", "ack", str(bundle / "chromium_1.assert")),
+                    call("snap", "ack", str(bundle / "core22_2.assert")),
+                    call("snap", "install", "--transaction=all-snaps", str(bundle / "chromium_1.snap"),
+                         str(bundle / "core22_2.snap"), timeout=1800)])
+            with patch.object(main, "cmd", side_effect=subprocess.CalledProcessError(1, "snap ack")) as cmd:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    main.install_snaps()
+                cmd.assert_called_once_with("snap", "ack", str(bundle / "chromium_1.assert"))
+            (bundle / "core22_2.assert").unlink()
+            with patch.object(main, "cmd") as cmd, self.assertRaises(config.KioskError):
+                main.install_snaps()
+                cmd.assert_not_called()
+
+    def test_snap_store_used_only_without_bundle(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(main, "STATE", Path(root)):
+            with patch.object(main, "succeeds", return_value=False), patch.object(main, "cmd") as cmd:
+                main.install_snaps()
+                cmd.assert_called_once_with("snap", "install", "chromium", "--channel=latest/stable", timeout=1800)
