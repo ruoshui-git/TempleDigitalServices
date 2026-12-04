@@ -109,6 +109,12 @@ if ($fileBacked) {
 }
 $action = if ($SettingsOnly) { 'Replace the CIDATA settings partition' } else { 'Build the TDS kiosk installer' }
 if (!$PSCmdlet.ShouldProcess($description, $action)) { return }
+$ca = if (Test-Path -LiteralPath $paths.CA -PathType Leaf) { Get-TdsLocalCA $paths.CA }
+try {
+    if (!$ca -or !(Test-TdsSiteCA $ca)) {
+        throw 'Kiosk USB media requires a site CA. Run New-SiteCA.ps1 -BackupPath <file.pfx> once, then Install-Runtime.ps1 -SiteCA <file.pfx>.'
+    }
+} finally { if ($ca) { $ca.Dispose() } }
 if (!$fileBacked) {
     $message = if ($SettingsOnly) { 'Erase and replace CIDATA on this USB disk?' } else { 'Erase this USB disk and build the kiosk installer?' }
     if (!$PSCmdlet.ShouldContinue($message, $description)) { return }

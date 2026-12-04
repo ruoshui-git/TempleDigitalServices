@@ -6,11 +6,34 @@
 	frankenphp
 }
 
+(device_setup) {
+	@device_setup {
+		method GET HEAD
+		expression `{http.request.local.host} != '' && {http.request.local.host} != '{args[1]}' && {http.request.orig_uri}.matches('^/device-setup/(site-ca[.]crt|site-ca[.]mobileconfig)?([?].*)?$')`
+	}
+	handle @device_setup {
+		root * "{args[0]}"
+		header {
+			Cache-Control "no-store"
+			Content-Security-Policy "default-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+			Referrer-Policy "no-referrer"
+			X-Content-Type-Options nosniff
+		}
+		header /device-setup/site-ca.crt Content-Type application/x-x509-ca-cert
+		header /device-setup/site-ca.mobileconfig Content-Type application/x-apple-aspen-config
+		uri strip_prefix /device-setup
+		file_server
+	}
+}
+
 {$TDS_HTTPS_SITES} {
 	bind {$TDS_BIND_ADDRESSES}
 	tls internal
 	root * "{$TDS_PUBLIC_ROOT}"
-	php_server
+	{$TDS_DEVICE_SETUP_IMPORT}
+	handle {
+		php_server
+	}
 }
 
 {$TDS_MOCK_SITES} {

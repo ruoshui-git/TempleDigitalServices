@@ -31,6 +31,12 @@ if ($existing) { $action = "Replace existing VM registration and checkpoints (re
 if (!$PSCmdlet.ShouldProcess($vmName, $action)) { return }
 Assert-TdsFirewallAdministrator
 Assert-TdsNoReparsePoints $paths.CA
+$ca = Get-TdsLocalCA $paths.CA
+try {
+    if (!(Test-TdsSiteCA $ca)) {
+        Write-Warning 'This VM will trust the per-host CA. It will need updated settings after the host imports a site CA.'
+    }
+} finally { $ca.Dispose() }
 Assert-TdsNoReparsePoints $MaintenanceHashFile
 Assert-TdsPrivateAcl $MaintenanceHashFile
 
