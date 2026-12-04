@@ -1,6 +1,7 @@
 import { onBeforeUnmount, onMounted, watch, type Ref } from 'vue';
 
 const retryDelays = [1_000, 2_000, 5_000, 10_000];
+const stableHoldMs = 30_000;
 
 export function useKioskWakeLock(paired: Ref<boolean>) {
     let sentinel: WakeLockSentinel | undefined;
@@ -50,20 +51,31 @@ export function useKioskWakeLock(paired: Ref<boolean>) {
             } else if (lock.released) {
                 if (!resync) scheduleRetry();
             } else {
+                const acquiredAt = performance.now();
                 sentinel = lock;
                 lock.addEventListener(
                     'release',
                     () => {
                         if (sentinel !== lock) return;
                         sentinel = undefined;
+                        if (performance.now() - acquiredAt >= stableHoldMs)
+                            retries = 0;
                         scheduleRetry();
                     },
                     { once: true },
                 );
             }
-        } catch {
-            // Wake lock is optional and the browser may deny it.
-            if (retrying && !resync) scheduleRetry();
+        } catch (error) {
+            if (
+                retrying &&
+                !resync &&
+                !(
+                    error instanceof DOMException &&
+                    error.name === 'NotAllowedError'
+                )
+            ) {
+                scheduleRetry();
+            }
         } finally {
             pending = false;
             if (resync) {

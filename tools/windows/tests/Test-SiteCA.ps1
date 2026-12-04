@@ -1,11 +1,15 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([switch]$WithWslOpenSsl, [string]$FrankenPhp)
+param([switch]$WithWslOpenSsl, [string]$FrankenPhp, [ValidateRange(1024, 65524)][int]$RoutePortBase = 8340)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $scripts = Split-Path -Parent $PSScriptRoot
 $module = Import-Module (Join-Path $scripts 'lib/TdsDemo.psm1') -Force -DisableNameChecking -PassThru
+$routePorts = (Get-TdsPorts $RoutePortBase @('service-desk'))['service-desk']
+$routeHttp = "http://127.0.0.1:$($routePorts.Http)"
+$routeHttps = "https://127.0.0.1:$($routePorts.Https)"
+$routeMock = "https://127.0.0.1:$($routePorts.Mock)"
 $root = Join-Path ([IO.Path]::GetTempPath()) "tds-site-ca-$([guid]::NewGuid())"
 $paths = Get-TdsPaths $root
 $script:assertions = 0
@@ -142,7 +146,7 @@ function Test-WindowsStart($LegacyCA) {
     $site = Get-TdsLocalCA $paths.CA
     try {
         $result = & $module {
-            param($starter, $fixture, $site, $legacy, $fixtureModule)
+            param($starter, $fixture, $site, $legacy, $fixtureModule, $portBase)
             function Import-Module {}
             function Get-TdsPaths([string]$DataRoot) {
                 if ($DataRoot -cne $fixture.Home) { throw 'Unexpected startup root.' }
@@ -166,7 +170,7 @@ function Test-WindowsStart($LegacyCA) {
 
             $ast = [Management.Automation.Language.Parser]::ParseFile($starter, [ref]$null, [ref]$null)
             $start = $fixtureModule.NewBoundScriptBlock($ast.GetScriptBlock())
-            $argsForStart = @{ DataRoot = $fixture.Home; PortBase = 8340; NoOpen = $true }
+            $argsForStart = @{ DataRoot = $fixture.Home; PortBase = $portBase; NoOpen = $true }
             $lan = @([pscustomobject]@{ Kind = 'WiFi'; Address = '10.1.2.3' },
                 [pscustomobject]@{ Kind = 'DefaultSwitch'; Address = '10.1.2.4' })
             & $start @argsForStart -LoopbackOnly -WhatIf
@@ -181,10 +185,10 @@ function Test-WindowsStart($LegacyCA) {
             finally { Write-TdsAtomicText $fixture.CA $site.ExportCertificatePem() }
             @{ PreviewClean = $previewClean; Named = $named; LeafPem = $leafPem; Switch = $switch;
                 Rejection = $rejection; PerHost = $perHost }
-        } $starter $fixture $site $LegacyCA $module
+        } $starter $fixture $site $LegacyCA $module $RoutePortBase
         Assert-True $result.PreviewClean 'Start-Demo WhatIf writes no setup files'
         $fingerprint = $site.GetCertHashString('SHA256')
-        Assert-True ($result.Named.Environment.TDS_DEVICE_SETUP_URL -ceq 'http://example-host.local:8340/device-setup/' -and
+        Assert-True ($result.Named.Environment.TDS_DEVICE_SETUP_URL -ceq "http://example-host.local:$RoutePortBase/device-setup/" -and
             $result.Named.Environment.TDS_SITE_CA_SHA256 -ceq $fingerprint -and $result.Named.Config.Contains('import device_setup')) `
             'Start-Demo passes the LAN setup URL and fingerprint to Service Desk'
         $leaf = [Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPem($result.LeafPem)
@@ -198,7 +202,7 @@ function Test-WindowsStart($LegacyCA) {
                 'Start-Demo mints the seven-day Service Desk leaf with the exact bind addresses and LAN name'
             Test-Chain $leaf $site $null $true 'accepts the Service Desk startup leaf'
         } finally { $leaf.Dispose() }
-        Assert-True ($result.Switch.Environment.TDS_DEVICE_SETUP_URL -ceq 'http://10.1.2.4:8340/device-setup/') `
+        Assert-True ($result.Switch.Environment.TDS_DEVICE_SETUP_URL -ceq "http://10.1.2.4:$RoutePortBase/device-setup/") `
             'Start-Demo advertises the switch address when selected'
         Assert-True ($result.Rejection -match 'cannot issue.*IP address') `
             'Start-Demo rejects a listener outside the site CA name constraints'
@@ -427,6 +431,8 @@ function Test-WindowsInstall($Ca, [string]$Backup) {
 }
 
 function Test-SetupListener($Fixture, [string]$Config, [string]$Fingerprint, [string]$Executable, [switch]$Cable) {
+    $namedHttp = "http://fixture-host.local:$($routePorts.Http)"
+    $namedHttps = "https://fixture-host.local:$($routePorts.Https)"
     $start = @{
         FilePath = $Executable
         ArgumentList = @('run', '--config', ('"{0}"' -f $Config), '--adapter', 'caddyfile')
@@ -439,7 +445,7 @@ function Test-SetupListener($Fixture, [string]$Config, [string]$Fingerprint, [st
     try {
         $ready = $false
         for ($attempt = 0; $attempt -lt 40 -and !$server.HasExited; $attempt++) {
-            $null = curl.exe -q --silent --noproxy '*' --max-time 1 'http://127.0.0.1:8340/up'
+            $null = curl.exe -q --silent --noproxy '*' --max-time 1 "$routeHttp/up"
             if ($LASTEXITCODE -eq 0) { $ready = $true; break }
             Start-Sleep -Milliseconds 250
         }
@@ -447,14 +453,14 @@ function Test-SetupListener($Fixture, [string]$Config, [string]$Fingerprint, [st
         $headers = Join-Path $root 'headers.txt'
         $body = Join-Path $root 'response.bin'
         $common = @('-q', '--silent', '--show-error', '--noproxy', '*', '--max-time', '5', '--ssl-revoke-best-effort', '--cacert', $Fixture.CA,
-            '--resolve', 'fixture-host.local:8340:127.0.0.1', '--resolve', 'fixture-host.local:8341:127.0.0.1',
+            '--resolve', "fixture-host.local:$($routePorts.Http):127.0.0.1", '--resolve', "fixture-host.local:$($routePorts.Https):127.0.0.1",
             '--dump-header', $headers, '--output', $body, '--write-out', '%{http_code}')
         if ($Cable) {
-            $status = curl.exe @common 'https://127.0.0.1:8341/device-setup/site-ca.crt'
+            $status = curl.exe @common "$routeHttps/device-setup/site-ca.crt"
             Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '404') 'HTTPS setup is denied at the cable local listener address'
             return
         }
-        foreach ($origin in 'http://127.0.0.1:8340', 'https://127.0.0.1:8341') {
+        foreach ($origin in $routeHttp, $routeHttps) {
             foreach ($route in '/device-setup/', '/device-setup/site-ca.crt') {
                 $expectedType = switch ($route) {
                     '/device-setup/' { 'text/html' }
@@ -474,25 +480,25 @@ function Test-SetupListener($Fixture, [string]$Config, [string]$Fingerprint, [st
                 Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '200') "HEAD $origin$route is allowed"
             }
         }
-        $status = curl.exe @common 'http://fixture-host.local:8340/device-setup/'
+        $status = curl.exe @common "$namedHttp/device-setup/"
         Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '200') 'The named LAN setup link serves the page over HTTP'
-        $status = curl.exe @common 'https://fixture-host.local:8341/device-setup/'
+        $status = curl.exe @common "$namedHttps/device-setup/"
         Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '200') 'The named LAN setup link serves the page over trusted HTTPS'
-        $status = curl.exe @common 'http://fixture-host.local:8340/kiosk?probe=1'
+        $status = curl.exe @common "$namedHttp/kiosk?probe=1"
         $redirectHeaders = Get-Content -LiteralPath $headers -Raw
         Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '301' -and
-            $redirectHeaders -match '(?im)^location: https://fixture-host\.local:8341/kiosk\?probe=1\s*$') 'Named LAN redirects preserve the host, path and query'
+            $redirectHeaders -match "(?im)^location: $([regex]::Escape("$namedHttps/kiosk?probe=1"))\s*$") 'Named LAN redirects preserve the host, path and query'
         foreach ($denied in '/device-setup', '/device-setup/index.html', '/device-setup/extra', '/DEVICE-SETUP/', '/device-setup/%73ite-ca.crt', '/device-setup/site-ca.mobileconfig') {
-            $status = curl.exe @common "http://127.0.0.1:8340$denied"
+            $status = curl.exe @common "$routeHttp$denied"
             Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '301') "HTTP still redirects $denied"
-            $status = curl.exe @common "https://127.0.0.1:8341$denied"
+            $status = curl.exe @common "$routeHttps$denied"
             Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '404') "HTTPS app handles $denied without exposing setup files"
         }
-        $status = curl.exe @common -X POST 'https://127.0.0.1:8341/device-setup/site-ca.crt'
+        $status = curl.exe @common -X POST "$routeHttps/device-setup/site-ca.crt"
         Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '404') 'HTTPS denies a setup POST'
-        $status = curl.exe @common -X POST 'http://127.0.0.1:8340/device-setup/site-ca.crt'
+        $status = curl.exe @common -X POST "$routeHttp/device-setup/site-ca.crt"
         Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '301') 'HTTP redirects a setup POST without disclosing assets'
-        $status = curl.exe @common 'https://127.0.0.1:8342/device-setup/site-ca.crt'
+        $status = curl.exe @common "$routeMock/device-setup/site-ca.crt"
         Assert-True ($LASTEXITCODE -eq 0 -and $status -eq '404') 'The mock form listener never exposes setup'
     } finally {
         if (!$server.HasExited) { Stop-Process -InputObject $server; $server.WaitForExit() }
@@ -504,16 +510,19 @@ function Test-DeviceSetup([string]$Executable) {
     $authority = Get-TdsLocalCA $paths.CA
     try {
         $fixtureFingerprint = $authority.GetCertHashString('SHA256')
-        $setup = Write-TdsDeviceSetup $paths $authority 'https://127.0.0.1:8341/kiosk'
+        $kioskUrl = "$routeHttps/kiosk"
+        $setup = Write-TdsDeviceSetup $paths $authority $kioskUrl
         $profilePath = Join-Path $setup 'site-ca.mobileconfig'
         Assert-True (!(Get-TdsItem $profilePath)) 'Device setup creates no Apple profile'
         Write-TdsAtomicText $profilePath 'fixture stale profile'
-        $null = Write-TdsDeviceSetup $paths $authority 'https://127.0.0.1:8341/kiosk'
+        $null = Write-TdsDeviceSetup $paths $authority $kioskUrl
         Assert-True (!(Get-TdsItem $profilePath)) 'Device setup removes a stale Apple profile from the run directory'
         $html = Get-Content -LiteralPath (Join-Path $setup 'index.html') -Raw
-        Assert-True ($html -match '添加设备' -and $html -match 'Add a device' -and $html -match 'https://127.0.0.1:8341/kiosk' -and
-            $html -match 'site-ca\.crt' -and $html -notmatch '\.mobileconfig' -and $html -match '更多详细信息' -and
-            $html -match 'More Details') 'The bilingual setup page links the certificate and kiosk and explains the iOS fingerprint check'
+        Assert-True ($html -match '添加设备' -and $html -match 'Add a device' -and $html.Contains($kioskUrl) -and
+            $html -match 'site-ca\.crt' -and $html -notmatch '\.mobileconfig' -and
+            $html -match '安装」前.*只包含一张证书.*更多详细信息.*SHA-256 指纹' -and
+            $html -match 'Before tapping Install.*only payload.*SHA-256 fingerprint under More Details') `
+            'The bilingual setup page links the certificate and kiosk and describes the pre-install iOS checks'
         $fileNames = @(Get-ChildItem -LiteralPath $setup -Force -Name)
         $der = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $setup 'site-ca.crt'))
         try {
@@ -529,8 +538,8 @@ function Test-DeviceSetup([string]$Executable) {
             (Get-TdsDeviceSetupHost @() '' '') -ceq '127.0.0.1') 'Setup link chooses the LAN name, switch address or loopback without advertising the cable'
     } finally { $authority.Dispose() }
     if (!$Executable) { return }
-    if (Get-NetTCPConnection -State Listen -LocalPort 8340, 8341, 8342 -ErrorAction SilentlyContinue) {
-        throw 'The site CA route test requires free loopback ports 8340–8342.'
+    if (Get-NetTCPConnection -State Listen -LocalPort @($routePorts.Http, $routePorts.Https, $routePorts.Mock) -ErrorAction SilentlyContinue) {
+        throw "The site CA route test requires free loopback ports $RoutePortBase–$($routePorts.Mock)."
     }
     $fixture = $paths.Clone()
     $fixture.Project = Join-Path $root 'caddy-fixture'
@@ -539,7 +548,7 @@ function Test-DeviceSetup([string]$Executable) {
     $null = New-Item -ItemType Directory -Force -Path $infra, $public
     Copy-Item -LiteralPath (Join-Path $paths.Project 'infra/caddy/service-desk.Caddyfile') -Destination $infra
     Write-TdsAtomicText (Join-Path $public 'index.php') '<?php http_response_code(404); echo "fixture";'
-    $ports = (Get-TdsPorts 8340 @('service-desk'))['service-desk']
+    $ports = $routePorts
     $internalConfig = New-TdsCaddyfile $fixture 'service-desk' $ports @('127.0.0.1')
     $null = Invoke-TdsNative $Executable @('validate', '--config', $internalConfig, '--adapter', 'caddyfile') 2>&1
     $rootCA = Get-TdsLocalCA $paths.CA

@@ -11,9 +11,59 @@ type WakeLockTest = {
   acquired: number;
   released: number;
   requests: number;
-  denied: boolean;
+  error: "NotAllowedError" | "AbortError" | null;
   drop: () => void;
 };
+
+function fakeWakeLock(kiosk: Page) {
+  return kiosk.addInitScript(() => {
+    class Sentinel extends EventTarget {
+      released = false;
+
+      async release() {
+        record.released++;
+        this.drop();
+      }
+
+      drop() {
+        this.released = true;
+        this.dispatchEvent(new Event("release"));
+      }
+    }
+
+    let sentinel: Sentinel | undefined;
+    const record: WakeLockTest = {
+      acquired: 0, released: 0, requests: 0, error: null,
+      drop: () => sentinel?.drop(),
+    };
+    Object.assign(window, { wakeLockTest: record });
+    Object.defineProperty(navigator, "wakeLock", {
+      value: { request: async (kind: string) => {
+        if (kind !== "screen") throw new Error("Expected a screen wake lock");
+        record.requests++;
+        if (record.error) throw new DOMException("Wake lock failed", record.error);
+        record.acquired++;
+        sentinel = new Sentinel();
+        return sentinel;
+      } },
+    });
+  });
+}
+
+function wakeLockControls(kiosk: Page) {
+  const wakeLock = () => kiosk.evaluate(() => {
+    const { acquired, released, requests } = (window as Window & { wakeLockTest: WakeLockTest }).wakeLockTest;
+    return { acquired, released, requests };
+  });
+  const setWakeLockError = (error: WakeLockTest["error"]) => kiosk.evaluate((value) => {
+    (window as Window & { wakeLockTest: WakeLockTest }).wakeLockTest.error = value;
+  }, error);
+  const dropWakeLock = () => kiosk.evaluate(() => {
+    const lock = (window as Window & { wakeLockTest: WakeLockTest }).wakeLockTest;
+    lock.drop();
+  });
+  return { wakeLock, setWakeLockError, dropWakeLock };
+}
 
 function setHidden(page: Page, hidden: boolean) {
   return page.evaluate((value) => {
@@ -21,6 +71,47 @@ function setHidden(page: Page, hidden: boolean) {
     document.dispatchEvent(new Event("visibilitychange"));
   }, hidden);
 }
+
+test("replenishes the wake-lock retry budget only after a stable hold", async ({ page: kiosk, browserName }) => {
+  test.skip(browserName !== "chromium", "Uses the Chromium wake-lock fixture");
+  await fakeWakeLock(kiosk);
+  const { wakeLock, dropWakeLock } = wakeLockControls(kiosk);
+  const workstation = "0".repeat(26);
+  await kiosk.route(`${serviceDesk}/kiosk/state`, (route) => route.fulfill({
+    headers: { ETag: `W/"${workstation}.1.0"` },
+    json: {
+      generation: 1,
+      screen: {
+        screen_id: workstation, type: "welcome", origin: "manual", payload: {}, presented_at: "2026-01-01T00:00:00Z",
+      },
+    },
+  }));
+  await kiosk.clock.install();
+  await kiosk.goto(`${serviceDesk}/kiosk`);
+  await expect.poll(wakeLock).toMatchObject({ acquired: 1, requests: 1 });
+  await kiosk.clock.pauseAt(Date.now() + 1_000);
+
+  for (let acquired = 1; acquired <= 6; acquired++) {
+    await kiosk.clock.fastForward(30_000);
+    await dropWakeLock();
+    await kiosk.clock.fastForward(999);
+    expect(await wakeLock()).toMatchObject({ acquired, requests: acquired });
+    await kiosk.clock.fastForward(1);
+    expect(await wakeLock()).toMatchObject({ acquired: acquired + 1, requests: acquired + 1 });
+  }
+
+  for (const [index, backoff] of [2_000, 5_000, 10_000].entries()) {
+    // The last reacquisition already used the first retry.
+    await dropWakeLock();
+    await kiosk.clock.fastForward(backoff - 1);
+    expect(await wakeLock()).toMatchObject({ acquired: 7 + index, requests: 7 + index });
+    await kiosk.clock.fastForward(1);
+    expect(await wakeLock()).toMatchObject({ acquired: 8 + index, requests: 8 + index });
+  }
+  await dropWakeLock();
+  await kiosk.clock.runFor(30_000);
+  expect(await wakeLock()).toMatchObject({ acquired: 10, requests: 10 });
+});
 
 async function fits(page: Page, action: Locator) {
   await expect(action).toBeVisible();
@@ -104,48 +195,9 @@ for (const orientation of ["portrait", "landscape"]) {
     try {
       if (browserName === "chromium") {
         if (orientation === "portrait") await kiosk.clock.install();
-        await kiosk.addInitScript(() => {
-          class Sentinel extends EventTarget {
-            released = false;
-
-            async release() {
-              record.released++;
-              this.drop();
-            }
-
-            drop() {
-              this.released = true;
-              this.dispatchEvent(new Event("release"));
-            }
-          }
-
-          let sentinel: Sentinel | undefined;
-          const record: WakeLockTest = {
-            acquired: 0, released: 0, requests: 0, denied: false,
-            drop: () => sentinel?.drop(),
-          };
-          Object.assign(window, { wakeLockTest: record });
-          Object.defineProperty(navigator, "wakeLock", {
-            value: { request: async (kind: string) => {
-              if (kind !== "screen") throw new Error("Expected a screen wake lock");
-              record.requests++;
-              if (record.denied) throw new DOMException("Wake lock denied", "NotAllowedError");
-              record.acquired++;
-              sentinel = new Sentinel();
-              return sentinel;
-            } },
-          });
-        });
+        await fakeWakeLock(kiosk);
       }
-      const wakeLock = () => kiosk.evaluate(() => {
-        const { acquired, released, requests } = (window as Window & { wakeLockTest: WakeLockTest }).wakeLockTest;
-        return { acquired, released, requests };
-      });
-      const dropWakeLock = (denied: boolean) => kiosk.evaluate((value) => {
-        const lock = (window as Window & { wakeLockTest: WakeLockTest }).wakeLockTest;
-        lock.denied = value;
-        lock.drop();
-      }, denied);
+      const { wakeLock, setWakeLockError, dropWakeLock } = wakeLockControls(kiosk);
       await staff.goto(`${serviceDesk}/login`);
       await staff.locator("#email").fill("admin@sd.example.test");
       await staff.locator("#password").fill(process.env.TDS_DEMO_PASSWORD ?? "");
@@ -295,7 +347,7 @@ for (const orientation of ["portrait", "landscape"]) {
         kiosk.on("pageerror", (error) => errors.push(error));
         if (orientation === "portrait") {
           await kiosk.clock.pauseAt(Date.now() + 1_000);
-          await dropWakeLock(false);
+          await dropWakeLock();
           await kiosk.clock.fastForward(999);
           expect(await wakeLock()).toMatchObject({ acquired: 2, requests: 2 });
           await kiosk.clock.fastForward(1);
@@ -303,7 +355,8 @@ for (const orientation of ["portrait", "landscape"]) {
 
           await setHidden(kiosk, true);
           await setHidden(kiosk, false);
-          await dropWakeLock(true);
+          await setWakeLockError("AbortError");
+          await dropWakeLock();
           for (const [index, backoff] of [1_000, 2_000, 5_000, 10_000].entries()) {
             await kiosk.clock.fastForward(backoff - 1);
             expect(await wakeLock()).toMatchObject({ acquired: 4, requests: 4 + index });
@@ -313,18 +366,23 @@ for (const orientation of ["portrait", "landscape"]) {
           await kiosk.clock.fastForward(30_000);
           expect(await wakeLock()).toMatchObject({ acquired: 4, requests: 8 });
 
+          await setWakeLockError(null);
           await setHidden(kiosk, true);
           await setHidden(kiosk, false);
-          expect(await wakeLock()).toMatchObject({ acquired: 4, requests: 9 });
-          await kiosk.evaluate(() => {
-            (window as Window & { wakeLockTest: WakeLockTest }).wakeLockTest.denied = false;
-          });
-          await setHidden(kiosk, true);
-          await setHidden(kiosk, false);
+          expect(await wakeLock()).toMatchObject({ acquired: 5, requests: 9 });
+          await setWakeLockError("NotAllowedError");
+          await dropWakeLock();
+          await kiosk.clock.fastForward(1_000);
           expect(await wakeLock()).toMatchObject({ acquired: 5, requests: 10 });
-          await dropWakeLock(true);
-          for (const backoff of [1_000, 2_000, 5_000]) await kiosk.clock.fastForward(backoff);
-          expect(await wakeLock()).toMatchObject({ acquired: 5, requests: 13 });
+          await setWakeLockError(null);
+          await kiosk.clock.runFor(30_000);
+          expect(await wakeLock()).toMatchObject({ acquired: 5, requests: 10 });
+
+          await setHidden(kiosk, true);
+          await setHidden(kiosk, false);
+          expect(await wakeLock()).toMatchObject({ acquired: 6, requests: 11 });
+          await dropWakeLock();
+          await setHidden(kiosk, true);
         }
         await button(staff, "撤销配对").click();
         await staff.getByRole("alertdialog").getByRole("button", { name: "确认", exact: true }).click();
@@ -332,7 +390,8 @@ for (const orientation of ["portrait", "landscape"]) {
         await expect(pair).toBeVisible();
         if (orientation === "portrait") {
           await kiosk.clock.fastForward(30_000);
-          expect(await wakeLock()).toMatchObject({ acquired: 5, requests: 13 });
+          await setHidden(kiosk, false);
+          expect(await wakeLock()).toMatchObject({ acquired: 6, requests: 11 });
         } else {
           await expect.poll(wakeLock).toMatchObject({ acquired: 2, released: 2, requests: 2 });
         }
