@@ -381,7 +381,8 @@ function Test-WindowsInstall($Ca, [string]$Backup) {
                 $store.Entries.Contains($unrelated) -and !$store.Entries.Contains($old)) `
                 'Explicit site replacement preserves site trust and unrelated per-host trust with the same subject'
             Assert-True (!(Get-TdsItem $intermediate) -and !(Get-TdsItem $cached)) 'Import invalidates the previous intermediate and its cached leaves'
-            Assert-Denied $usb 'elevated PowerShell|Cannot find path.*maintenance\.key' `
+            # Match the path, not the localized Windows message (M12 root gate ran on a Spanish locale).
+            Assert-Denied $usb 'elevated PowerShell|maintenance\.key' `
                 'USB creation accepts the installed site CA and reaches the next media preflight guard'
             Test-WindowsStart $old
             Test-KioskVmPolicy $old
