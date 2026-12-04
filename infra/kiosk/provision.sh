@@ -52,7 +52,7 @@ packages=(xubuntu-desktop-minimal dbus-x11 fonts-noto-cjk libnss3-tools snapd uf
     x11-xserver-utils xserver-xorg-input-all avahi-daemon curl iputils-ping)
 if [[ $platform == hardware ]]; then
     packages+=(linux-generic-hwe-24.04 linux-firmware network-manager wpasupplicant avahi-utils
-        libnss-mdns whiptail xserver-xorg-video-all)
+        libnss-mdns whiptail xserver-xorg-video-all upower)
 else
     packages+=(linux-cloud-tools-virtual xserver-xorg-video-fbdev)
 fi
@@ -67,6 +67,15 @@ fi
 ufw default deny incoming
 ufw --force enable
 systemctl enable --now avahi-daemon.service
+if [[ $platform == hardware ]]; then
+    # The offline installer and fresh provisioning both install UPower. A
+    # retry with a legacy provisioning marker may still be missing it.
+    if [[ $(dpkg-query -W -f='${db:Status-Status}' upower 2>/dev/null) != installed ]]; then
+        apt-get -o Acquire::Retries=3 update
+        apt-get -o Acquire::Retries=3 -y --no-install-recommends install upower
+    fi
+    systemctl enable --now upower.service
+fi
 touch "$state/network-ready"
 /usr/local/sbin/tds-kiosk hostwatch
 
@@ -104,6 +113,9 @@ GRUB_DEFAULT=0
 GRUB_TIMEOUT_STYLE=menu
 GRUB_TIMEOUT=5
 GRUB_RECORDFAIL_TIMEOUT=5
+EOF
+cat >/etc/default/grub.d/99-tds-quiet.cfg <<'EOF'
+GRUB_CMDLINE_LINUX_DEFAULT="${GRUB_CMDLINE_LINUX_DEFAULT:-} quiet loglevel=3"
 EOF
 update-grub
 

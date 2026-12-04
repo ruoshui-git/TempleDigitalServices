@@ -3,6 +3,7 @@ import io
 import ipaddress
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -44,6 +45,141 @@ def cable():
 
 def result(stdout="", code=0):
     return subprocess.CompletedProcess([], code, stdout, "")
+
+
+@unittest.skipUnless(os.name == "posix", "virtual terminals use Linux console controls")
+class QuietConsoleTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.printk = root / "printk"
+        self.printk.write_text("7\n")
+        self.console = root / "console"
+        self.console.touch()
+        self.process_stat = root / "stat"
+        self.set_terminal(4, 1)
+        self.enterContext(patch.multiple(main, PRINTK=self.printk, CONSOLE=self.console,
+                                         PROCESS_STAT=self.process_stat))
+        self.ioctl = self.enterContext(patch.object(main.fcntl, "ioctl", side_effect=self.redirect))
+        self.redirected = False
+
+    def set_terminal(self, major, minor):
+        self.process_stat.write_text(f"5 (fixture) S 4 5 5 {os.makedev(major, minor)}\n")
+
+    def redirect(self, target, operation):
+        self.assertEqual(operation, main.termios.TIOCCONS)
+        if isinstance(target, int):
+            self.assertFalse(os.get_blocking(target))
+            self.assertFalse(self.redirected)
+            self.redirected = True
+        else:
+            self.assertEqual(Path(target.name), self.console)
+            self.assertTrue(self.redirected)
+            self.redirected = False
+
+    def assert_restored(self):
+        self.assertEqual(self.printk.read_text(), "7\n")
+        self.assertFalse(self.redirected)
+        self.assertEqual(self.ioctl.call_count, 2)
+
+    def test_firstboot_menu_and_wifi_pause_console_and_restore_on_return(self):
+        def screen(*_args, **_kwargs):
+            self.assertEqual(self.printk.read_text(), "4\n")
+            self.assertTrue(self.redirected)
+            return 0
+
+        with (patch.object(main, "CHOICE", self.console.parent / "network-chosen"),
+              patch.object(main, "read_settings", return_value=lan()),
+              patch.multiple(main, firstboot=screen, maintenance=screen, picker=screen)):
+            for args in ([], ["firstboot"], ["wifi"]):
+                with self.subTest(args=args):
+                    self.ioctl.reset_mock()
+                    self.assertEqual(main.run(args), 0)
+                    self.assert_restored()
+
+    def test_preserves_stricter_console_threshold(self):
+        self.printk.write_text("3\n")
+        with main.quiet_console():
+            self.assertEqual(self.printk.read_text(), "3\n")
+            self.assertTrue(self.redirected)
+        self.assertEqual(self.printk.read_text(), "3\n")
+        self.assertFalse(self.redirected)
+
+    def test_restores_on_failure_interrupt_and_sigterm(self):
+        for action in (lambda: signal.raise_signal(signal.SIGINT), lambda: signal.raise_signal(signal.SIGTERM)):
+            self.ioctl.reset_mock()
+            with self.assertRaises(KeyboardInterrupt), main.quiet_console():
+                action()
+            self.assert_restored()
+        self.ioctl.reset_mock()
+        with self.assertRaises(OSError), main.quiet_console():
+            raise OSError("fixture screen failed")
+        self.assert_restored()
+
+    def test_denied_console_claim_preserves_previous_redirection_and_restores_printk(self):
+        self.ioctl.side_effect = OSError("fixture console busy")
+        with self.assertRaises(OSError), main.quiet_console():
+            self.fail("menu opened without a quiet console")
+        self.assertEqual(self.printk.read_text(), "7\n")
+        self.ioctl.assert_called_once()
+
+    def test_sigterm_during_console_claim_restores_redirect_before_the_screen_opens(self):
+        def interrupt_claim(target, operation):
+            self.redirect(target, operation)
+            if isinstance(target, int):
+                signal.raise_signal(signal.SIGTERM)
+
+        self.ioctl.side_effect = interrupt_claim
+        with self.assertRaises(KeyboardInterrupt), main.quiet_console():
+            self.fail("menu opened after being interrupted")
+        self.assert_restored()
+
+    def test_noninteractive_and_remote_pty_skip_console_controls(self):
+        self.set_terminal(0, 0)
+        with main.quiet_console():
+            self.assertEqual(self.printk.read_text(), "7\n")
+        self.set_terminal(136, 3)
+        with (patch.object(main, "cmd", return_value=result("TTY=pts/3\nType=tty\n")),
+              main.quiet_console()):
+            self.assertEqual(self.printk.read_text(), "7\n")
+        self.ioctl.assert_not_called()
+
+    def test_sudo_pty_in_local_vt_session_uses_console_controls(self):
+        self.set_terminal(136, 3)
+        with (patch.object(main, "cmd", return_value=result("TTY=tty1\nType=tty\n")),
+              main.quiet_console()):
+            self.assertTrue(self.redirected)
+        self.assert_restored()
+
+
+class BatteryTests(unittest.TestCase):
+    def test_multiple_batteries_and_missing_or_invalid_attributes(self):
+        with tempfile.TemporaryDirectory() as root, contextlib.redirect_stdout(io.StringIO()) as output:
+            root = Path(root)
+            for name, kind, capacity, status in (
+                ("AC", "Mains", "100", "Full"),
+                ("BAT0", "Battery", "42", "Discharging"),
+                ("BAT1", "Battery", "100", "Full"),
+                ("BAT2", "Battery", "0", "Charging"),
+                ("BAT3", "Battery", "73", "Not charging"),
+                ("BAT4", "Battery", "101", None),
+            ):
+                supply = root / "class/power_supply" / name
+                supply.mkdir(parents=True)
+                (supply / "type").write_text(kind)
+                (supply / "capacity").write_text(capacity)
+                if status is not None:
+                    (supply / "status").write_text(status)
+            main.show_batteries(root)
+        self.assertEqual(output.getvalue().splitlines(), [
+            "INFO Battery BAT0: 42%, Discharging", "INFO Battery BAT1: 100%, Full",
+            "INFO Battery BAT2: 0%, Charging", "INFO Battery BAT3: 73%, Not charging",
+            "INFO Battery BAT4: Unknown capacity, Unknown status",
+        ])
+
+    def test_missing_power_supply_class_reports_no_battery(self):
+        with tempfile.TemporaryDirectory() as root, contextlib.redirect_stdout(io.StringIO()) as output:
+            main.show_batteries(Path(root))
+        self.assertEqual(output.getvalue(), "INFO No battery\n")
 
 
 class ConfigTests(unittest.TestCase):
@@ -482,7 +618,8 @@ class FrontDoorTests(unittest.TestCase):
         self.assertNotIn("fixture secret", output.getvalue())
 
     def test_status_accepts_a_wired_hardware_guest_without_wifi(self):
-        with (patch.object(main, "routes", return_value=[{"dev": "eno1"}]),
+        with (tempfile.TemporaryDirectory() as root,
+              patch.object(main, "routes", return_value=[{"dev": "eno1"}]),
               patch.object(main, "TRUST_ANCHOR", Mock()),
               patch.object(main, "certificate_info", return_value=("AA:BB", "CN=Fixture root", False)),
               patch.object(main, "cmd", return_value=result("[]")),
@@ -491,12 +628,21 @@ class FrontDoorTests(unittest.TestCase):
               patch.object(main, "succeeds", return_value=True),
               patch.object(main, "healthy", return_value=True),
               contextlib.redirect_stdout(io.StringIO()) as output):
-            self.assertEqual(main.status(lan()), 0)
+            sysfs = Path(root)
+            self.assertEqual(main.status(lan(), sysfs), 0)
+            battery = sysfs / "class/power_supply/BAT0"
+            battery.mkdir(parents=True)
+            (battery / "type").write_text("Battery")
+            (battery / "capacity").write_text("17")
+            (battery / "status").write_text("Charging")
+            self.assertEqual(main.status(lan(), sysfs), 0)
         devices.assert_not_called()
         self.assertIn("OK   Network link", output.getvalue())
         self.assertIn("WARN Trusted root", output.getvalue())
         self.assertIn("SHA-256 AA:BB", output.getvalue())
         self.assertIn("Subject CN=Fixture root", output.getvalue())
+        self.assertIn("INFO No battery\n", output.getvalue())
+        self.assertIn("INFO Battery BAT0: 17%, Charging\n", output.getvalue())
 
     def test_logs_include_current_state_changes_and_exclude_retired_service(self):
         with (patch.object(main, "cmd", return_value=result(
@@ -519,7 +665,7 @@ class FrontDoorTests(unittest.TestCase):
             fixture = Path(root) / "grub-source"
             fixture.write_text("#!/bin/sh\ncat <<'EOF'\nmenuentry 'Ubuntu' {\n"
                                "    search --fs-uuid --set=root SAMPLE\n"
-                               "    linux /vmlinuz-6.8 root=UUID=SAMPLE ro quiet\n"
+                               "    linux /vmlinuz-6.8 root=UUID=SAMPLE ro quiet loglevel=3 splash systemd.show_status=no\n"
                                "    initrd /initrd.img-6.8\n}\nmenuentry 'Other' {\n}\nEOF\n")
             fixture.chmod(0o755)
             command = script.replace("/etc/grub.d/10_linux", str(fixture))
@@ -527,7 +673,9 @@ class FrontDoorTests(unittest.TestCase):
             self.assertIn("TDS kiosk maintenance (text console)", rendered)
             self.assertIn("--unrestricted --id tds-kiosk-maintenance", rendered)
             self.assertIn("search --fs-uuid --set=root SAMPLE", rendered)
-            self.assertIn("root=UUID=SAMPLE ro quiet systemd.unit=multi-user.target", rendered)
+            self.assertIn("root=UUID=SAMPLE ro systemd.unit=multi-user.target", rendered)
+            self.assertIn("systemd.show_status=yes", rendered)
+            self.assertNotRegex(rendered, r"\b(?:quiet|splash|loglevel)\b")
             self.assertIn("systemd.mask=lightdm.service", rendered)
             self.assertIn("initrd /initrd.img-6.8", rendered)
             self.assertNotIn("Other", rendered)
@@ -798,6 +946,28 @@ class ProvisionFirewallTests(unittest.TestCase):
                     fresh_only = ["--force reset", "default allow outgoing", "default deny routed"]
                     self.assertEqual(run.stdout.splitlines(), (fresh_only if not previously_provisioned else [])
                                      + ["default deny incoming", "--force enable"])
+
+
+@unittest.skipUnless(os.name == "posix", "The provisioner uses Bash")
+class ProvisionPowerTests(unittest.TestCase):
+    def test_upower_is_enabled_only_on_hardware_and_installed_on_legacy_retry(self):
+        provision = (GUEST.parent / "provision.sh").read_text(encoding="utf-8")
+        start = provision.index('if [[ $platform == hardware ]]; then\n    # The offline installer')
+        end = provision.index('touch "$state/network-ready"', start)
+        script = ('set -Eeuo pipefail\nplatform=$1\ninstalled=$2\n'
+                  'dpkg-query() { [[ $installed == yes ]] && printf installed; }\n'
+                  'apt-get() { printf "apt-get %s\n" "${*:3}"; }\n'
+                  'systemctl() { printf "systemctl %s\n" "$*"; }\n' + provision[start:end])
+        for platform, installed, expected in (
+            ("hardware", "no", ["apt-get update", "apt-get -y --no-install-recommends install upower",
+                                "systemctl enable --now upower.service"]),
+            ("hardware", "yes", ["systemctl enable --now upower.service"]),
+            ("hyperv", "no", []),
+        ):
+            with self.subTest(platform=platform, installed=installed):
+                run = subprocess.run(["bash", "-c", script, "provision", platform, installed],
+                                     check=True, capture_output=True, text=True)
+                self.assertEqual(run.stdout.splitlines(), expected)
 
 
 class WifiAndSnapTests(unittest.TestCase):

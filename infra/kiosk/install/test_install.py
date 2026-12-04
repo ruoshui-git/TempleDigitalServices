@@ -248,7 +248,14 @@ class RenderedSchema(unittest.TestCase):
         self.assertIn("Dir::State::Lists=/nonexistent", command)
         self.assertIn("--assume-yes", command)
         self.assertIn("--no-remove", command)
+        self.assertIn("upower", command)
         self.assertEqual(command[-1], "/package.deb")
+
+    def test_offline_asset_lock_includes_the_upower_package_and_non_base_dependencies(self):
+        assets = json.loads((Path(__file__).resolve().parents[1] / "assets.lock.json").read_text())
+        locked = {asset["name"] for asset in assets["kioskOfflineDebs"]}
+        self.assertLessEqual({"upower", "libupower-glib3", "libgudev-1.0-0", "libimobiledevice6",
+                              "libplist-2.0-4", "libusbmuxd6"}, locked)
 
     def test_install_accepts_missing_lan_name_for_first_boot_and_denies_invalid_origin(self):
         with TemporaryDirectory() as temp:
@@ -337,6 +344,9 @@ class FinishInstall(unittest.TestCase):
             calls = [command.args for command in run.call_args_list]
             self.assertIn(("systemctl", "--root=/target", "mask", "ssh.service", "ssh.socket"), calls)
             self.assertIn(("systemctl", "--root=/target", "mask", "systemd-networkd-wait-online.service"), calls)
+            self.assertIn(("systemctl", "--root=/target", "mask", "cloud-init-local.service", "cloud-init.service",
+                           "cloud-config.service", "cloud-final.service", "cloud-init-hotplugd.socket",
+                           "cloud-init-hotplugd.service"), calls)
             self.assertIn(("systemctl", "--root=/target", "enable", "NetworkManager.service",
                            "avahi-daemon.service", "tds-kiosk-provision.service"), calls)
             self.assertFalse(any("start" in command for command in calls))
@@ -356,6 +366,11 @@ class FinishInstall(unittest.TestCase):
             self.assertEqual(grub_cfg.stat().st_mode & 0o777, 0o600)
             self.assertEqual((target / "etc/default/grub.d/99-tds-security.cfg").read_text(),
                              "GRUB_DISABLE_RECOVERY=true\n")
+            quiet = target / "etc/default/grub.d/99-tds-quiet.cfg"
+            flags = install.subprocess.check_output(
+                ["sh", "-c", 'GRUB_CMDLINE_LINUX_DEFAULT="fixture-option"; . "$1"; printf "%s" "$GRUB_CMDLINE_LINUX_DEFAULT"',
+                 "sh", quiet], text=True)
+            self.assertEqual(flags, "fixture-option quiet loglevel=3")
             normal = (target / "etc/grub.d/10_linux").read_text()
             distro = root / "fixture-grub"
             distro.write_text("#!/bin/sh\ncat <<'EOF'\nmenuentry 'Ubuntu' {\n}\n"

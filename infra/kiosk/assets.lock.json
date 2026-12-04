@@ -89,6 +89,36 @@
       "name": "network-manager",
       "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/n/network-manager/network-manager_1.46.0-1ubuntu2.9_amd64.deb",
       "sha256": "1ddfe4d149071b0c8c1a9cf0a47e076e12e82a44ed86b499c997129d6b02824d"
+    },
+    {
+      "name": "libgudev-1.0-0",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/libg/libgudev/libgudev-1.0-0_238-5ubuntu1_amd64.deb",
+      "sha256": "8bdd42c584a8d18759df2311b126dc679d438e9780038743b792cf5315f248dc"
+    },
+    {
+      "name": "libplist-2.0-4",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/libp/libplist/libplist-2.0-4_2.3.0-1~exp2build2_amd64.deb",
+      "sha256": "e425c79a3e6e336ce05be7ad7d4171d0a956437cd69d13f27e0df98e272a6f26"
+    },
+    {
+      "name": "libusbmuxd6",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/libu/libusbmuxd/libusbmuxd6_2.0.2-4build3_amd64.deb",
+      "sha256": "7370f350f059d6b3c8ab8b6a9f0044c0589fc0eb87551273b71b49cc771fbf9b"
+    },
+    {
+      "name": "libimobiledevice6",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/libi/libimobiledevice/libimobiledevice6_1.3.0-8.1build3_amd64.deb",
+      "sha256": "9c9f291b97eba10d9f0494c20bd309c36905d6aa01ae0a255802a7120c3243f7"
+    },
+    {
+      "name": "libupower-glib3",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/u/upower/libupower-glib3_1.90.3-1_amd64.deb",
+      "sha256": "67f14004338e80896924e00052959b13c0262a84d0379bff889bfe6239ada622"
+    },
+    {
+      "name": "upower",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261203T000000Z/pool/main/u/upower/upower_1.90.3-1_amd64.deb",
+      "sha256": "f2dd39ae2bf0940a70022815b76ca3ca906168b355397df791c3763a27235509"
     }
   ]
 }

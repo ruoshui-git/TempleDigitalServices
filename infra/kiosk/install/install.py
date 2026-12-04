@@ -37,9 +37,9 @@ MEDIA_PACKAGES = {
     "wpasupplicant": "pool/main/w/wpa/wpasupplicant_2%3a2.10-21ubuntu0.4_amd64.deb",
     "wireless-regdb": "pool/main/w/wireless-regdb/wireless-regdb_2026.02.04-0ubuntu1~24.04.1_all.deb",
 }
-NETWORK_PACKAGES = (
+OFFLINE_PACKAGES = (
     "network-manager", "avahi-daemon", "avahi-utils", "libnss-mdns",
-    "wpasupplicant", "wireless-regdb", "whiptail",
+    "wpasupplicant", "wireless-regdb", "whiptail", "upower",
 )
 APT_OPTIONS = (
     "-o", "Dir::Etc::SourceList=/dev/null",
@@ -143,7 +143,7 @@ def stage_snap_bundle(state):
 
 
 def apt_arguments(debs):
-    return ["apt-get", *APT_OPTIONS, "--assume-yes", "--no-remove", "install", *NETWORK_PACKAGES, *map(str, debs)]
+    return ["apt-get", *APT_OPTIONS, "--assume-yes", "--no-remove", "install", *OFFLINE_PACKAGES, *map(str, debs)]
 
 
 def source_status():
@@ -314,6 +314,8 @@ def install_grub_auth(in_target):
     defaults = TARGET / "etc/default/grub.d"
     defaults.mkdir(exist_ok=True, parents=True)
     (defaults / "99-tds-security.cfg").write_text("GRUB_DISABLE_RECOVERY=true\n")
+    (defaults / "99-tds-quiet.cfg").write_text(
+        'GRUB_CMDLINE_LINUX_DEFAULT="${GRUB_CMDLINE_LINUX_DEFAULT:-} quiet loglevel=3"\n')
     diverted = "/usr/lib/tds-kiosk/10_linux"
     (TARGET / "usr/lib/tds-kiosk").mkdir(exist_ok=True, parents=True)
     run(*in_target, "dpkg-divert", "--local", "--rename", "--divert", diverted, "--add", "/etc/grub.d/10_linux")
@@ -384,6 +386,8 @@ def finish():
     network.chmod(0o600)
     run("systemctl", "--root=/target", "mask", "ssh.service", "ssh.socket")
     run("systemctl", "--root=/target", "mask", "systemd-networkd-wait-online.service")
+    run("systemctl", "--root=/target", "mask", "cloud-init-local.service", "cloud-init.service",
+        "cloud-config.service", "cloud-final.service", "cloud-init-hotplugd.socket", "cloud-init-hotplugd.service")
     run("systemctl", "--root=/target", "enable", "NetworkManager.service", "avahi-daemon.service",
         "tds-kiosk-provision.service")
 
