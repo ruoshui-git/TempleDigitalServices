@@ -85,4 +85,4 @@ Before Playwright, acceptance sends 10 concurrent requests each to both staff si
 
 Use `Install-Runtime.ps1 -IncludeDev` to install the locked Pest and PHP analysis dependencies for a manual test run.
 
-Run `Test-SiteCA.ps1` for the CA, backup and mocked Windows trust checks. Add `-WithWslOpenSsl` for independent OpenSSL checks and `-FrankenPhp <path-to-frankenphp.exe>` for loopback HTTP and HTTPS route checks on ports 8310–8312.
+Run `Test-SiteCA.ps1` for the CA, backup and mocked Windows trust checks. Add `-WithWslOpenSsl` for independent OpenSSL checks and `-FrankenPhp <path-to-frankenphp.exe>` for loopback HTTP and HTTPS route checks. The default route ports are 8340–8342. Use `-RoutePortBase` to select another free block of three consecutive ports.

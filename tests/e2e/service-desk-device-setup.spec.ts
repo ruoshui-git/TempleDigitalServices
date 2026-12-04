@@ -16,15 +16,21 @@ test("shows device setup details and instructions in both languages", async ({ p
   for (const name of ["iPhone 和 iPad", "Android", "Linux 访客屏"]) {
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   }
-  await expect(page.getByText(/仅在专用访客屏设备上安装站点证书.*个人手机或平板电脑.*退役时移除证书/)).toBeVisible();
+  await expect(page.getByText(/仅在专用访客屏设备上安装站点证书.*退役时移除证书.*测试结束后立即移除描述文件/)).toBeVisible();
   await expect(page.getByText("以下步骤尚未在 Android 实体设备上验证。")).toBeVisible();
   const iosSteps = page.locator("section").filter({ has: page.getByRole("heading", { name: /iPhone/ }) }).getByRole("listitem");
   await expect(iosSteps).toHaveText([
     /打开设备设置链接.*下载站点证书/,
-    /安装系统根据证书创建的描述文件.*更多详细信息.*SHA-256 指纹/,
-    /指纹一致时.*通用 → 关于本机 → 证书信任设置.*完全信任/,
+    /「安装」前.*只包含一张证书.*更多详细信息.*SHA-256 指纹.*取消.*删除已下载的描述文件/,
+    /两项检查均通过后.*「安装」.*通用 → 关于本机 → 证书信任设置.*完全信任/,
     /添加到主屏幕/,
     /引导式访问/,
+  ]);
+  const androidSteps = page.locator("section").filter({ has: page.getByRole("heading", { name: "Android", exact: true }) }).getByRole("listitem");
+  await expect(androidSteps).toHaveText([
+    /受信任的电脑.*下载 site-ca\.crt.*Get-FileHash -Algorithm SHA256.*USB/,
+    /安装为 CA 证书.*受信任的凭据 → 用户.*SHA-256 指纹.*移除证书/,
+    /应用固定/,
   ]);
 
   const notice = page.getByText(/此主机尚未配置设备设置/);
@@ -61,14 +67,19 @@ test("shows device setup details and instructions in both languages", async ({ p
   await localeToggle.click();
   await expect(localeToggle).toBeEnabled();
   await expect(page.getByRole("heading", { name: "Add a device" })).toBeVisible();
-  await expect(page.getByText(/only on dedicated visitor kiosks.*personal phones and tablets.*retired/)).toBeVisible();
+  await expect(page.getByText(/only on dedicated visitor kiosks.*retired.*Remove the profile immediately after that test/)).toBeVisible();
   await expect(page.getByText("These steps have yet to be verified on an Android device.")).toBeVisible();
   await expect(iosSteps).toHaveText([
     /Open the setup link.*download the site certificate/,
-    /install the profile that iOS created from the certificate.*More Details.*SHA-256 fingerprint/,
-    /If the fingerprints match.*General → About → Certificate Trust Settings.*full trust/,
+    /Before tapping Install.*a single certificate is the only payload.*More Details.*SHA-256 fingerprint.*Cancel.*delete the downloaded profile/,
+    /Only after both checks pass, tap Install.*General → About → Certificate Trust Settings.*full trust/,
     /Add to Home Screen/,
     /Guided Access/,
+  ]);
+  await expect(androidSteps).toHaveText([
+    /trusted computer.*download site-ca\.crt.*Get-FileHash -Algorithm SHA256.*USB/,
+    /install the verified file as a CA certificate.*Trusted credentials → User.*SHA-256 fingerprint.*remove the certificate/,
+    /app pinning/,
   ]);
   if (unconfigured) await expect(page.getByText(/Device setup is not configured on this host/)).toBeVisible();
   await capture("en");

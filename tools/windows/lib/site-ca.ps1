@@ -273,12 +273,14 @@ function Write-TdsDeviceSetup($Paths, $Certificate, [string]$KioskUrl) {
 <title>添加设备 · Add a device</title>
 <main>
   <h1>添加设备 <span lang="en">· Add a device</span></h1>
-  <p>请与工作人员核对证书的 SHA-256 指纹，再启用信任。<br>
-    <span lang="en">Confirm the certificate's SHA-256 fingerprint with staff before enabling trust.</span></p>
+  <p>安装前，请用已登录的员工工作台上显示的 SHA-256 指纹核对下载的证书。<br>
+    <span lang="en">Before installation, compare the downloaded certificate's SHA-256 fingerprint with the one in the signed-in employee console.</span></p>
   <p><code>$displayFingerprint</code></p>
   <p><a href="site-ca.crt">下载站点 CA 证书 <span lang="en">· Download site CA certificate</span></a></p>
-  <p>iPhone 和 iPad：下载证书，在“设置”中安装已下载的描述文件，在“更多详细信息”中核对 SHA-256 指纹，然后开启完全信任。<br>
-    <span lang="en">On iPhone and iPad, download the certificate and install the downloaded profile in Settings. Compare the SHA-256 fingerprint under More Details, then turn on full trust.</span></p>
+  <p>iPhone 和 iPad：下载证书后，打开「设置 → 已下载描述文件」。轻点「安装」前，确认描述文件只包含一张证书，并在「更多详细信息」中核对 SHA-256 指纹。两项检查均通过后，安装并开启完全信任。若有其他项目、指纹不一致或无法核实，请轻点「取消」，删除描述文件并联系管理员。<br>
+    <span lang="en">On iPhone and iPad, download the certificate and open Settings → Profile Downloaded. Before tapping Install, confirm that a single certificate is the only payload and check its SHA-256 fingerprint under More Details. When both checks pass, install it and enable full trust. If either check fails or is unavailable, tap Cancel, delete the profile and contact an administrator.</span></p>
+  <p>Android：在受信任的电脑上下载并核对证书，然后通过 USB 或其他受信任的渠道复制到设备。请按员工工作台中的步骤安装证书并再次核对指纹。<br>
+    <span lang="en">For Android, download and verify the certificate on a trusted computer, then copy it to the device by USB or another trusted channel. Follow the employee console steps to install it and verify the fingerprint again.</span></p>
   <p><a href="$url">打开服务台 <span lang="en">· Open Service Desk</span></a><br><code>$url</code></p>
 </main>
 </html>
