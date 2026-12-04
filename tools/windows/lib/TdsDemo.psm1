@@ -1,5 +1,8 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$script:TdsCableAddress = '192.168.137.1'
+$script:TdsCablePeer = '192.168.137.2'
+$script:TdsDnsLabel = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
 
 function Get-TdsPaths([string]$DataRoot) {
     $project = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
@@ -439,11 +442,262 @@ function Get-TdsSubnet([string]$Address, [int]$PrefixLength) {
     "$($bytes -join '.')/$PrefixLength"
 }
 
-function Get-TdsNetwork([switch]$LoopbackOnly) {
+function Get-TdsHostName {
+    $label = [Environment]::MachineName.ToLowerInvariant()
+    if ($label -cnotmatch "\A$script:TdsDnsLabel\z") { throw 'The computer name must be a DNS label.' }
+    "$label.local"
+}
+
+function ConvertTo-TdsVeyonAddress([string]$Address) {
+    $ip = $null
+    if ($Address -cmatch "\A$script:TdsDnsLabel\.local\z" -or
+        ([ipaddress]::TryParse($Address, [ref]$ip) -and $ip.AddressFamily -eq 'InterNetwork' -and
+            $ip.ToString() -ceq $Address)) { return $Address }
+    throw 'Kiosk address must be a canonical IPv4 address or a lowercase DNS label followed by .local.'
+}
+
+function Test-TdsCableAlias([string]$Alias) {
+    $Alias -and $Alias -notin 'vEthernet (Default Switch)', 'Any' -and $Alias -notmatch '[*?\[\],\p{C}]'
+}
+
+function Test-TdsCableAdapter($Adapter) {
+    (Test-TdsCableAlias $Adapter.Name) -and $Adapter.InterfaceType -eq 6 -and
+        [int]$Adapter.NdisPhysicalMedium -in 0, 14
+}
+
+function Get-TdsCableState($Paths) {
+    $file = Join-Path $Paths.Home 'kiosk-cable.json'
+    Assert-TdsNoReparsePoints $file
+    if (!(Get-TdsItem $file)) { return }
+    Assert-TdsPrivateAcl $Paths.Home -Root
+    Assert-TdsPrivateAcl $file
+    $state = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json -AsHashtable
+    $id = [guid]::Empty
+    if ($state['root_id'] -cne $Paths.RootId -or $state['adapter'] -isnot [string] -or !(Test-TdsCableAlias $state['adapter']) -or
+        ![guid]::TryParseExact($state['adapter_id'], 'D', [ref]$id) -or $id -eq [guid]::Empty -or
+        $state['dhcp'] -cnotin 'Enabled', 'Disabled' -or $state['phase'] -cnotin 'pending', 'ready', 'removing' -or
+        ($state['upstream_id'] -and (![guid]::TryParseExact($state['upstream_id'], 'D', [ref]$id) -or
+            $id -eq [guid]::Empty -or $id -eq [guid]$state['adapter_id']))) {
+        throw 'Invalid private kiosk cable record.'
+    }
+    $state
+}
+
+function Test-TdsCableAddress($Address) {
+    $Address.IPAddress -ceq $script:TdsCableAddress -and $Address.PrefixLength -eq 24 -and
+        $Address.PrefixOrigin -eq 'Manual'
+}
+
+function Test-TdsCableSubnetConflict($Address) {
+    if ($Address.IPAddress -like '169.254.*' -or $Address.PrefixLength -notin (1..32)) { return $false }
+    $prefix = [Math]::Min(24, $Address.PrefixLength)
+    (Get-TdsSubnet $Address.IPAddress $prefix) -eq (Get-TdsSubnet $script:TdsCableAddress $prefix)
+}
+
+function Get-TdsIcsConnections {
+    $manager = New-Object -ComObject HNetCfg.HNetShare
+    foreach ($connection in $manager.EnumEveryConnection) {
+        $configuration = $manager.INetSharingConfigurationForINetConnection($connection)
+        [pscustomobject]@{
+            Id = [guid]$manager.NetConnectionProps($connection).Guid
+            Role = if ($configuration.SharingEnabled) { [int]$configuration.SharingConnectionType }
+            Configuration = $configuration
+        }
+    }
+}
+
+function Get-TdsCableSharing($State) {
+    $connections = @(Get-TdsIcsConnections)
+    $private = @($connections | Where-Object Id -eq ([guid]$State.adapter_id))
+    $public = @($connections | Where-Object Id -eq ([guid]$State.upstream_id))
+    if ($private.Count -ne 1 -or $public.Count -ne 1) {
+        throw 'Windows Internet Connection Sharing cannot identify the recorded adapter pair.'
+    }
+    $unrelated = @($connections | Where-Object {
+        $null -ne $_.Role -and !(($_.Id -eq $private[0].Id -and $_.Role -eq 1) -or
+            ($_.Id -eq $public[0].Id -and $_.Role -eq 0))
+    })
+    @{ Cable = $private[0]; Upstream = $public[0]; Unrelated = $unrelated }
+}
+
+function Write-TdsCableWarnings($State, $Network, [int]$PortBase) {
+    if (!$State) { return }
+    if (!($Network | Where-Object Kind -eq 'KioskCable')) {
+        Write-Warning "The configured kiosk cable is missing the active $script:TdsCableAddress/24 address. Check its link, address and subnet."
+    }
+    if ($PortBase -ne 8110) { Write-Warning 'The kiosk cable listens only on the default TCP ports 8111 and 8112.' }
+    if ($State.upstream_id) {
+        try {
+            $sharing = Get-TdsCableSharing $State
+            if ($sharing.Unrelated.Count -or $sharing.Upstream.Role -ne 0 -or $sharing.Cable.Role -ne 1) {
+                Write-Warning 'Internet sharing was requested for the kiosk cable, but the configured adapter pair is not sharing.'
+            }
+        } catch {
+            Write-Warning 'Could not verify Internet Connection Sharing for the kiosk cable. Check its sharing settings in Windows.'
+        }
+    }
+}
+
+function Invoke-TdsCableSetup {
+    [CmdletBinding(SupportsShouldProcess)]
+    param($Paths, [string]$Adapter, [string]$ShareInternetFrom, [switch]$Remove)
+
+    if ($Paths.Standalone) { throw 'Standalone packages bind to loopback only.' }
+    if ($Remove -and $ShareInternetFrom) { throw 'Omit -ShareInternetFrom when removing the kiosk cable.' }
+    $stateFile = Join-Path $Paths.Home 'kiosk-cable.json'
+    $adapters = @(Get-NetAdapter)
+    $cable = @($adapters | Where-Object Name -eq $Adapter)
+    if ($cable.Count -ne 1 -or !(Test-TdsCableAdapter $cable[0])) {
+        throw 'Choose the exact alias of a dedicated Ethernet adapter for the kiosk cable.'
+    }
+    $cable = $cable[0]
+    $upstreamId = if ($ShareInternetFrom) {
+        $upstream = @($adapters | Where-Object Name -eq $ShareInternetFrom)
+        if ($upstream.Count -ne 1 -or $upstream[0].ifIndex -eq $cable.ifIndex -or $upstream[0].Status -ne 'Up') {
+            throw 'Choose a different, connected upstream adapter to share internet.'
+        }
+        ([guid]$upstream[0].InterfaceGuid).ToString()
+    } else { '' }
+    $operation = if ($Remove) { 'Remove recorded kiosk cable configuration' }
+        elseif ($ShareInternetFrom) { "Configure kiosk cable with Internet Connection Sharing from '$ShareInternetFrom'" }
+        else { "Configure static $script:TdsCableAddress/24 kiosk cable" }
+    if (!$PSCmdlet.ShouldProcess($cable.Name, $operation)) { return }
+
+    Assert-TdsFirewallAdministrator
+    # ICS and the fixed subnet are machine-wide, while demo lifecycle locks are per root.
+    $mutex = [Threading.Mutex]::new($false, 'Global\TempleDigitalServices-KioskCable')
+    $locked = $false
+    try {
+        try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
+        if (!$locked) { throw 'Another kiosk cable configuration command is running.' }
+        if ($Remove) {
+            if (!(Get-TdsCableState $Paths)) { return }
+        } else { Initialize-TdsPrivateRoot $Paths }
+        $lifecycle = Enter-TdsLock $Paths
+        try {
+            Assert-TdsStopped $Paths
+            $state = Get-TdsCableState $Paths
+            if ($state -and ($state.adapter -cne $cable.Name -or [guid]$state.adapter_id -ne [guid]$cable.InterfaceGuid)) {
+                throw 'The private cable record belongs to a different adapter. Reconnect it with its original alias before removing it.'
+            }
+            if ($Remove) {
+                if ($state) { Remove-TdsCableSetup $Paths $state $stateFile $cable }
+                return
+            }
+
+            if ($state) {
+                if ($state.phase -cne 'ready' -or ($state.upstream_id ?? '') -ne $upstreamId) {
+                    throw 'Remove the existing kiosk cable configuration before changing or retrying it.'
+                }
+                Write-TdsCableWarnings $state @(Get-TdsNetwork -Cable $state) 8110
+                return
+            }
+            $ipv4 = @(Get-NetIPAddress -AddressFamily IPv4)
+            $stored = @(Get-NetIPAddress -PolicyStore PersistentStore | Where-Object AddressFamily -eq 'IPv4')
+            if (($ipv4 + $stored) | Where-Object {
+                    if ($_.InterfaceIndex -eq $cable.ifIndex) {
+                        $_.PrefixOrigin -eq 'Manual' -or $_.IPAddress -notlike '169.254.*'
+                    } else { Test-TdsCableSubnetConflict $_ }
+                }) {
+                throw 'The dedicated adapter already has an IPv4 configuration or the kiosk subnet overlaps another adapter.'
+            }
+            if (Get-NetRoute -AddressFamily IPv4 | Where-Object {
+                    $_.InterfaceIndex -eq $cable.ifIndex -and $_.NextHop -ne '0.0.0.0'
+                }) { throw 'The dedicated cable adapter already has an IPv4 gateway or route.' }
+
+            $state = @{
+                root_id = $Paths.RootId; adapter = $cable.Name; adapter_id = ([guid]$cable.InterfaceGuid).ToString()
+                upstream_id = $upstreamId; phase = 'pending'
+                dhcp = [string](Get-NetIPInterface -InterfaceIndex $cable.ifIndex -AddressFamily IPv4).Dhcp
+            }
+            if ($state.dhcp -cnotin 'Enabled', 'Disabled') { throw 'Could not read the cable adapter IPv4 DHCP setting.' }
+            if ($upstreamId) {
+                $sharing = Get-TdsCableSharing $state
+                if ($sharing.Unrelated.Count -or $null -ne $sharing.Upstream.Role -or $null -ne $sharing.Cable.Role) {
+                    throw 'Internet Connection Sharing is already configured. Leave existing sharing in place.'
+                }
+            }
+            Write-TdsAtomicText $stateFile ($state | ConvertTo-Json -Compress)
+            try {
+                if ($upstreamId) {
+                    $sharing.Upstream.Configuration.EnableSharing(0)
+                    $sharing.Cable.Configuration.EnableSharing(1)
+                    $sharing = Get-TdsCableSharing $state
+                    if ($sharing.Unrelated.Count -or $sharing.Upstream.Role -ne 0 -or $sharing.Cable.Role -ne 1) {
+                        throw 'Windows did not enable sharing on the requested adapter pair.'
+                    }
+                } else {
+                    New-NetIPAddress -InterfaceIndex $cable.ifIndex -IPAddress $script:TdsCableAddress -PrefixLength 24 | Out-Null
+                }
+                if (!(Get-NetIPAddress -InterfaceIndex $cable.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+                        Where-Object { (Test-TdsCableAddress $_) -and $_.AddressState -ne 'Duplicate' })) {
+                    throw "Windows did not assign $script:TdsCableAddress/24 to the designated adapter."
+                }
+                $state.phase = 'ready'
+                Write-TdsAtomicText $stateFile ($state | ConvertTo-Json -Compress)
+            } catch {
+                $failure = $_
+                try { Remove-TdsCableSetup $Paths $state $stateFile $cable }
+                catch { throw "Cable setup failed. The private record was retained. Resolve the adapter or sharing conflict and retry -Remove. $($_.Exception.Message)" }
+                throw $failure
+            }
+        } finally { $lifecycle.Dispose() }
+    } finally {
+        if ($locked) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
+}
+
+function Remove-TdsCableSetup($Paths, $State, [string]$StateFile, $Adapter) {
+    $index = $Adapter.ifIndex
+    $ipv4 = @(Get-NetIPAddress -AddressFamily IPv4)
+    $stored = @(Get-NetIPAddress -PolicyStore PersistentStore | Where-Object AddressFamily -eq 'IPv4')
+    if (($ipv4 + $stored) | Where-Object {
+            $_.InterfaceIndex -eq $index -and $_.PrefixOrigin -eq 'Manual' -and !(Test-TdsCableAddress $_)
+        }) { throw 'The recorded cable adapter has a different static IPv4 configuration. Resolve it before removal.' }
+    if ($State.upstream_id) {
+        $sharing = Get-TdsCableSharing $State
+        if ($sharing.Unrelated.Count) {
+            throw 'Internet Connection Sharing has been changed outside the demo. Resolve it before removal.'
+        }
+    }
+    $State.phase = 'removing'
+    Write-TdsAtomicText $StateFile ($State | ConvertTo-Json -Compress)
+    if ($State.upstream_id) {
+        if ($sharing.Cable.Role -eq 1) { $sharing.Cable.Configuration.DisableSharing() }
+        $sharing = Get-TdsCableSharing $State
+        if ($sharing.Unrelated.Count) { throw 'Internet Connection Sharing changed during cable removal.' }
+        if ($sharing.Upstream.Role -eq 0) { $sharing.Upstream.Configuration.DisableSharing() }
+        $sharing = Get-TdsCableSharing $State
+        if ($sharing.Unrelated.Count -or $null -ne $sharing.Upstream.Role -or $null -ne $sharing.Cable.Role) {
+            throw 'Windows did not remove sharing from the recorded adapter pair.'
+        }
+    }
+    foreach ($store in 'PersistentStore', 'ActiveStore') {
+        Get-NetIPAddress -InterfaceIndex $index -AddressFamily IPv4 -PolicyStore $store -ErrorAction SilentlyContinue |
+            Where-Object { Test-TdsCableAddress $_ } | Remove-NetIPAddress -Confirm:$false
+    }
+    if ((Get-NetIPInterface -InterfaceIndex $index -AddressFamily IPv4).Dhcp -ne $State.dhcp) {
+        Set-NetIPInterface -InterfaceIndex $index -AddressFamily IPv4 -Dhcp $State.dhcp
+    }
+    $group = Get-TdsFirewallGroup $Paths 8110
+    $rules = @(Get-NetFirewallRule -Group $group -ErrorAction SilentlyContinue | Where-Object Name -eq "$group-KioskCable")
+    $rules | Remove-NetFirewallRule
+    Remove-Item -LiteralPath $StateFile
+}
+
+function Get-TdsNetwork([switch]$LoopbackOnly, $Cable) {
     if ($LoopbackOnly) { return }
+    $conflicts = if ($Cable) {
+        @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { Test-TdsCableSubnetConflict $_ } |
+            Select-Object -ExpandProperty InterfaceIndex -Unique)
+    }
     foreach ($adapter in Get-NetAdapter) {
         if ($adapter.Status -ne 'Up') { continue }
-        $kind = if ($adapter.Name -eq 'vEthernet (Default Switch)') { 'DefaultSwitch' }
+        $kind = if ($Cable -and $adapter.Name -ceq $Cable.adapter -and
+            [guid]$adapter.InterfaceGuid -eq [guid]$Cable.adapter_id -and (Test-TdsCableAdapter $adapter)) {
+            'KioskCable'
+        } elseif ($adapter.Name -eq 'vEthernet (Default Switch)') { 'DefaultSwitch' }
             elseif ([int]$adapter.NdisPhysicalMedium -in 1, 9) { 'WiFi' }
             else { continue }
         $profile = if ($kind -eq 'WiFi' -and
@@ -452,8 +706,13 @@ function Get-TdsNetwork([switch]$LoopbackOnly) {
         foreach ($address in Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue) {
             if ($address.AddressState -ne 'Preferred' -or $address.SkipAsSource -or
                 $address.IPAddress -like '169.254.*' -or $address.PrefixLength -eq 0) { continue }
+            if ($kind -eq 'KioskCable' -and
+                ($Cable.phase -cne 'ready' -or !(Test-TdsCableAddress $address) -or
+                    ($conflicts | Where-Object { $_ -ne $adapter.ifIndex }))) { continue }
+            if ($Cable -and $kind -ne 'KioskCable' -and $address.IPAddress -eq $script:TdsCableAddress) { continue }
             [pscustomobject]@{
                 Kind = $kind
+                AdapterId = if ($kind -eq 'KioskCable') { $adapter.InterfaceGuid }
                 Index = $adapter.ifIndex
                 Interface = $adapter.Name
                 Address = $address.IPAddress
@@ -463,6 +722,39 @@ function Get-TdsNetwork([switch]$LoopbackOnly) {
             }
         }
     }
+}
+
+function Get-TdsBindAddresses($Network, [switch]$Cable) {
+    '127.0.0.1'
+    $Network | Where-Object { $Cable -or $_.Kind -ne 'KioskCable' } | Select-Object -ExpandProperty Address -Unique
+}
+
+function Get-TdsKioskAddress($Network, [string]$Link, [string]$LanAddress, [string]$HostName) {
+    switch ($Link) {
+        'cable' {
+            if (!($Network | Where-Object Kind -eq 'KioskCable' | Select-Object -First 1)) {
+                throw 'The kiosk cable listener is unavailable. Check the cable address and use the default port base.'
+            }
+            return $script:TdsCableAddress
+        }
+        'lan' {
+            if (!$HostName -or !($Network | Where-Object Kind -eq 'WiFi' | Select-Object -First 1)) {
+                throw 'The kiosk LAN link requires an eligible Wi-Fi listener.'
+            }
+            return $HostName
+        }
+        'switch' {
+            $entry = $Network | Where-Object Kind -eq 'DefaultSwitch' | Select-Object -First 1
+            if (!$entry) { throw 'The kiosk Default Switch listener is unavailable.' }
+            return $entry.Address
+        }
+    }
+    if ($LanAddress) { return $LanAddress }
+    foreach ($kind in 'KioskCable', 'DefaultSwitch') {
+        $entry = $Network | Where-Object Kind -eq $kind | Select-Object -First 1
+        if ($entry) { return $entry.Address }
+    }
+    '127.0.0.1'
 }
 
 function Get-TdsPorts([int]$PortBase, [string[]]$Apps = @('service-desk', 'check-collect')) {
@@ -485,7 +777,56 @@ function Get-TdsOrigins([string[]]$Addresses, [string]$Scheme, [int]$Port) {
     foreach ($address in $Addresses) { '{0}://{1}:{2}' -f $Scheme, $address, $Port }
 }
 
-function New-TdsCaddyfile($Paths, [string]$App, $Ports, [string[]]$Addresses) {
+function New-TdsServiceDeskCertificate($Paths, [string[]]$Addresses, [string]$HostName, [switch]$IncludeCable) {
+    Assert-TdsPrivateTree $Paths.Caddy
+    Assert-TdsPrivateAcl $Paths.Run
+    $authorityKey = Join-Path (Split-Path -Parent $Paths.CA) 'root.key'
+    Assert-TdsPrivateAcl $authorityKey
+    $authority = Get-TdsLocalCA $Paths.CA
+    $key = $null
+    $issuer = $null
+    try {
+        $issuer = [Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPemFile($Paths.CA, $authorityKey)
+        $key = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+        $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
+            "CN=$HostName", $key, [Security.Cryptography.HashAlgorithmName]::SHA256)
+        $san = [Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder]::new()
+        $san.AddDnsName($HostName)
+        if ($IncludeCable) { $Addresses += $script:TdsCableAddress }
+        foreach ($address in ($Addresses | Sort-Object -Unique)) { $san.AddIpAddress([ipaddress]::Parse($address)) }
+        $request.CertificateExtensions.Add($san.Build())
+        $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new(
+            $false, $false, 0, $true))
+        $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509KeyUsageExtension]::new('DigitalSignature', $true))
+        $purposes = [Security.Cryptography.OidCollection]::new()
+        $null = $purposes.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.1'))
+        $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($purposes, $false))
+        $now = [DateTimeOffset]::UtcNow
+        $expiry = [DateTimeOffset]$issuer.NotAfter.ToUniversalTime()
+        if ($expiry -le $now) { throw 'The demo Caddy CA has expired. Renew it before starting Service Desk.' }
+        if ($expiry -gt $now.AddDays(7)) { $expiry = $now.AddDays(7) }
+        $start = [DateTimeOffset]$issuer.NotBefore.ToUniversalTime()
+        if ($start -lt $now.AddMinutes(-5)) { $start = $now.AddMinutes(-5) }
+        $leaf = $request.Create($issuer, $start, $expiry, [Security.Cryptography.RandomNumberGenerator]::GetBytes(16))
+        try {
+            $certificate = Join-Path $Paths.Run 'service-desk.crt'
+            $privateKey = Join-Path $Paths.Run 'service-desk.key'
+            Write-TdsAtomicText $certificate $leaf.ExportCertificatePem()
+            Write-TdsAtomicText $privateKey $key.ExportPkcs8PrivateKeyPem()
+            @{ Certificate = $certificate; Key = $privateKey }
+        } finally { $leaf.Dispose() }
+    } finally {
+        if ($key) { $key.Dispose() }
+        if ($issuer) { $issuer.Dispose() }
+        $authority.Dispose()
+    }
+}
+
+function New-TdsCaddyfile($Paths, [string]$App, $Ports, [string[]]$Addresses,
+    [string[]]$SecureAddresses = $Addresses, [string]$HostName, $Certificate) {
+    if ($HostName -and (!$Certificate -or $App -ne 'service-desk')) {
+        throw 'The Service Desk LAN name requires an explicit certificate covering the LAN name and bound IPs.'
+    }
     $template = Get-Content -Raw (Join-Path $Paths.Project "infra/caddy/$App.Caddyfile")
     # Keep the Windows listeners TCP-only and config beneath the selected root.
     $template = $template.Replace('admin off', @'
@@ -496,6 +837,13 @@ admin off
 	}
 '@)
     if ($App -eq 'service-desk') {
+        $template = $template.Replace('bind {$TDS_BIND_ADDRESSES}', 'bind {$TDS_SECURE_BIND_ADDRESSES}')
+        if ($Certificate) {
+            $template = $template.Replace('auto_https disable_redirects', "auto_https off`n`tdefault_sni 127.0.0.1")
+            $certificatePath = $Certificate.Certificate.Replace('\', '/')
+            $keyPath = $Certificate.Key.Replace('\', '/')
+            $template = $template.Replace('tls internal', ('tls "{0}" "{1}"' -f $certificatePath, $keyPath))
+        }
         $template += @'
 
 {$TDS_HTTP_SITES} {
@@ -504,17 +852,20 @@ admin off
 }
 '@
     }
+    $httpsHosts = $SecureAddresses
+    if ($HostName) { $httpsHosts += $HostName }
     $values = @{
-        TDS_HTTPS_SITES = (Get-TdsOrigins $Addresses 'https' $Ports.Https) -join ', '
+        TDS_HTTPS_SITES = (Get-TdsOrigins $httpsHosts 'https' $Ports.Https) -join ', '
         TDS_HTTP_SITES = (Get-TdsOrigins $Addresses 'http' $Ports.Http) -join ', '
         TDS_BIND_ADDRESSES = $Addresses -join ' '
+        TDS_SECURE_BIND_ADDRESSES = $SecureAddresses -join ' '
         TDS_PUBLIC_ROOT = (Join-Path (Get-TdsAppPath $Paths $App) 'public').Replace('\', '/')
         TDS_CA_STORAGE = $Paths.Caddy.Replace('\', '/')
         TDS_HTTPS_ORIGIN = "https://{http.request.host}:$($Ports.Https)"
     }
     if ($App -eq 'service-desk') {
-        $values.TDS_MOCK_SITES = (Get-TdsOrigins $Addresses 'https' $Ports.Mock) -join ', '
-        $values.TDS_KIOSK_ANCESTORS = (Get-TdsOrigins $Addresses 'https' $Ports.Https) -join ' '
+        $values.TDS_MOCK_SITES = (Get-TdsOrigins $httpsHosts 'https' $Ports.Mock) -join ', '
+        $values.TDS_KIOSK_ANCESTORS = (Get-TdsOrigins $httpsHosts 'https' $Ports.Https) -join ' '
         $values.TDS_MOCK_ROOT = (Join-Path $Paths.Project 'infra/mock-form').Replace('\', '/')
         $values.TDS_DESIGN_ROOT = (Join-Path $Paths.Project 'packages/design').Replace('\', '/')
     }
@@ -623,16 +974,17 @@ function Stop-TdsServers($Paths) {
     }
 }
 
-function Wait-TdsHealth($Paths, [string]$App, [string]$Origin) {
+function Wait-TdsHealth($Paths, [string]$App, [string]$Origin, [string]$Resolve) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $PSNativeCommandUseErrorActionPreference = $false
+    $resolveArgs = if ($Resolve) { @('--resolve', $Resolve) } else { @() }
     do {
         $process = Get-TdsOwnedProcess $Paths (Join-Path $Paths.Run "$App.pid.json")
         if (!$process) { break }
         $process.Dispose()
         # Caddy's local CA has no revocation endpoint. Schannel still checks
         # the hostname and chain against the explicitly supplied CA file.
-        $body = & curl.exe -q --proto '=https' --silent --fail --noproxy '*' --max-time 3 --ssl-revoke-best-effort --cacert $Paths.CA "$Origin/up"
+        $body = & curl.exe -q --proto '=https' --silent --fail --noproxy '*' --max-time 3 --ssl-revoke-best-effort --cacert $Paths.CA @resolveArgs "$Origin/up"
         if ($LASTEXITCODE -eq 0 -and $body -eq '{"status":"ok"}') {
             Write-Host "$App /up OK ($Origin, local CA)."
             return
@@ -646,26 +998,39 @@ function Get-TdsFirewallGroup($Paths, [int]$PortBase) {
     "TDS-Demo-$($Paths.RootId)-$PortBase"
 }
 
-function Get-TdsFirewallPlan($Paths, $Network, $Ports, [int]$PortBase) {
+function Get-TdsFirewallPlan($Paths, $Network, $Ports, [int]$PortBase, $Cable) {
     $localPorts = @(Get-TdsListenerPorts $Ports)
     $group = Get-TdsFirewallGroup $Paths $PortBase
     foreach ($entry in $Network) {
         $ip = [ipaddress]::Parse($entry.Address)
         if ($ip.AddressFamily -ne 'InterNetwork' -or $ip.ToString() -ne $entry.Address -or
             $entry.PrefixLength -notin (1..32)) { throw 'Invalid firewall IPv4 address or prefix.' }
-        $profile = if ($entry.Kind -eq 'DefaultSwitch' -and $entry.Interface -ceq 'vEthernet (Default Switch)') {
+        $rulePorts = $localPorts
+        $remoteAddress = Get-TdsSubnet $entry.Address $entry.PrefixLength
+        $profile = if ($entry.Kind -eq 'KioskCable') {
+            if (!$Cable -or $Cable.phase -cne 'ready' -or $entry.Interface -cne $Cable.adapter -or
+                !(Test-TdsCableAlias $entry.Interface) -or
+                [guid]$entry.AdapterId -ne [guid]$Cable.adapter_id -or $entry.Profile -cne 'Private' -or
+                $entry.Address -cne $script:TdsCableAddress -or $entry.PrefixLength -ne 24) {
+                throw 'Unexpected kiosk cable interface, address, prefix or profile.'
+            }
+            if ($PortBase -ne 8110 -or !$Ports.ContainsKey('service-desk')) { continue }
+            $rulePorts = @(8111, 8112)
+            $remoteAddress = "$script:TdsCablePeer/32"
+            'Private,Public'
+        } elseif ($entry.Kind -eq 'DefaultSwitch' -and $entry.Interface -ceq 'vEthernet (Default Switch)') {
             'Public'
         } elseif ($entry.Kind -eq 'WiFi' -and $entry.Profile -in 'Private', 'Private,Domain') {
             $entry.Profile
         } else { throw 'Unexpected firewall adapter or profile.' }
         @{
-            Name = "$group-$($entry.Index)-$($entry.Address)"
+            Name = if ($entry.Kind -eq 'KioskCable') { "$group-KioskCable" } else { "$group-$($entry.Index)-$($entry.Address)" }
             DisplayName = "Temple Digital Services demo ($($entry.Interface), $($entry.Address))"
             Group = $group
             InterfaceAlias = $entry.Interface
             LocalAddress = $entry.Address
-            RemoteAddress = Get-TdsSubnet $entry.Address $entry.PrefixLength
-            LocalPort = $localPorts
+            RemoteAddress = $remoteAddress
+            LocalPort = $rulePorts
             Protocol = 'TCP'
             Program = $Paths.FrankenPhp
             Direction = 'Inbound'
@@ -829,7 +1194,7 @@ function Get-TdsMemberEnvironment($Network, $Ports, [string]$LanAddress, [string
         $address = if ($LanAddress) { $LanAddress } elseif ($wifi.Count) { $wifi[0] } else { '127.0.0.1' }
         $MemberOrigin = 'http://{0}:{1}' -f $address, $Ports.Http
     }
-    $addresses = @('127.0.0.1') + @($Network | Select-Object -ExpandProperty Address -Unique)
+    $addresses = @(Get-TdsBindAddresses $Network)
     $allowed = @(Get-TdsOrigins $addresses 'http' $Ports.Http) + @(Get-TdsOrigins $addresses 'https' $Ports.Https)
     if ($MemberOrigin -cnotin $allowed) {
         throw '-MemberOrigin (or TDS_MEMBER_ORIGIN) must exactly match an enabled Check Collect listener origin.'
@@ -853,14 +1218,14 @@ function Get-TdsDemoMemberSlug($Paths, [hashtable]$Environment) {
     $result[0]
 }
 
-function Get-TdsLauncherLinks($Network, $Ports, [string]$LanAddress, [string]$MemberOrigin, [string]$MemberSlug) {
-    $switch = @($Network | Where-Object Kind -eq 'DefaultSwitch' | Select-Object -ExpandProperty Address)
-    $kioskAddress = if ($LanAddress) { $LanAddress } elseif ($switch.Count) { $switch[0] } else { '127.0.0.1' }
+function Get-TdsLauncherLinks($Network, $Ports, [string]$LanAddress, [string]$MemberOrigin, [string]$MemberSlug,
+    [string]$KioskAddress) {
+    if (!$KioskAddress) { $KioskAddress = Get-TdsKioskAddress $Network '' $LanAddress }
     $links = [ordered]@{}
     if ($Ports.ContainsKey('service-desk')) {
         $sd = $Ports['service-desk'].Https
         $links['员工工作台 · Employee console'] = "https://127.0.0.1:$sd/login"
-        $links['访客屏 · Visitor kiosk'] = 'https://{0}:{1}/kiosk' -f $kioskAddress, $sd
+        $links['访客屏 · Visitor kiosk'] = 'https://{0}:{1}/kiosk' -f $KioskAddress, $sd
     }
     if ($Ports.ContainsKey('check-collect')) {
         $cc = $Ports['check-collect']
@@ -896,9 +1261,16 @@ function Write-TdsLauncher($Paths, $Links, $Network, $Ports) {
     }
     $lanRows = foreach ($entry in $Network) {
         $label = [Net.WebUtility]::HtmlEncode($entry.Interface)
-        $kiosk = 'https://{0}:{1}/kiosk' -f $entry.Address, $Ports['service-desk'].Https
-        $member = 'http://{0}:{1}{2}' -f $entry.Address, $Ports['check-collect'].Http, ([uri]$memberUrl).AbsolutePath
-        "<li>$label ($($entry.Address)) · <a href=""$kiosk"">访客屏 · Visitor kiosk</a> · <a href=""$member"">信众登记 · Member submission</a></li>"
+        $items = @()
+        if ($Ports.ContainsKey('service-desk')) {
+            $kiosk = 'https://{0}:{1}/kiosk' -f $entry.Address, $Ports['service-desk'].Https
+            $items += "<a href=""$kiosk"">访客屏 · Visitor kiosk</a>"
+        }
+        if ($memberUrl -and $entry.Kind -ne 'KioskCable') {
+            $member = 'http://{0}:{1}{2}' -f $entry.Address, $Ports['check-collect'].Http, ([uri]$memberUrl).AbsolutePath
+            $items += "<a href=""$member"">信众登记 · Member submission</a>"
+        }
+        if ($items.Count) { "<li>$label ($($entry.Address)) · $($items -join ' · ')</li>" }
     }
     $lanSection = if ($lanRows) { "<h2>局域网地址 · LAN addresses</h2><ul>$($lanRows -join '')</ul>" }
     $accounts = foreach ($app in $Paths.Apps) {
