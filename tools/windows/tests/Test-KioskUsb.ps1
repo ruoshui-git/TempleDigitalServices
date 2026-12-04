@@ -1,0 +1,181 @@
+#Requires -Version 7.4
+[CmdletBinding()]
+param([switch]$WithWslSchema)
+
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot '../lib/TdsDemo.psm1') -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot '../lib/TdsKiosk.psm1') -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot '../lib/TdsKioskUsb.psm1') -DisableNameChecking
+
+$script:assertions = 0
+function Assert-Condition([bool]$Condition, [string]$Description) {
+    if (!$Condition) { throw "Failed: $Description" }
+    $script:assertions++
+    Write-Information "Pass: $Description" -InformationAction Continue
+}
+function Assert-Rejected([scriptblock]$Action, [string]$Message, [string]$Description) {
+    $rejected = $false
+    try { $null = & $Action }
+    catch {
+        if ($_.Exception.Message -notlike $Message) { throw }
+        $rejected = $true
+    }
+    Assert-Condition $rejected $Description
+}
+
+$disk = @{
+    BusType = 'USB'; Path = 'fixture-device-path'; UniqueId = 'fixture-id'; SerialNumber = 'fixture-serial'
+    Number = 99; IsBoot = $false; IsSystem = $false; IsReadOnly = $false; IsOffline = $false
+    Size = 8GB; PartitionStyle = 'GPT'
+}
+$volumeId = '\\?\Volume{00000000-0000-0000-0000-000000000001}\'
+Assert-TdsKioskUsbDisk $disk @(@{ DriveLetter = [char]0; AccessPaths = @($volumeId) })
+Assert-Condition $true 'An identifiable unmounted USB disk passes the target guard'
+foreach ($property in 'IsBoot', 'IsSystem', 'IsReadOnly', 'IsOffline') {
+    $unsafe = $disk.Clone()
+    $unsafe[$property] = $true
+    Assert-Rejected { Assert-TdsKioskUsbDisk $unsafe } '*outside the Windows boot and system disks*' "Reject $property disk"
+}
+$unsafe = $disk.Clone()
+$unsafe.BusType = 'SATA'
+Assert-Rejected { Assert-TdsKioskUsbDisk $unsafe } '*USB bus type*' 'Reject physical non-USB disk'
+Assert-Rejected { Assert-TdsKioskUsbDisk $unsafe -FileBacked } '*file-backed disk*' 'Reject physical disks in VHDX mode'
+$unsafe.BusType = 'File Backed Virtual'
+Assert-TdsKioskUsbDisk $unsafe -FileBacked
+Assert-Condition $true 'An identifiable detached-media VHDX mount passes the target guard'
+$unsafe.UniqueId = ''
+Assert-Rejected { Assert-TdsKioskUsbDisk $unsafe -FileBacked } '*identifiable*' 'Reject file-backed mode for a disk without identity'
+Assert-Rejected { Assert-TdsKioskUsbDisk $disk @(@{ DriveLetter = 'Q'; AccessPaths = @($volumeId) }) } `
+    '*mounted Windows volume*' 'Reject a mounted USB with a drive letter'
+Assert-Rejected { Assert-TdsKioskUsbDisk $disk @(@{ DriveLetter = [char]0; AccessPaths = @($volumeId, 'Q:\fixture\') }) } `
+    '*mounted Windows volume*' 'Reject a mounted USB with a directory access path'
+$before = @{ Disk = $disk; Partitions = @() }
+Assert-TdsKioskUsbSameDisk $before @{ Disk = $disk.Clone(); Partitions = @() }
+Assert-Condition $true 'Unchanged disk identity passes the pre-write recheck'
+$replacement = $disk.Clone()
+$replacement.UniqueId = 'replacement-id'
+Assert-Rejected { Assert-TdsKioskUsbSameDisk $before @{ Disk = $replacement; Partitions = @() } } `
+    '*changed after confirmation*' 'Reject a replacement disk at the confirmed number'
+Assert-Rejected { Get-TdsKioskUsbSettingsPartition $before 512MB } `
+    '*two-partition TDS installer*' 'Reject SettingsOnly on a disk without the installer layout'
+
+$grub = Get-TdsKioskGrubConfiguration
+$entries = [regex]::Matches($grub, '(?ms)^menuentry "(?<name>[^"]+)" \{\n(?<body>.*?)^\}')
+Assert-Condition ($grub -match '(?m)^set default=0$' -and $grub -match '(?m)^set timeout=10$' -and
+    $entries.Count -eq 2) 'GRUB times out to the first of two entries after ten seconds'
+Assert-Condition ($entries[0].Groups['name'].Value -ceq "Boot from this computer's disk" -and
+    $entries[0].Groups['body'].Value.Trim() -ceq 'exit 1') 'Default GRUB entry only returns to firmware for the next device'
+Assert-Condition ($entries[1].Groups['name'].Value -ceq "Install TDS kiosk `u{2013} ERASES this computer's disk" -and
+    $entries[1].Groups['body'].Value -match 'hwe-vmlinuz .*autoinstall tds-kiosk-install' -and
+    $entries[1].Groups['body'].Value -match '/casper/hwe-initrd') 'Only the explicit erase entry loads the unattended HWE installer'
+
+$fixture = Join-Path $env:LOCALAPPDATA "TempleDigitalServices/m10/usb-test-$([guid]::NewGuid())"
+$fixturePaths = Get-TdsPaths $fixture
+Initialize-TdsPrivateRoot $fixturePaths
+try {
+    $hash = '$6$fixture$' + ('a' * 86)
+    $settings = New-TdsKioskSettings -Platform hardware -HostLink lan -HostName 'fixture-host'
+    $caPath = Join-Path $fixture 'fixture-root.crt'
+    $publicPath = Join-Path $fixture 'fixture-public.pem'
+    $privatePath = Join-Path $fixture 'fixture-private.pem'
+    $ecc = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+    $rsa = [Security.Cryptography.RSA]::Create(2048)
+    try {
+        $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
+            'CN=Caddy Local Authority - 2026 ECC Root', $ecc, [Security.Cryptography.HashAlgorithmName]::SHA256)
+        $request.CertificateExtensions.Add(
+            [Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($true, $false, 0, $true))
+        $certificate = $request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1), [DateTimeOffset]::UtcNow.AddDays(1))
+        try { [IO.File]::WriteAllText($caPath, $certificate.ExportCertificatePem()) }
+        finally { $certificate.Dispose() }
+        [IO.File]::WriteAllText($publicPath, $rsa.ExportRSAPublicKeyPem())
+        [IO.File]::WriteAllText($privatePath, $rsa.ExportRSAPrivateKeyPem())
+    } finally {
+        $ecc.Dispose()
+        $rsa.Dispose()
+    }
+    $material = Get-TdsKioskPublicMaterial -CertificatePath $caPath -PublicKeyPath $publicPath -MaintenanceHash $hash
+    Assert-Rejected { Get-TdsKioskPublicMaterial -CertificatePath $caPath -PublicKeyPath $privatePath -MaintenanceHash $hash } `
+        '*public PEM key*' 'Reject a Veyon private key as stick input'
+    Assert-Rejected { Get-TdsKioskPublicMaterial -CertificatePath $caPath -PublicKeyPath $publicPath -MaintenanceHash 'fixture-plaintext' } `
+        '*SHA-512 crypt hash*' 'Reject a plaintext maintenance password as stick input'
+
+    $whatIfTarget = Join-Path $fixture 'm10/usb/fixture.vhdx'
+    & (Join-Path $PSScriptRoot '../New-KioskUsb.ps1') -VhdPath $whatIfTarget -DataRoot $fixture -HostName fixture-host -WhatIf
+    Assert-Condition (!(Test-Path -LiteralPath (Split-Path -Parent $whatIfTarget))) 'WhatIf creates neither a VHDX nor staging'
+
+    $veyon = Join-Path $fixture 'fixture-veyon.deb'
+    $deb = Join-Path $fixture 'fixture-network.deb'
+    [IO.File]::WriteAllText($veyon, 'Fixture package')
+    [IO.File]::WriteAllText($deb, 'Fixture dependency package')
+    $snaps = Join-Path $fixture 'snap-bundle'
+    $null = New-Item -ItemType Directory -Path $snaps
+    [IO.File]::WriteAllText((Join-Path $snaps 'chromium.snap'), 'Fixture snap')
+    $assets = Get-TdsKioskUsbAssetLock
+    $inputs = @{
+        Settings = $settings; Material = $material; GuestFiles = Get-TdsKioskGuestFiles
+        Veyon = $veyon; Debs = @($deb); SnapBundle = $snaps
+        MediaManifestSha256 = $assets.ubuntuInstaller.mediaManifestSha256
+    }
+    Assert-Rejected { New-TdsKioskUsbSeed -Directory (Join-Path $fixture 'orphan') @inputs } `
+        '*matching assertion*' 'Reject an orphan snap'
+    [IO.File]::WriteAllText((Join-Path $snaps 'chromium.assert'), 'Fixture assertion')
+    $unexpected = Join-Path $snaps 'private.key'
+    Copy-Item -LiteralPath $privatePath -Destination $unexpected
+    Assert-Rejected { New-TdsKioskUsbSeed -Directory (Join-Path $fixture 'extra') @inputs } `
+        '*only regular .snap and .assert files*' 'Reject unrelated files in the snap bundle'
+    Remove-Item -LiteralPath $unexpected
+    $seed = Join-Path $fixture 'seed'
+    New-TdsKioskUsbSeed -Directory $seed @inputs
+
+    $seedEntries = @(Get-ChildItem -LiteralPath $seed -Recurse -File | ForEach-Object {
+        [IO.Path]::GetRelativePath($seed, $_.FullName).Replace('\', '/')
+    })
+    $expected = @('meta-data', 'user-data', 'tds/kiosk.conf', 'tds/demo-root.crt', 'tds/servicedesk-public.pem',
+        'tds/veyon.deb', 'tds/manifest.sha256', 'tds/debs/fixture-network.deb', 'tds/snaps/chromium.snap', 'tds/snaps/chromium.assert')
+    Assert-Condition ($seedEntries.Count -eq $expected.Count -and !(Compare-Object $expected $seedEntries -CaseSensitive)) `
+        'CIDATA stages exactly the contract paths and selected packages'
+    $userData = Join-Path $seed 'user-data'
+    $yaml = [IO.File]::ReadAllText($userData)
+    $cloud = ($yaml -split "`n", 2)[1] | ConvertFrom-Json -AsHashtable
+    $install = $cloud.autoinstall
+    Assert-Condition ($install.version -eq 1 -and $install.kernel.package -ceq 'linux-generic-hwe-24.04' -and
+        !$install['refresh-installer'].update -and !$install.ssh['install-server'] -and !$install.drivers.install -and
+        $install.apt.fallback -ceq 'offline-install') 'Autoinstall selects HWE with offline fallback, refresh, drivers and SSH disabled'
+    $seedHash = (Get-FileHash -LiteralPath (Join-Path $seed 'tds/manifest.sha256')).Hash.ToLowerInvariant()
+    Assert-Condition ($install['early-commands'][0][2] -ceq 'preflight' -and
+        $install['early-commands'][0][3] -ceq $seedHash -and
+        $install.storage.layout.match.path -ceq '/dev/tds-preflight-required') 'The seed pins the payload and disarms storage until preflight'
+    $maintenance = @($cloud.write_files | Where-Object path -eq '/run/tds-kiosk-install/maintenance.hash')
+    Assert-Condition ($maintenance.Count -eq 1 -and $maintenance[0].permissions -ceq '0600' -and
+        [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($maintenance[0].content)).Trim() -ceq $hash) `
+        'Only the SHA-512 crypt maintenance hash is staged, with root-only permissions in the live system'
+    $text = @($seedEntries | ForEach-Object { [IO.File]::ReadAllText((Join-Path $seed $_)) }) +
+        @($cloud.write_files | ForEach-Object { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_.content)) })
+    Assert-Condition (($text -join "`n") -cnotmatch 'BEGIN (?:RSA )?PRIVATE KEY|fixture-plaintext' -and
+        !$install['user-data'].users.Count) 'CIDATA and its decoded files omit the private key and plaintext credentials'
+    $guestProvision = $cloud.write_files | Where-Object path -eq '/run/tds-kiosk-install/guest/usr/local/sbin/tds-kiosk-provision'
+    $guestUnit = $cloud.write_files | Where-Object path -eq '/run/tds-kiosk-install/guest/etc/systemd/system/tds-kiosk-provision.service'
+    Assert-Condition ($guestProvision.permissions -ceq '0755' -and $guestUnit.permissions -ceq '0644') `
+        'Trusted guest executables and units have their installed modes'
+
+    if ($WithWslSchema) {
+        $schema = Get-TdsKioskUsbAssetFile $assets.subiquitySchema $fixture
+        $installDir = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../infra/kiosk/install'))
+        $linuxSeed = (& wsl.exe --exec wslpath -a $userData.Replace('\', '/')).Trim()
+        $linuxSchema = (& wsl.exe --exec wslpath -a $schema.Replace('\', '/')).Trim()
+        $linuxInstall = (& wsl.exe --exec wslpath -a $installDir.Replace('\', '/')).Trim()
+        & wsl.exe --exec cloud-init schema -c $linuxSeed
+        Assert-Condition (!$LASTEXITCODE) 'Ubuntu cloud-init schema accepts the rendered seed'
+        & wsl.exe --exec env PYTHONDONTWRITEBYTECODE=1 "TDS_KIOSK_SEED=$linuxSeed" "TDS_SUBIQUITY_SCHEMA=$linuxSchema" `
+            python3 -m unittest discover -s $linuxInstall -p test_install.py -v
+        Assert-Condition (!$LASTEXITCODE) 'Python installer selection, payload, offline and Subiquity schema suite passes'
+    }
+} finally {
+    Assert-TdsNoReparsePoints $fixture
+    if ((Get-TdsFinalPath $fixture) -cne $fixture -or (Split-Path -Leaf $fixture) -notmatch '^usb-test-[0-9a-f-]{36}$') {
+        throw 'Refusing to clean up outside the private USB test fixture.'
+    }
+    Remove-Item -LiteralPath $fixture -Recurse -Force
+}
+Write-Information "$script:assertions Windows USB assertions passed." -InformationAction Continue

@@ -1,0 +1,31 @@
+{
+  "autoinstall": {
+    "version": 1,
+    "interactive-sections": [],
+    "locale": "en_US.UTF-8",
+    "keyboard": { "layout": "us" },
+    "refresh-installer": { "update": false },
+    "source": { "id": "ubuntu-server", "search_drivers": false },
+    "network": {
+      "version": 2,
+      "ethernets": {
+        "offline": {
+          "match": { "name": "*" },
+          "dhcp4": false,
+          "dhcp6": false,
+          "accept-ra": false,
+          "link-local": [],
+          "optional": true
+        }
+      }
+    },
+    "apt": { "geoip": false, "fallback": "offline-install" },
+    "ssh": { "install-server": false, "allow-pw": false },
+    "drivers": { "install": false },
+    "kernel": { "package": "linux-generic-hwe-24.04" },
+    "storage": {
+      "layout": { "name": "direct", "match": { "path": "/dev/tds-preflight-required" } }
+    },
+    "user-data": { "users": [], "disable_root": true, "ssh_pwauth": false }
+  }
+}
