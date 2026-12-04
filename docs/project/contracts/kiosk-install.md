@@ -1,0 +1,153 @@
+# Physical kiosk install contract v1 (frozen 2026-12-03)
+
+This contract fixes the interfaces shared by the M10 slices: the USB stick, the guest settings, the network modes, the first-boot screens, the maintenance tools and the Windows host side. Requirements are KI-1 to KI-10 in [MASTER_REQUIREMENTS](../MASTER_REQUIREMENTS.md). Decisions are D-022 and D-023. Changing anything here needs root approval and a decision entry.
+
+The existing Hyper-V path ([KIOSK_SETUP](../../KIOSK_SETUP.md)) keeps working. It becomes host link `switch` on platform `hyperv`.
+
+## 1. USB stick (KI-1)
+
+Built on Windows by `tools/windows/New-KioskUsb.ps1`.
+
+- **Target:** `-DiskNumber <n>` for a real stick, or `-VhdPath <file.vhdx>` for VM testing.
+  - A real target must have bus type USB, must not be the boot or system disk, and must hold no mounted Windows volume the script did not create.
+  - Show the model, size and number, then ask for confirmation. Support `-WhatIf`.
+- **Layout:** GPT with two FAT32 partitions.
+  - **P1, label `TDSINSTALL`:** the pinned Ubuntu 24.04 live-server amd64 ISO's files.
+    - Only the GRUB configuration may change.
+    - The ISO is pinned in `infra/kiosk/assets.lock.json` and verified against Canonical's signed checksums before copying.
+  - **P2, label `CIDATA`:**
+    - `user-data` and `meta-data` (Subiquity autoinstall).
+    - A `tds/` payload: `kiosk.conf`, `demo-root.crt`, `servicedesk-public.pem`, `veyon.deb`, `manifest.sha256`.
+    - Optional `tds/snaps/` with signed `.snap` and `.assert` pairs.
+    - Optional `tds/debs/` with pinned, hash-verified packages that the offline install needs.
+- **GRUB menu:**
+  - **Entry 0, the default:** "Boot from this computer's disk" leaves the stick and boots the next device after a 10-second timeout. A stick left in after install never reinstalls.
+  - **Entry 1:** "Install TDS kiosk – ERASES this computer's disk" passes `autoinstall`. Choosing it is the only confirmation.
+  - The stock installer entries may follow.
+- **Offline install:** the install writes the target disk without internet access. Everything needed before the first-boot network screen comes from the ISO or `tds/debs/`.
+- **Settings only:** `-SettingsOnly` rewrites P2 and leaves P1 untouched.
+- **What the stick may hold:** public material, the maintenance SHA-512 crypt hash and the `kiosk.conf` values.
+  - Never a Wi-Fi password, the Veyon private key or a plaintext password.
+  - The stick is still private.
+- **Install disk:** the largest internal non-USB disk, wiped.
+  - The install refuses if it finds no such disk.
+  - The install refuses if it finds more than one candidate of the same size.
+
+## 2. Guest settings: `/etc/tds-kiosk/kiosk.conf` (KI-2)
+
+Shell `KEY=value`, `root:root` `0644`. This is the single source for guest rendering. The guest renders `browser.env`, the Chromium policy, the Veyon UFW rule and the managed `/etc/hosts` block from it with one renderer (`tds-kiosk render`). PowerShell writes `kiosk.conf` and no longer renders the policy.
+
+| Key | Values | Notes |
+| --- | --- | --- |
+| `TDS_PLATFORM` | `hyperv`, `hardware` | Selects packages (§6). |
+| `TDS_HOST_LINK` | `switch`, `lan`, `cable` | `switch` is the existing Default Switch path. |
+| `TDS_HOST_NAME` | DNS label, lowercase | Required for `lan`. The host is `<name>.local`. |
+| `TDS_HOST_ADDRESS` | canonical IPv4 | Required for `switch`. Fixed `192.168.137.1` for `cable`. For `lan`, the last resolved address (may be empty). |
+| `TDS_SD_PORT`, `TDS_MOCK_PORT` | `8111`, `8112` | Defaults. |
+| `TDS_PERSIST_PAIRING` | `0`, `1` | As `-PersistPairing` today. |
+| `TDS_CHMEETINGS_ORIGIN` | exact HTTPS origin or empty | Same validation as today (D-021). |
+| `TDS_ALLOW_CONSOLE_SWITCH` | `0` (default), `1` | §5. |
+| `TDS_KIOSK_HOSTNAME` | DNS label, default `tds-kiosk` | Advertised as `<label>.local`. |
+
+The Service Desk and mock origins depend on the host link:
+
+| Host link | Service Desk origin | Mock origin |
+| --- | --- | --- |
+| `switch` | `https://<TDS_HOST_ADDRESS>:8111` | `https://<TDS_HOST_ADDRESS>:8112` |
+| `cable` | `https://192.168.137.1:8111` | `https://192.168.137.1:8112` |
+| `lan` | `https://<TDS_HOST_NAME>.local:8111` | `https://<TDS_HOST_NAME>.local:8112` |
+
+- **Chromium allowlist:** exactly those two origins, plus the ChMeetings filter when it is configured.
+- **Changing the host link or origin** changes the browser cookie, so the kiosk must be paired again. `tds-kiosk set-host` says so.
+
+## 3. Network modes (KI-3, KI-4)
+
+The hardware platform uses NetworkManager (netplan renderer `NetworkManager`).
+
+- **`lan`:**
+  - The kiosk uses Wi-Fi or a wired LAN with DHCP.
+  - `tds-kiosk-hostwatch` resolves `<TDS_HOST_NAME>.local` over mDNS (avahi) at boot, on every network change and every 60 s.
+  - On a change it updates the managed `/etc/hosts` block (`# BEGIN TDS HOST` … `# END TDS HOST`), `TDS_HOST_ADDRESS` and the Veyon UFW rule.
+  - Chromium resolves the name through `/etc/hosts`.
+  - UFW allows the mDNS replies needed for resolution from the local subnet only.
+- **`cable`:**
+  - The wired NIC gets a fixed `192.168.137.2/24`, with gateway and DNS `192.168.137.1` and route metric 100. The host subnet is always on-link over the cable.
+  - Wi-Fi is optional, uses DHCP and route metric 600.
+  - **Internet watchdog:** checks internet reachability through the cable every 30 s.
+    - After 3 consecutive failures, it removes the cable default route while Wi-Fi is connected.
+    - After 3 consecutive successes, it restores the route. It probes through the cable while the route is removed.
+    - It logs only state changes.
+  - Service Desk and Veyon never use Wi-Fi in this mode.
+- **Veyon firewall (all modes):** UFW allows TCP 11100 only from the current host address, commented `TDS Veyon Master`, and nothing else inbound.
+  - If `lan` cannot resolve the host, there is no Veyon allowance.
+  - In that case, `tds-kiosk status` and the console login banner show a warning.
+- **Kiosk name:** the kiosk advertises `<TDS_KIOSK_HOSTNAME>.local` over avahi.
+- **SSH** stays masked.
+
+## 4. First-boot screens (KI-5)
+
+These run once on tty1 of the installed system before provisioning. They use a keyboard-only text UI (whiptail or equivalent).
+
+1. **Host link:** "Local network: find the host by name" or "Direct cable to the host". The default comes from `kiosk.conf`. The choice is written back to `kiosk.conf`.
+2. **Network:**
+   - `lan` requires a working connection: the Wi-Fi picker, or an already-connected wired LAN.
+   - `cable` offers "Add Wi-Fi as an internet backup?", which can be skipped.
+3. Provisioning then runs unattended and shows its progress on tty1.
+
+The **Wi-Fi picker** is the same code as `tds-kiosk wifi`:
+- It lists scanned networks with signal strength and security.
+- The user picks one and types only the password, which is hidden. An open network asks for nothing.
+- It connects and reports success or the failure reason.
+- After a failure, the user can retry the password, choose another network or rescan.
+- It also offers "Hidden network…" (type the name) and "Rescan".
+- With no Wi-Fi adapter, it says so and offers retry, or "continue without Wi-Fi" where the mode allows it.
+- Passwords are stored only in NetworkManager's root-only connection files. They are never logged or echoed.
+
+## 5. Maintenance (KI-6, KI-7)
+
+- **Boot menu:** GRUB keeps its visible menu (5 s). It gains the entry "TDS kiosk maintenance (text console)", which boots `multi-user.target` with no kiosk session. The normal entry stays the default.
+- **`tds-kiosk` command:** `/usr/local/sbin/tds-kiosk`, root-only (via `sudo` from `tds-maint`). Without arguments it opens a menu. It has these subcommands:
+  - `status`: network, Wi-Fi, host-name resolution, host reachability, Service Desk HTTPS health with a trusted certificate, Veyon service and key, UFW rule, browser unit and watchdog state. It prints OK, WARN or FAIL with a hint per line, and exits nonzero on any FAIL.
+  - `wifi`: the picker from §4.
+  - `set-host`, in three forms:
+    - `--lan <name>` or `--cable` changes the host link.
+    - `<ipv4>` is a manual fallback that pins `TDS_HOST_ADDRESS` and turns off name resolution until the next `--lan`.
+    - It re-renders, restarts the browser and warns that the kiosk must be paired again.
+  - `restart-browser`: same effect as `kiosk-return`.
+  - `logs`: recent provisioning, browser, Veyon, hostwatch and watchdog journal entries.
+  - `exit`: reboot into the kiosk.
+- **Output safety:** `tds-kiosk` never prints secrets.
+- **Console switching:** with `TDS_ALLOW_CONSOLE_SWITCH=1`, X allows Ctrl+Alt+F-key switching to a getty. With `0`, the default, `DontVTSwitch` stays on as today.
+
+## 6. Platform packages and power (KI-8)
+
+- **`hardware`:**
+  - Installs `linux-generic-hwe-24.04`, `linux-firmware`, NetworkManager, wpasupplicant, avahi with mDNS name resolution, and the TUI dependencies.
+  - Installs no Hyper-V–only packages.
+  - Uses the generic X video drivers.
+- **`hyperv`:** keeps today's package set.
+- **Power (both platforms):** logind ignores lid, suspend and hibernate keys on battery, on AC and when docked. `sleep`, `suspend`, `hibernate` and `hybrid-sleep` targets are masked. Screen blanking stays off.
+- **Chromium:** installed from `tds/snaps/` when the bundle is present. `snap ack` runs on every assertion before install. Otherwise it comes from the Snap Store as today.
+
+## 7. Windows host (KI-9)
+
+- **Cable adapter:** the demo learns an adapter kind `KioskCable`.
+  - An operator designates it once by InterfaceAlias. The alias is stored in the private data root, never in the repo.
+  - Its expected address is `192.168.137.1/24`.
+  - The firewall rule follows D-023.
+- **Cable setup:** `tools/windows/Set-KioskCable.ps1 -Adapter <alias> [-ShareInternetFrom <alias>] [-Remove]`, with `-WhatIf`.
+  - It sets a static `192.168.137.1/24` on the cable adapter, or enables Windows Internet Connection Sharing from the named adapter.
+  - `-Remove` reverts its changes.
+  - `Start-Demo.ps1` warns when a cable is configured but the address is missing, or when sharing was requested but is off.
+- **Certificate:** the demo's server certificate also covers `<computername>.local` (lowercase) and, when a cable is configured, `192.168.137.1`.
+- **Veyon registration:** `Install-VeyonMaster.ps1 -RegisterKiosk -KioskAddress` accepts a canonical IPv4 or `<label>.local`.
+- **Stick settings:** `New-KioskUsb.ps1` derives the host name from the computer name. It accepts `-HostLink lan|cable`, `-HostName`, `-PersistPairing`, `-ChMeetingsOrigin`, `-AllowConsoleSwitch` and `-SnapBundle <dir>`, and takes its inputs from the same private data root as `New-KioskVM.ps1`.
+
+## 8. Unchanged invariants (KI-10)
+
+- The kiosk account is locked and unprivileged.
+- Chromium policy denies DevTools, downloads, file dialogs, extensions and any origin outside the allowlist.
+- Veyon uses key-file authentication only, with the private key on the Windows host.
+- SSH is off.
+- Logs never contain passwords, tokens or personal data.
+- Nothing host-specific is committed (D-012).

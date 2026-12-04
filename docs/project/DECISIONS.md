@@ -135,3 +135,26 @@ When a visitor's confirmation refusal moves a registration to `correction_reques
 ## D-021 — ChMeetings public tenant form (2026-12-03)
 
 The owner reconfirmed the anonymous tenant URL for the D-011 view-only demo. Root approved CONTRACTS v1.4 for the tenant URL format alongside the existing member format. Service Desk derives the live origin from the private configuration and checks the exact frame allowlist. The guest seed also accepts the exact tenant HTTPS origin. The dedicated live entry remains iframe-only with the no-submit notice, and the local mock demonstrates completion.
+
+## D-022 — Physical kiosk install (2026-12-03)
+
+The owner approved installing the kiosk on physical PCs from a USB stick (M10, KI-1 to KI-10). Root froze [kiosk-install contract v1](contracts/kiosk-install.md). Owner choices:
+- One stick with an installer partition and a `CIDATA` settings partition. Off-the-shelf kiosk distributions and a published golden image are rejected: they cannot carry Veyon, and a golden image would embed site material (D-012).
+- The first test is a non-touch laptop on Wi-Fi. Touchscreen support is deferred.
+- The production target is one host paired with one kiosk, preferably over a direct cable.
+- On the local network, the kiosk finds the host by its `.local` name. `tds-kiosk set-host` is the fallback.
+- If the name can't be resolved, the Veyon firewall rule allows only the resolved host address and shows a maintenance warning. It never widens to the subnet.
+- On a direct cable, internet goes through the host first (Windows Internet Connection Sharing), with optional kiosk Wi-Fi as an automatic backup.
+- Wi-Fi is chosen on the kiosk at first boot: pick a network, enter only the password, retry on failure. Wi-Fi passwords never go on the stick.
+- Maintenance uses a boot-menu entry and the `tds-kiosk` command. Ctrl+Alt+F-key console switching is an install option, off by default. SSH stays off.
+
+Agents verify everything in Hyper-V VMs. Wi-Fi scanning, laptop hardware and the temple network stay unverified until the owner tries the stick (see the agents-only acceptance rule).
+
+## D-023 — Firewall scope for the kiosk cable (2026-12-03; extends D-014)
+
+- **Cable rule:** the demo may add one inbound rule for TCP 8111/8112, pinned to the designated cable InterfaceAlias, local address `192.168.137.1` and remote address `192.168.137.2`. Profile Public is allowed only with that pinning, as for the Default Switch.
+- **Cable configuration:** the cable adapter is designated explicitly by the operator. It is never guessed and never applied to the Wi-Fi or other adapters.
+- **Who applies it:** agents apply it only to a dedicated test adapter during M10 (for example, an internal Hyper-V switch). Root applies it to real adapters.
+- **Internet sharing** is enabled only by the owner or root on the owner's request.
+- **Known limitation:** the fixed `192.168.137.0/24` subnet conflicts with a host LAN that uses the same range.
+

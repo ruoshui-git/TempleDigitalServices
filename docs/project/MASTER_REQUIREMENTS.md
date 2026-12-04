@@ -62,6 +62,18 @@ _Authoritative synthesis of the owner's mission brief (received 2026-11-30). IDs
 - **SD-25** Dedicated unprivileged kiosk user, browser autostart, navigation restrictions, desktop restrictions, recovery after restart, safe admin access. Document the lockdown limits.
 - **SD-26** Real biometrics excluded. Simulated fingerprint is optional (MAY).
 
+### Physical kiosk install (M10, SHOULD; contract: [kiosk-install.md](contracts/kiosk-install.md))
+- **KI-1** A single USB stick built on Windows installs the kiosk on a physical PC. The wipe-and-install boot entry is never the default.
+- **KI-2** One guest settings file (`kiosk.conf`) and one guest renderer produce the browser URL, Chromium policy, Veyon firewall rule and host mapping for every platform.
+- **KI-3** Host link `lan`: the kiosk finds the Windows host by its `.local` name, with a manual address fallback.
+- **KI-4** Host link `cable`: a direct cable with fixed addresses. Internet goes through the host first, with optional Wi-Fi as an automatic backup.
+- **KI-5** First boot asks only for the host link and the network. The Wi-Fi picker lists networks, asks only for the password and allows retry.
+- **KI-6** Maintenance boot entry into a text console, and a root-only `tds-kiosk` command (status, wifi, set-host, restart-browser, logs, exit).
+- **KI-7** Ctrl+Alt+F-key console switching is an install option, off by default.
+- **KI-8** Real-hardware kernel, firmware and drivers. A laptop never suspends on lid close or battery.
+- **KI-9** The Windows demo supports the kiosk cable adapter, optional internet sharing, name-based certificates and Veyon registration by name.
+- **KI-10** The SD-24/SD-25 lockdown and the D-012 publication rules are unchanged.
+
 ## CC — Check Collect
 
 ### Interfaces

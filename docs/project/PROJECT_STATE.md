@@ -2,6 +2,10 @@
 
 Updated 2026-12-03.
 
+## Current milestone: M10 physical kiosk install
+
+The owner approved a USB-stick install of the kiosk on physical PCs (D-022, D-023, KI-1 to KI-10). The frozen interface is [kiosk-install contract v1](contracts/kiosk-install.md). A Codex Sol orchestrator builds it on `integration/m10-physical-kiosk`. Root verifies the result in Hyper-V VMs. Wi-Fi scanning, the owner's laptop and the temple network stay unverified until the owner tries the stick. See [TASK_LEDGER.md](TASK_LEDGER.md#m10-physical-kiosk-install).
+
 ## Application baseline
 
 Both applications completed the M5 application and accessibility fixes and are published as the fictional-data desktop demo `v0.1.0-demo`. [Tagged source](https://github.com/ruoshui-git/TempleDigitalServices/tree/v0.1.0-demo) Windows and WSL results for the integrated application baseline and the remaining device checks are recorded in [TEST_RESULTS.md](../TEST_RESULTS.md). The repository is public. Use fictional data and keep machine settings in ignored local files.
