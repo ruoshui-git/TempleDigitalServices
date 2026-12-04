@@ -33,6 +33,7 @@ PYTHON = ("/usr/bin/python3", "-B", "-E", "-s")
 IMPORT_FIELDS = {"TDS_HOST_NAME": "Host name", "TDS_CHMEETINGS_ORIGIN": "Form origin",
                  "TDS_PERSIST_PAIRING": "Persist pairing", "TDS_ALLOW_CONSOLE_SWITCH": "Allow console switching"}
 IMPORT_LOG = "tds-kiosk-import"
+IMPORT_SIGNALS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
 IMPORT_EVENT = re.compile(
     r"Settings import (?:applied|cancelled|failed)"
     r"(?:\. (?:Current|Proposed) SHA-256 (?:[A-F0-9]{2}:){31}[A-F0-9]{2}){0,2}\."
@@ -249,10 +250,10 @@ def seed_manifest_digest(mountpoint):
         raise KioskError("CIDATA is missing the kiosk installer manifest checksum.")
     try:
         command, = json.loads(document)["autoinstall"]["early-commands"]
-        executable, script, action, digest, media_digest = command
-        if ([executable, script, action] == ["/usr/bin/python3", "/run/tds-kiosk-install/install.py", "preflight"]
-                and re.fullmatch(r"[a-f0-9]{64}", digest) and re.fullmatch(r"[a-f0-9]{64}", media_digest)):
-            return digest
+        if (isinstance(command, list) and len(command) == 5
+                and command[:3] == ["/usr/bin/python3", "/run/tds-kiosk-install/install.py", "preflight"]
+                and all(re.fullmatch(r"[a-f0-9]{64}", digest) for digest in command[3:])):
+            return command[3]
     except (KeyError, TypeError, ValueError):
         pass
     raise KioskError("CIDATA is missing the kiosk installer manifest checksum.")
@@ -343,8 +344,7 @@ def apply_import(previous, candidate, pem, host_changed):
             restart_browser()
             if previous["TDS_ALLOW_CONSOLE_SWITCH"] != candidate["TDS_ALLOW_CONSOLE_SWITCH"]:
                 cmd("systemctl", "--no-block", "reboot")
-        except (OSError, subprocess.SubprocessError, ValueError, KeyboardInterrupt):
-            restored = True
+        except (Exception, KeyboardInterrupt) as error:
             operations = []
             if browser_restarted:
                 operations.append(stop_browser)
@@ -356,23 +356,28 @@ def apply_import(previous, candidate, pem, host_changed):
             if changed:
                 operations.append(lambda: cmd("agetty", "--reload", check=False))
             operations.append(restart_browser)
-            for operation in operations:
-                try:
-                    if operation() is False:
+            restored = True
+            # A second interrupt must not abandon the kiosk halfway through recovery.
+            with import_signals(signal.SIG_IGN):
+                for operation in operations:
+                    try:
+                        if operation() is False:
+                            restored = False
+                    except (Exception, KeyboardInterrupt):
                         restored = False
-                except (OSError, subprocess.SubprocessError, ValueError, KeyboardInterrupt):
-                    restored = False
             if not restored:
                 raise KioskError("Settings import failed and rollback needs attention. Check kiosk trust and services.") from None
+            if not isinstance(error, (OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt)):
+                raise KioskError("Settings import failed. The previous settings were restored.") from None
             raise
 
 
 @contextmanager
-def import_signals():
+def import_signals(handler=None):
     def interrupt(_signum, _frame):
         raise KeyboardInterrupt
 
-    handlers = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGHUP, signal.SIGTERM)}
+    handlers = {sig: signal.signal(sig, handler if handler is not None else interrupt) for sig in IMPORT_SIGNALS}
     try:
         yield
     finally:
@@ -393,8 +398,12 @@ def import_settings():
             imported = physical_settings(public["kiosk.conf"])
             with lock():
                 previous = read_settings(SETTINGS)
-                current = certificate_info(TRUST_ANCHOR.read_text(encoding="ascii"))[0]
-                fingerprints.insert(0, f"Current SHA-256 {current}")
+                try:
+                    current = certificate_info(TRUST_ANCHOR.read_text(encoding="ascii"))[0]
+                except (FileNotFoundError, KioskError, UnicodeError):
+                    current = "(unavailable)"
+                else:
+                    fingerprints.insert(0, f"Current SHA-256 {current}")
                 candidate = {**previous, **{key: imported[key] for key in IMPORT_FIELDS}}
                 host_changed = previous["TDS_HOST_NAME"] != candidate["TDS_HOST_NAME"]
                 if host_changed and candidate["TDS_HOST_LINK"] == "lan":
@@ -672,7 +681,8 @@ def run(argv):
         import_settings()
         return 0
     if action == "exit" and not args:
-        cmd("systemctl", "--no-block", "reboot")
+        with lock():
+            cmd("systemctl", "--no-block", "reboot")
         return 0
     if action == "install-snaps" and not args:
         install_snaps()
@@ -685,7 +695,8 @@ def run(argv):
         logs()
         return 0
     if action == "restart-browser" and not args:
-        restart_browser()
+        with lock():
+            restart_browser()
         return 0
     if action == "firstboot" and not args:
         firstboot(read_settings(SETTINGS, before_firstboot=not CHOICE.exists()))
@@ -735,7 +746,7 @@ def main():
         return 1
     try:
         return run(sys.argv[1:])
-    except (KioskError, OSError, subprocess.SubprocessError, ValueError) as error:
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
         print(safe_error(error), file=sys.stderr)
         return 1
 

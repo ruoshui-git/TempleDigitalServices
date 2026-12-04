@@ -166,6 +166,22 @@ class ImportSettings(unittest.TestCase):
             main.import_settings()
         self.assert_unmounted(runner)
 
+    def test_invalid_seed_command_unmounts_without_reading_settings(self):
+        self.make_seed()
+        data = self.mountpoint / "user-data"
+        header, document = data.read_text().split("\n", 1)
+        seed = json.loads(document)
+        command, = seed["autoinstall"]["early-commands"]
+        seed["autoinstall"]["early-commands"] = [dict.fromkeys(command)]
+        data.write_text(header + "\n" + json.dumps(seed))
+        runner = Mock(return_value=result())
+        self.mock_reader(runner)
+        with (patch.object(main, "read_settings") as read,
+              self.assertRaisesRegex(config.KioskError, "installer manifest checksum")):
+            main.import_settings()
+        self.assert_unmounted(runner)
+        read.assert_not_called()
+
     def test_interrupted_verification_unmounts(self):
         self.make_seed()
         runner = Mock(return_value=result())
@@ -274,13 +290,19 @@ class ImportSettings(unittest.TestCase):
         self.public["kiosk.conf"] = self.serialized(lan(TDS_HOST_NAME="replacement", TDS_ALLOW_CONSOLE_SWITCH="1"))
         self.make_seed()
         original_files = (self.anchor, self.probe, self.settings_file, self.pin, *config.rendered_paths())
-        before = {path: path.read_bytes() for path in original_files}
-        for fail_at in ("nss-trust", "render", "restart", "reboot"):
+        self.pin.chmod(0o600)
+        before = {path: (path.read_bytes(), path.stat().st_mode) for path in original_files}
+        for fail_at in ("system-trust", "nss-trust", "render", "interrupt", "restart", "reboot"):
             with self.subTest(fail_at=fail_at):
                 nss_contents = [self.old_ca]
+                system_trust = [self.old_ca]
                 restarted = []
 
                 def command(*args, **kwargs):
+                    if args[0] == "update-ca-certificates":
+                        system_trust[0] = self.anchor.read_text()
+                        if fail_at == "system-trust" and system_trust[0] == self.new_ca:
+                            raise OSError("trust refresh failed")
                     if args[0:3] == ("systemctl", "--no-block", "reboot") and fail_at == "reboot":
                         raise OSError("reboot failed")
                     return result()
@@ -301,7 +323,9 @@ class ImportSettings(unittest.TestCase):
                 def render(candidate):
                     config.render_files(candidate)
                     if fail_at == "render":
-                        raise OSError("render failed")
+                        raise RuntimeError("private fixture diagnostic")
+                    if fail_at == "interrupt":
+                        raise KeyboardInterrupt
 
                 runner = Mock(side_effect=command)
                 with contextlib.ExitStack() as scope:
@@ -322,14 +346,36 @@ class ImportSettings(unittest.TestCase):
                     scope.enter_context(patch.object(main, "render_files", side_effect=render))
                     scope.enter_context(patch.object(main, "local_prefixes", return_value=[]))
                     scope.enter_context(patch.object(main, "resolve", return_value=("", "")))
-                    with self.assertRaises(OSError):
+                    failure = {"render": "previous settings were restored", "interrupt": "interrupted"}.get(fail_at)
+                    assertion = (self.assertRaisesRegex(config.KioskError, failure) if failure
+                                 else self.assertRaises(OSError))
+                    with assertion:
                         main.import_settings()
                 self.assert_unmounted(runner)
-                self.assertEqual({path: path.read_bytes() for path in original_files}, before)
+                self.assertEqual({path: (path.read_bytes(), path.stat().st_mode) for path in original_files}, before)
                 self.assertEqual(restarted[-1], self.old_ca)
                 self.assertEqual(nss_contents[0], self.old_ca)
+                self.assertEqual(system_trust[0], self.old_ca)
                 self.assertFalse(main.issue_path().exists())
                 self.assertIn("Settings import failed.", runner.call_args.args[-1])
+
+    def test_import_can_replace_missing_or_invalid_current_root(self):
+        for old_pem in (None, "invalid"):
+            with self.subTest(old_pem=old_pem):
+                if old_pem is None:
+                    self.anchor.unlink()
+                else:
+                    self.anchor.write_text(old_pem)
+                with (patch.object(main, "read_import_payload", return_value=self.public),
+                      patch.object(main.sys.stdin, "isatty", return_value=True),
+                      patch("builtins.input", return_value="y"),
+                      patch.object(main, "cmd") as runner, patch.object(main, "apply_import") as apply):
+                    main.import_settings()
+                apply.assert_called_once()
+                self.assertIn("Trusted root SHA-256\n  (unavailable)", self.output.getvalue())
+                event = runner.call_args.args[-1]
+                self.assertRegex(event, main.IMPORT_EVENT)
+                self.assertNotIn("Current", event)
 
     def test_unchanged_name_preserves_pin_and_changed_console_flag_reboots(self):
         candidate = self.previous | {"TDS_ALLOW_CONSOLE_SWITCH": "1"}
@@ -356,6 +402,36 @@ class ImportSettings(unittest.TestCase):
             self.root, "TDS Site CA 2020-01-01", "CA:TRUE", "permitted;DNS:local"
         ))[2])
 
+    def test_status_reports_site_root_and_handles_invalid_root(self):
+        with (patch.object(main, "routes", return_value=[{"dev": "eno1"}]),
+              patch.object(main, "cmd", return_value=result("[]")),
+              patch.object(main, "succeeds", side_effect=lambda *args, **_: args[0] != "systemctl"),
+              patch.object(main, "healthy", return_value=True)):
+            self.anchor.write_text(self.new_ca)
+            self.assertEqual(main.run(["status"]), 0)
+            fingerprint, subject, _ = config.certificate_info(self.new_ca)
+            self.assertIn(f"OK   Trusted root. SHA-256 {fingerprint}\n     Subject {subject}", self.output.getvalue())
+            self.anchor.write_text(self.leaf)
+            self.assertEqual(main.run(["status"]), 1)
+            self.assertIn("FAIL Trusted root", self.output.getvalue())
+
+    def test_maintenance_dispatches_import_and_set_host_explains_pairing(self):
+        with (patch.object(main, "menu", side_effect=["import-settings", ""]) as menu,
+              patch.object(main, "import_settings") as import_settings,
+              patch("builtins.open", return_value=io.StringIO())):
+            self.assertEqual(main.run([]), 0)
+        self.assertIn("import-settings", dict(menu.call_args_list[0].args[1]))
+        import_settings.assert_called_once()
+
+        with patch.object(main, "refresh"), patch.object(main, "restart_browser") as restart:
+            self.assertEqual(main.run(["set-host", "--lan", "replacement"]), 0)
+            with self.assertRaisesRegex(config.KioskError, "lowercase host DNS label"):
+                main.run(["set-host", "--lan", "Invalid.local"])
+        restart.assert_called_once()
+        self.assertEqual(config.read_settings(self.settings_file)["TDS_HOST_NAME"], "replacement")
+        self.assertIn("Pair the kiosk again", self.output.getvalue())
+        self.assertIn("Hosts using the same site CA need no certificate update.", self.output.getvalue())
+
     def test_nss_helper_restores_original_databases_and_refuses_wrong_certificate(self):
         home = self.root / "home"
         revision = self.root / "123"
@@ -370,9 +446,15 @@ class ImportSettings(unittest.TestCase):
         def certutil(*args, **_kwargs):
             action = args[1]
             db = Path(args[args.index("-d") + 1].removeprefix("sql:"))
+            verify = action == "-L"
             if action == "-A":
                 (db / "cert9.db").write_bytes(b"changed NSS fixture")
-            return result(self.new_ca if action == "-L" and db != dbs[3] else self.old_ca)
+            if verify:
+                if "-a" not in args:
+                    return result("TDS Demo Root                                C,,\n")
+                changed = (db / "cert9.db").read_bytes() == b"changed NSS fixture"
+                return result(self.new_ca if changed and db != dbs[3] else self.old_ca)
+            return result()
 
         with (patch.object(config.pwd, "getpwuid",
                            return_value=SimpleNamespace(pw_name="kiosk", pw_dir=str(home))),
@@ -386,6 +468,25 @@ class ImportSettings(unittest.TestCase):
             config.nss_action(["restore", str(backup)])
         self.assertEqual([(db / "cert9.db").read_bytes() for db in dbs[:3]], [b"original NSS fixture"] * 3)
         self.assertFalse(any(db.exists() for db in dbs[3:]))
+
+    def test_nss_startup_skips_matching_roots_with_correct_trust(self):
+        home = self.root / "home"
+        revision = self.root / "123"
+        revision.mkdir()
+        for db in config.nss_databases(home, revision.name):
+            db.mkdir(parents=True)
+            (db / "cert9.db").touch()
+
+        def certutil(*args, **_kwargs):
+            return result(self.old_ca if "-a" in args else "TDS Demo Root                                C,,\n")
+
+        with (patch.object(config.pwd, "getpwuid",
+                           return_value=SimpleNamespace(pw_name="kiosk", pw_dir=str(home))),
+              patch.object(config, "Path", side_effect=lambda path: revision if path == "/snap/chromium/current"
+                           else Path(path)), patch.object(config, "cmd", side_effect=certutil) as command):
+            config.nss_action(["trust"])
+        self.assertEqual(command.call_count, 12)
+        self.assertTrue(all(args.args[1] == "-L" for args in command.call_args_list))
 
     def test_firstboot_confirms_after_network_and_retries_invalid_empty_seed_name(self):
         order = []

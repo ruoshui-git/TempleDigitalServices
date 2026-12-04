@@ -345,6 +345,14 @@ def nss_databases(home, revision):
             for suffix in (".pki/nssdb", ".local/share/pki/nssdb")]
 
 
+def nss_has_root(database, expected):
+    certificate = cmd("certutil", "-L", "-a", "-d", database, "-n", "TDS Demo Root", check=False)
+    if certificate.returncode or ssl.PEM_cert_to_DER_cert(certificate.stdout.strip()) != expected:
+        return False
+    listing = cmd("certutil", "-L", "-d", database).stdout
+    return bool(re.search(r"(?m)^TDS Demo Root[ \t]+C,,[ \t]*$", listing))
+
+
 def nss_action(args):
     account = pwd.getpwuid(os.geteuid())
     if account.pw_name != "kiosk":
@@ -368,10 +376,12 @@ def nss_action(args):
             sql = f"sql:{db}"
             if not (db / "cert9.db").is_file():
                 cmd("certutil", "-N", "--empty-password", "-d", sql)
+            elif nss_has_root(sql, expected):
+                # Browser startup also runs this helper after rollback.
+                continue
             cmd("certutil", "-D", "-d", sql, "-n", "TDS Demo Root", check=False)
             cmd("certutil", "-A", "-d", sql, "-n", "TDS Demo Root", "-t", "C,,", "-i", str(TRUST_ANCHOR))
-            actual = cmd("certutil", "-L", "-a", "-d", sql, "-n", "TDS Demo Root").stdout
-            if ssl.PEM_cert_to_DER_cert(actual.strip()) != expected:
+            if not nss_has_root(sql, expected):
                 raise KioskError("The kiosk NSS database did not load the new root.")
         return
     assert backup is not None
