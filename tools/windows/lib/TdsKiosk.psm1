@@ -144,6 +144,7 @@ function Get-TdsKioskGuestFiles {
         '/etc/systemd/system/tds-kiosk-hostwatch.timer',
         '/etc/systemd/system/tds-kiosk-watchdog.service',
         '/etc/systemd/system/tds-kiosk-watchdog.timer',
+        '/usr/local/libexec/tds_kiosk_browser.py',
         '/usr/local/libexec/tds_kiosk_config.py',
         '/usr/local/libexec/tds_kiosk_main.py',
         '/usr/local/libexec/tds_kiosk_network.py',

@@ -61,6 +61,8 @@ Assert-Condition (@($config.write_files.path | Where-Object { $_ -match '(browse
 $guestCli = $config.write_files | Where-Object path -ceq '/usr/local/sbin/tds-kiosk'
 $renderer = $config.write_files | Where-Object path -ceq '/usr/local/libexec/tds_kiosk_config.py'
 Assert-Condition ($guestCli.permissions -ceq '0755' -and $renderer.permissions -ceq '0644') 'The seed includes the executable guest command and its renderer module'
+$browser = $config.write_files | Where-Object path -ceq '/usr/local/libexec/tds_kiosk_browser.py'
+Assert-Condition ($browser.owner -ceq 'root:root' -and $browser.permissions -ceq '0644') 'The seed includes the root-owned Chromium recovery module'
 $ca = Read-EmbeddedFile $config '/etc/tds-kiosk/demo-root.crt'
 Assert-Condition ($ca.Trim() -ceq [IO.File]::ReadAllText($caPath).Trim()) 'The Hyper-V seed carries the validated demo CA'
 Assert-Condition (!($config.write_files.path -match 'veyon|servicedesk-public\.pem|^/etc/(modules-load|sysctl)\.d/')) `

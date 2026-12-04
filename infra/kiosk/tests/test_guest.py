@@ -479,6 +479,18 @@ class FrontDoorTests(unittest.TestCase):
         self.assertIn("IPv4 eno1: 192.0.2.15", output.getvalue())
         self.assertNotIn("fixture secret", output.getvalue())
 
+    def test_status_accepts_a_wired_hardware_guest_without_wifi(self):
+        with (patch.object(main, "routes", return_value=[{"dev": "eno1"}]),
+              patch.object(main, "cmd", return_value=result("[]")),
+              patch.object(main, "wired_lan", return_value=True),
+              patch.object(main, "devices") as devices,
+              patch.object(main, "succeeds", return_value=True),
+              patch.object(main, "healthy", return_value=True),
+              contextlib.redirect_stdout(io.StringIO()) as output):
+            self.assertEqual(main.status(lan()), 0)
+        devices.assert_not_called()
+        self.assertIn("OK   Network link", output.getvalue())
+
     def test_logs_include_current_state_changes_and_exclude_retired_service(self):
         with (patch.object(main, "cmd", return_value=result(
                 f"Installing kiosk packages…\n{browser.CONNECTING}\n{browser.CONNECTED}\n"

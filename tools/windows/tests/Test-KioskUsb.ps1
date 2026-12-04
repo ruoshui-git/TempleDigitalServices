@@ -247,6 +247,9 @@ try {
     $guestUnit = $cloud.write_files | Where-Object path -eq '/run/tds-kiosk-install/guest/etc/systemd/system/tds-kiosk-provision.service'
     Assert-Condition ($guestProvision.permissions -ceq '0755' -and $guestUnit.permissions -ceq '0644') `
         'Trusted guest executables and units have their installed modes'
+    $guestBrowser = $cloud.write_files | Where-Object path -ceq '/run/tds-kiosk-install/guest/usr/local/libexec/tds_kiosk_browser.py'
+    Assert-Condition ($guestBrowser.owner -ceq 'root:root' -and $guestBrowser.permissions -ceq '0644') `
+        'The installer stages the root-owned Chromium recovery module'
     Assert-Condition (!($cloud.write_files.path -match 'veyon|servicedesk-public\.pem|/guest/etc/(modules-load|sysctl)\.d/')) `
         'The hardware seed omits the retired helper and conntrack overrides'
 

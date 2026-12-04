@@ -216,8 +216,8 @@ def status(settings):
                          str(ipaddress.IPv4Address(ip["local"])) == ip["local"]]
             print(f"IPv4 {iface}: {', '.join(addresses) if addresses else 'none'}")
     if hardware:
-        check(lambda: any(kind == "wifi" and state == "connected" for _, kind, state in devices()),
-              "Wi-Fi", "Connected", "Run tds-kiosk wifi if Wi-Fi is needed", "WARN")
+        check(lambda: wired_lan() or any(kind == "wifi" and state == "connected" for _, kind, state in devices()),
+              "Network link", "Ethernet or Wi-Fi connected", "Check Ethernet or run tds-kiosk wifi", "WARN")
     else:
         line("OK", "Wi-Fi", "Hyper-V uses the Default Switch")
     if link == "lan":
