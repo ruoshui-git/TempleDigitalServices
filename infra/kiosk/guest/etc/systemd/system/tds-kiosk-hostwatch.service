@@ -1,7 +1,7 @@
 [Unit]
 Description=Reconcile the kiosk host address and firewall
 After=network.target NetworkManager.service avahi-daemon.service ufw.service
-Before=veyon.service lightdm.service
+Before=lightdm.service
 ConditionPathExists=/var/lib/tds-kiosk/network-ready
 
 [Service]

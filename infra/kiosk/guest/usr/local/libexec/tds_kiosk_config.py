@@ -10,6 +10,7 @@ ETC = Path("/etc")
 CONFIG = ETC / "tds-kiosk"
 STATE = Path("/var/lib/tds-kiosk")
 RUN = Path("/run/tds-kiosk")
+CONNECTING_PAGE = Path("/var/snap/chromium/common/tds-recovery/connecting.html")
 CABLE_HOST = "192.168.137.1"
 CABLE_GUEST = "192.168.137.2"
 LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -135,6 +136,7 @@ def policy(settings):
     chmeetings = CHMEETINGS.fullmatch(settings["TDS_CHMEETINGS_ORIGIN"])
     if chmeetings:
         allow.append(f"https://.{chmeetings[1]}:443")
+    allow.append(CONNECTING_PAGE.as_uri())
     return {
         "URLBlocklist": ["*"],
         "URLAllowlist": allow,
@@ -175,6 +177,41 @@ def hosts_entries(existing, settings):
 
 
 def render_files(settings):
+    CONNECTING_PAGE.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    atomic_write(CONNECTING_PAGE, """<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>正在连接服务台…</title>
+<style>
+  :root {
+    --tds-bg: #FAF9F7;
+    --tds-text: #1C1A17;
+    --tds-text-muted: #5C564D;
+    --tds-font-sans: system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC",
+      "Source Han Sans SC", sans-serif;
+  }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    background: var(--tds-bg);
+    color: var(--tds-text);
+    font: 24px/1.6 var(--tds-font-sans);
+  }
+  main { max-width: 960px; padding: 32px; text-align: center; }
+  h1 { margin: 0; font-size: 44px; font-weight: 600; }
+  p { margin: 16px 0 0; color: var(--tds-text-muted); }
+</style>
+<main>
+  <h1>正在连接服务台…</h1>
+  <p lang="en">Connecting to Service Desk…</p>
+</main>
+</html>
+""", mode=0o444)
     location = ETC / "chromium-browser/policies/managed"
     location.mkdir(parents=True, exist_ok=True)
     atomic_write(location / "tds-kiosk.json", json.dumps(policy(settings), indent=2) + "\n")
