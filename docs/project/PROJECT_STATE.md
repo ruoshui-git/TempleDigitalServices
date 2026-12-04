@@ -4,9 +4,9 @@
 
 Updated 2026-12-04.
 
-## Current milestone: M13 quiet kiosk console and battery display (started 2026-12-04)
+## M13 quiet kiosk console and battery display (closed 2026-12-04)
 
-The owner's first Lenovo install showed system messages printing over the first-boot Wi-Fi and host-name screens. M13 quiets the console while those screens and the maintenance menus are open and boots the kiosk quietly (KI-14). It also shows the battery: on the kiosk screen where the browser reports one, in the console beside the workstation's presence, and in `tds-kiosk status` (SD-29). See D-029, CONTRACTS v1.7, kiosk-install v1.5 and [TASK_LEDGER.md](TASK_LEDGER.md#m13-quiet-kiosk-console-and-battery-display). The same day, root fixed two USB stick build bugs found on the owner's PNY stick (`4e07a63`, `752e2aa`): removable media stay MBR after `Clear-Disk`, and they do not support `NoDefaultDriveLetter`.
+The owner's first Lenovo install showed system messages printing over the first-boot Wi-Fi and host-name screens. M13 quiets the console while those screens and the maintenance menus are open and boots the kiosk quietly (KI-14). It also shows the battery: on the kiosk screen where the browser reports one, in the console beside the workstation's presence, and in `tds-kiosk status` (SD-29). See D-029, CONTRACTS v1.7, kiosk-install v1.5 and [TASK_LEDGER.md](TASK_LEDGER.md#m13-quiet-kiosk-console-and-battery-display). The same day, root fixed two USB stick build bugs found on the owner's PNY stick (`4e07a63`, `752e2aa`): removable media stay MBR after `Clear-Disk`, and they do not support `NoDefaultDriveLetter`. M13 merged after an independent review; root fixed a console-restore signal race and GRUB quoting (`eb19042` to `01dd535`). Chromium hides a full battery on a charger (documented limit). Owner checks remain: reinstall the Lenovo from a rebuilt stick, watch the first-boot screens and maintenance output, and compare battery readings on battery and on the charger. [M13 test results](../TEST_RESULTS.md#m13-quiet-kiosk-console-and-battery-display)
 
 ## M12 portable host trust and browser kiosks (closed 2026-12-04)
 

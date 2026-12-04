@@ -225,9 +225,11 @@ M13 covers quiet startup and interactive consoles, battery reporting in Linux ma
 
 | Gate | Result |
 | --- | --- |
-| WSL app checks | `ROOT-GATE` for `tools/dev/check.sh all`, including both Pest counts. |
-| Playwright | `ROOT-GATE` for the touched Service Desk core and kiosk touch specs, including the simulated Chromium battery and unavailable WebKit API cases. |
-| Guest and installer | `ROOT-GATE` for WSL guest and rendered installer suites, Bash syntax and ShellCheck. |
+| WSL app checks | `tools/dev/check.sh all` passed at `799dc43`: Service Desk 204 Pest tests (2,316 assertions), Check Collect 172 (6,139). The baseline was 202 and 172. |
+| Playwright | Full suite at `799dc43` with `--retries=1`: 34 passed, 4 skipped, 1 flaky and 1 failed. Both misses were Check Collect specs that M13 does not touch: a download timed out under host load, and its retry hit the first attempt's data. Rerun alone, both specs passed 7 of 7. The new battery cases passed in the Chromium phone and tablet projects. WebKit reported no Battery Status API and sent no header. |
+| Guest and installer | At `01dd535`: 90 guest tests (the console cases rewritten for the function form, plus signal-during-cleanup, retained-interrupt, descriptor-close, handler-restore and caller-mask cases; the GRUB quoting case also under `mawk`), 30 rendered installer tests and Bash syntax. One guest run during a transient WSL service outage failed in settings-import rollback. Six later runs passed. |
+| Windows | At `01dd535`: Test-KioskPreparation `-WithWslSchema` 43 checks, and Test-KioskUsb 60. At `799dc43`: Test-DemoSafety 148 and Test-SiteCA 114. |
+| Review | Independent review M13R found one important console-restore race, an important product limit (full battery on a charger looks like no battery) and a minor GRUB quoting issue. Root fixed the race and the quoting at `eb19042` and the re-check follow-ups through `01dd535`, and documented the limit. [Findings](project/REVIEW_FINDINGS.md#m13-quiet-kiosk-console-and-battery-review) |
 
 See the [physical kiosk procedure](KIOSK_PHYSICAL_SETUP.md#physical-acceptance) and [device setup procedure](DEVICE_KIOSK_SETUP.md#check-the-kiosk) for owner checks.
 

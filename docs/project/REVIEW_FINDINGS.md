@@ -302,3 +302,54 @@ Reviewer: `codex_ws2` / `gpt-6.2-sol`, task `delegate-task:6a2588e5-fdba-43c9-ba
 | --- | --- | --- | --- |
 | M12R4-01 | Low | The browser test retries a fresh request after `visibilitychange`, not a pending request across `pagehide`/`pageshow` | Deferred (test-only). The reviewer's probe covers the exact case. Add a deferred-request fixture in a later kiosk change. |
 | M12R4-02 | Low | After `clock.resume()`, a retry may fire before the page sees revocation, so the browser test may not exercise cancellation | Deferred (test-only). A stale retry only calls `sync()`, which releases when unpaired; the probe confirmed the timer is cleared. Hold the `/kiosk/state` poll in a later kiosk change. |
+
+## M13 quiet kiosk console and battery review
+
+Reviewer: `codex_ws4` / `gpt-6.2-sol`, task `remote-delegate:1479f697-3b4f-4d4c-94d4-6cde58dd6b19`, at `799dc43`. Root fixed the two code findings at `eb19042` and documented the product limit.
+
+| ID | Sev | Finding (short) | Disposition |
+| --- | --- | --- | --- |
+| M13R-01 | Important | A second signal as cleanup begins (Ctrl-C, then SIGTERM) can skip restoring printk or the console redirect | Fixed by root: only the first signal interrupts the screen; later ones are deferred and re-raised after both restores. The redirect restore blocks the signals instead of ignoring them. Three new guest tests. |
+| M13R-02 | Important | Chromium reports a full battery on a charger with the same values the contract treats as no battery, so a fully charged Lenovo hides both indicators | Accepted as a documented limit within D-029: nothing needs attention at 100% on a charger, `tds-kiosk status` still reports it and the console clears the last reading within 60 s. A Linux presence signal would need a contract amendment; offered to the owner. |
+| M13R-03 | Minor | The maintenance GRUB filter strips `quiet` inside quoted kernel arguments | Fixed by root: the filter drops only standalone tokens and keeps quoted values intact. The GRUB fixture covers a quoted value. |
+
+### M13R2 re-check of the root fixes
+
+Reviewer: `codex_ws4` / `gpt-6.2-sol`, task `remote-delegate:2b1fbf55-2f1c-4c6e-bc16-7be7ef774af2`, range `799dc43..eb19042`. Verdict: keep M13R-01 and -03 open. M13R-02 documentation has no findings. Root fixed the follow-ups at `9c82a09`.
+
+| ID | Sev | Finding (short) | Disposition |
+| --- | --- | --- | --- |
+| M13R2-01 | Important | A first signal at the context manager's exit, before the generator resumes, leaves both settings changed until the interrupt's traceback is released | First accepted on CPython finalization at `9c82a09`. M13R3-01 showed a caller that keeps the traceback keeps the console muted, so it was fixed at `f7fc8d4` (see M13R3-01). |
+| M13R2-02 | Minor | A signal deferred while a screen error propagates is lost, so `main()` returns 1 instead of 130 | Fixed by root: the deferred interrupt is raised from a `finally` and takes precedence. A close after an interrupt does not raise again. |
+| M13R2-03 | Minor | The GRUB filter misreads escaped double quotes and single-quoted values, and an unbalanced quote silently drops the final argument | Fixed by root: the filter follows GRUB quoting and fails on an unbalanced quote or trailing backslash. Fixtures cover each case under `mawk` and `gawk`. |
+
+### M13R3 re-check of `9c82a09`
+
+Reviewer: `codex_ws4` / `gpt-6.2-sol`, task `remote-delegate:29496185-46ce-4d6f-bf51-a0d4a50e1892`, range `eb19042..9c82a09`. Verdict: hold for one more fix. M13R2-02 and -03 are closed. Root fixed both findings at `f7fc8d4`.
+
+| ID | Sev | Finding (short) | Disposition |
+| --- | --- | --- | --- |
+| M13R3-01 | Medium | A signal at `contextlib.__exit__` entry leaves printk at 4 and the console redirected while a caller keeps the interrupt, even after `gc.collect()` | Fixed by root: `quiet_console(screen, *args)` calls the screen in its own frame. Signals stay blocked except around the screen call, so both restores, the handlers and the mask return before the interrupt reaches the caller. A test keeps the interrupt and checks the restores. |
+| M13R3-02 | Low | A GRUB comment such as `quiet # don't print` fails generation, and quoted spellings of `quiet` are kept | Fixed by root: an unquoted `#` at a word start begins a comment kept after the maintenance arguments, and flags match by their unquoted spelling. |
+
+### M13R4 re-check of `f7fc8d4`
+
+Reviewer: `codex_ws4` / `gpt-6.2-sol`, task `remote-delegate:fa9abd0d-b498-48dc-b1eb-b453878d88ad`, range `9c82a09..f7fc8d4`. Verdict: not yet. M13R3-01 and -02 are closed. Root fixed all four findings at `7a3a97b`.
+
+| ID | Sev | Finding (short) | Disposition |
+| --- | --- | --- | --- |
+| M13R4-01 | Medium | The mask is restored before the handlers, so a signal in between can leave kiosk handlers installed, terminate before exit 130 or be dropped | Fixed by root: handlers return while blocked, signals still pending are collected as deferred, and the previous mask returns last. |
+| M13R4-02 | Medium | An interrupt raised by the first `pthread_sigmask` call loses the previous mask and leaves the signals blocked | Fixed by root: the mask is read before blocking, and the block runs inside the cleanup. |
+| M13R4-03 | Low | A failure closing the PTY master leaves the sink open | Fixed by root, with a test. |
+| M13R4-04 | Low | In double quotes, the filter drops the backslash GRUB keeps, so `"\quiet"` is removed | Fixed by root, with a fixture. |
+
+### M13R5 final re-check of `7a3a97b`
+
+Reviewer: `codex_ws4` / `gpt-6.2-sol`, task `remote-delegate:62013701-6a67-4491-ba95-176b51d3ca2f`, range `f7fc8d4..7a3a97b`. Verdict: hold for two ordering fixes. M13R4-01 to -04 are otherwise closed, and the GRUB filter matches the lexer for the covered cases. Root applied the reviewer's suggested ordering at `01dd535` with a test for each and merged without a further round.
+
+| ID | Sev | Finding (short) | Disposition |
+| --- | --- | --- | --- |
+| M13R5-01 | Medium | A SIGTERM after the pending-signal check, while handlers are restored, reaches the default handler at unmask and kills the process instead of exiting 130 | Fixed by root: the handlers return first, then pending signals are collected, then the mask returns. A test sends SIGTERM during the handler restore and expects exit 130. |
+| M13R5-02 | Low | Cleanup consumes a signal the caller had already blocked | Fixed by root: signals blocked on entry are excluded from collection. A test checks that the signal stays pending. |
+
+Residual (accepted): a signal arriving in the few instructions between collecting pending signals and returning the previous mask reaches the caller's own handler. By then the console, the handlers and the mask match the caller's state.

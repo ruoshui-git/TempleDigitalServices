@@ -192,4 +192,17 @@ Planned under D-029 against CONTRACTS v1.7 and [kiosk-install contract v1.5](con
 
 | Task | Assignment | Delegate task identifier | State |
 | --- | --- | --- | --- |
-| 13.0 | Orchestrator, `codex_ws2` / `gpt-6.2-sol` (priority); workers on `codex_ws1`, `ws3`, `ws4`, `ws5` or `codex` after a test delegate | `delegate-task:05d57c3c-8a51-4f6d-9867-ab9419c6d601` | Running |
+| 13.0 | Orchestrator, `codex_ws2` / `gpt-6.2-sol` (priority); workers on `codex_ws1`, `ws3`, `ws4`, `ws5` or `codex` after a test delegate | `delegate-task:05d57c3c-8a51-4f6d-9867-ab9419c6d601` | Done: integrated `799dc43` |
+| 13.1 | Kiosk guest quiet console, GRUB, upower and battery status | `delegate-task:a97adfda-7eef-4850-ad57-cf6278273b31` | Done: `6bb3d38` |
+| 13.2 | Service Desk battery header, columns, DTO and indicators | `delegate-task:bb597ef2-d33c-4ebb-9855-818d1d923e04` | Done: `f31f98f` |
+| 13.3 | Setup, limitation and acceptance docs (orchestrator, direct) | — | Done: `669503c`, `799dc43` |
+| 13.R | Independent review, `codex_ws4` / `gpt-6.2-sol` | `remote-delegate:1479f697-3b4f-4d4c-94d4-6cde58dd6b19` | Done: M13R-01 to -03 |
+| 13.4 | Root fixes for M13R-01 and -03, M13R-02 documented | root | Done: `eb19042` |
+| 13.R2 | Re-check of `799dc43..eb19042`, `codex_ws4` / `gpt-6.2-sol` | `remote-delegate:2b1fbf55-2f1c-4c6e-bc16-7be7ef774af2` | Done: M13R2-01 to -03 |
+| 13.5 | Root fixes for M13R2-01 to -03 | root | Done: `9c82a09` |
+| 13.R3 | Re-check of `eb19042..9c82a09`, `codex_ws4` / `gpt-6.2-sol` | `remote-delegate:29496185-46ce-4d6f-bf51-a0d4a50e1892` | Done: M13R3-01, -02 |
+| 13.6 | Root fixes for M13R3-01 and -02 | root | Done: `f7fc8d4` |
+| 13.R4 | Re-check of `9c82a09..f7fc8d4`, `codex_ws4` / `gpt-6.2-sol` | `remote-delegate:fa9abd0d-b498-48dc-b1eb-b453878d88ad` | Done: M13R4-01 to -04 |
+| 13.7 | Root fixes for M13R4-01 to -04 | root | Done: `7a3a97b` |
+| 13.R5 | Final re-check of `f7fc8d4..7a3a97b`, `codex_ws4` / `gpt-6.2-sol` | `remote-delegate:62013701-6a67-4491-ba95-176b51d3ca2f` | Done: M13R5-01, -02 |
+| 13.8 | Root fixes for M13R5-01 and -02 (the reviewer's exact ordering), then merge | root | Done: `01dd535` |
