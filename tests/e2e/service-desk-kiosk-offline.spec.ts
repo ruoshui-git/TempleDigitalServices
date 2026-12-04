@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
 import { serviceDesk } from "./origins";
 
@@ -55,9 +56,12 @@ test("installs an isolated offline fallback and recovers after the host returns"
 
   let healthStatus = 204;
   let healthProbes = 0;
+  let slowProbes = 0;
   await context.route(`${serviceDesk}/up`, async (route) => {
     if (healthStatus === 200) {
-      await route.continue();
+      slowProbes++;
+      await delay(4_000);
+      await route.fulfill({ status: 200 });
       return;
     }
     await route.fulfill({ status: healthStatus });
@@ -85,6 +89,7 @@ test("installs an isolated offline fallback and recovers after the host returns"
   healthStatus = 200;
   await expect(pairing).toBeVisible({ timeout: 12_000 });
   await expect(page).toHaveURL(`${serviceDesk}/kiosk`);
+  expect(slowProbes).toBe(1);
   expect(await cacheContents()).toEqual(cache);
 });
 

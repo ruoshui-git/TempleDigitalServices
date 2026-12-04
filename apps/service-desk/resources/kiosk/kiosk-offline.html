@@ -36,26 +36,28 @@
             <p lang="en">Connecting to Service Desk…</p>
         </main>
         <script>
-            let request;
-            const timer = setInterval(async () => {
-                request?.abort();
-                request = new AbortController();
-                const signal = request.signal;
+            async function probe() {
+                const request = new AbortController();
+                const timeout = setTimeout(() => request.abort(), 10_000);
                 try {
                     const response = await fetch('/up', {
                         cache: 'no-store',
                         credentials: 'omit',
                         redirect: 'error',
-                        signal,
+                        signal: request.signal,
                     });
-                    if (response.status === 200 && !signal.aborted) {
-                        clearInterval(timer);
+                    if (response.status === 200) {
                         location.replace('/kiosk');
+                        return;
                     }
                 } catch {
                     // The origin is still unreachable.
+                } finally {
+                    clearTimeout(timeout);
                 }
-            }, 2000);
+                setTimeout(probe, 2_000);
+            }
+            void probe();
         </script>
     </body>
 </html>
