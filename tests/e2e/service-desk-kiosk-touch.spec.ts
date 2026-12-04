@@ -177,6 +177,31 @@ async function draw(kiosk: Page, browserName: string) {
   }
 }
 
+test("shows a low battery on the Chromium tablet pairing screen", async ({ page: kiosk, browserName }) => {
+  test.skip(browserName !== "chromium", "The tablet battery fixture uses Chromium.");
+  await kiosk.addInitScript(() => {
+    const battery = Object.assign(new EventTarget(), {
+      level: 0.18,
+      charging: false,
+      chargingTime: Infinity,
+      dischargingTime: 1_800,
+    });
+    Object.defineProperty(navigator, "getBattery", { value: async () => battery });
+  });
+
+  const initialPoll = kiosk.waitForRequest((request) => request.url() === `${serviceDesk}/kiosk/state`);
+  await kiosk.goto(`${serviceDesk}/kiosk`);
+  expect((await initialPoll).headers()["tds-kiosk-battery"]).toBe("18;discharging");
+
+  const { width, height } = kiosk.viewportSize()!;
+  for (const size of [{ width, height }, { width: height, height: width }]) {
+    await kiosk.setViewportSize(size);
+    await expect(kiosk.getByTestId("battery-indicator")).toHaveAccessibleName("电池电量 18%，电量低");
+    await fits(kiosk, button(kiosk, "配对访客屏"));
+    await fits(kiosk, kiosk.getByLabel("配对码"));
+  }
+});
+
 for (const orientation of ["portrait", "landscape"]) {
   test(`pairs and completes kiosk screens by touch in ${orientation}`, async ({ browser, browserName, page: kiosk }, info) => {
     test.setTimeout(150_000);

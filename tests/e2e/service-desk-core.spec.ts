@@ -110,19 +110,24 @@ test("reports real kiosk battery levels and shows the translated low-battery war
     await expect.poll(() => kiosk.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
 
     await logIn(consolePage, "admin");
+    const headers = { Accept: "application/json", "X-CSRF-TOKEN": await csrf(consolePage) };
     const created = await consolePage.request.post(`${serviceDesk}/console/workstations`, {
-      headers: { Accept: "application/json", "X-CSRF-TOKEN": await csrf(consolePage) },
+      headers,
       data: { name: "Sample battery kiosk" },
     });
     expect(created.status()).toBe(201);
     const { public_id } = await created.json() as Workstation;
     await consolePage.goto(`${serviceDesk}/console?workstation=${public_id}`);
     await expect(consoleBattery).toHaveCount(0);
-    await consolePage.getByRole("button", { name: "生成配对码" }).click();
-    const code = consolePage.getByTestId("desk-pair-code");
-    await expect(code).toHaveText(/^[23456789A-HJ-NP-Z]{8}$/);
-    await kiosk.getByLabel("配对码").fill(await code.innerText());
-    await kiosk.getByRole("button", { name: "配对访客屏" }).click();
+    const issued = await consolePage.request.post(`${serviceDesk}/console/workstations/${public_id}/pairings`, { headers });
+    expect(issued.ok()).toBe(true);
+    const { code } = await issued.json() as { code: string };
+    const paired = await kiosk.request.post(`${serviceDesk}/kiosk/pair`, {
+      headers: { "X-CSRF-TOKEN": await csrf(kiosk) },
+      data: { code },
+    });
+    expect(paired.status()).toBe(200);
+    await kiosk.reload();
     await expect(kiosk.getByRole("heading", { name: "欢迎光临" })).toBeVisible();
     for (let index = 0; index < 2; index++) {
       expect((await poll()).headers()["tds-kiosk-battery"]).toBe("34;charging");
