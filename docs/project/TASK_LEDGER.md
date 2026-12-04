@@ -163,7 +163,11 @@ Planned under D-027 against CONTRACTS v1.6 and [kiosk-install contract v1.4](con
 | Task | Assignment | Delegate task identifier | State |
 | --- | --- | --- | --- |
 | 12.0 | Orchestrator, `codex_ws2` / `gpt-6.2-sol` (high) | `delegate-task:1841fa14-4bd2-4a31-8507-da074186c54a` | Failed before any commit after reaching the workspace usage limit. |
-| 12.0b | Orchestrator, `codex_ws3` / `gpt-6.2-sol` (high) | `delegate-task:8b6506cd-80fe-4970-8bc1-c66ceb7ed096` | Running |
-| 12.1 | Windows host tools, `codex_ws4` / `gpt-6.2-sol` | `delegate-task:52c51bd0-402e-43ee-87b7-b9813c6aec48` | Running |
-| 12.2 | Linux kiosk guest and installer, `codex_ws3` / `gpt-6.2-sol` | `delegate-task:87b3a2ad-307f-4000-a577-806979826f7e` | Running |
-| 12.3 | Service Desk browser kiosks, `codex_ws4` / `gpt-6.2-sol` | `delegate-task:090cad82-da02-428b-8922-bdeb08c9a941` | Running |
+| 12.0b | Orchestrator, `codex_ws3` / `gpt-6.2-sol` (high) | `delegate-task:8b6506cd-80fe-4970-8bc1-c66ceb7ed096` | Stopped after the workspace reached its usage limit. Root preserved and pushed the slice work. |
+| 12.1 | Windows host tools, `codex_ws4` / `gpt-6.2-sol` | `delegate-task:52c51bd0-402e-43ee-87b7-b9813c6aec48` | Stopped without a final report. Preserved at `t3/windows-site-ca-setup@c2a8d53`. |
+| 12.2 | Linux kiosk guest and installer, `codex_ws3` / `gpt-6.2-sol` | `delegate-task:87b3a2ad-307f-4000-a577-806979826f7e` | Stopped. Root committed the untested work at `t3/kiosk-import-settings@a0826c9`. |
+| 12.3 | Service Desk browser kiosks, `codex_ws4` / `gpt-6.2-sol` | `delegate-task:090cad82-da02-428b-8922-bdeb08c9a941` | Stopped. Root committed the untested work at `t3/service-desk-kiosk-device-setup@89c89b2`. |
+| 12.1b | Windows recovery review, `codex_ws4` / `gpt-6.2-sol` (priority) | `node:delegated-task:command%3Amcp%3A03338d69-4250-41b9-a214-49e22a904ad1%3Adelegate-task%3A8f5fccf5-512c-4c7b-88a8-2224ed0b2f7d` | Failed at startup after reaching the workspace usage limit. Base `t3/windows-site-ca-setup@c2a8d53`. |
+| 12.1c | Windows recovery, `codex` / `gpt-6.2-sol` (priority) | `node:delegated-task:command%3Amcp%3A03338d69-4250-41b9-a214-49e22a904ad1%3Adelegate-task%3Ab1f5a940-8a91-41c9-88b8-7e5af18ea60b` | Reviewing and testing from `t3/windows-site-ca-setup@c2a8d53`. |
+| 12.2b | Linux kiosk recovery, `codex` / `gpt-6.2-sol` (priority) | `node:delegated-task:command%3Amcp%3A03338d69-4250-41b9-a214-49e22a904ad1%3Adelegate-task%3Acfc4ebc7-6eb7-4d02-9719-f91e8a7d2879` | Reviewing and testing from `t3/kiosk-import-settings@a0826c9`. |
+| 12.3b | Service Desk recovery, `codex` / `gpt-6.2-sol` (priority) | `node:delegated-task:command%3Amcp%3A03338d69-4250-41b9-a214-49e22a904ad1%3Adelegate-task%3A46f7ef4d-fec8-474b-a53d-31ada5c9ce70` | Reviewing and testing from `t3/service-desk-kiosk-device-setup@89c89b2`. |
