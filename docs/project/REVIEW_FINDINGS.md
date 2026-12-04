@@ -272,3 +272,14 @@ Reviewer: `codex_ws2` / `gpt-6.2-sol`, task `delegate-task:e8bf6fcb-9d0f-40cd-82
 | M12R-05 | Medium | `-ReplaceSiteCA` leaves the old site root trusted on Windows | Accepted (D-028, kiosk-install v1.4.1): replacement retires the previous site root by thumbprint. Fix task 12.5. |
 | M12R-06 | Low | A browser-released wake lock is not reacquired while the page stays visible | Accepted (CONTRACTS v1.6.1): bounded retry. Fix task 12.6. |
 | M12R-07 | Low | The emulated touch test cannot prove native scroll suppression | Accepted. The test claim is narrowed in task 12.6; real-Safari swipe behavior is an owner physical check (D-028). |
+
+### M12R2 re-review of the review fixes
+
+Reviewer: `codex_ws2` / `gpt-6.2-sol`, task `delegate-task:e3a139a8-a6b9-4e01-a6b1-85e3a1e87fd9`, range `3163bc6..f455345`. Verdict: don't merge yet. M12R-01, -03, -04, -05 and -07 are closed; M12R-02 and -06 stay open through M12R2-01 and -02. Root accepted all four findings.
+
+| ID | Sev | Finding (short) | Disposition |
+| --- | --- | --- | --- |
+| M12R2-01 | High | The iOS guide installs the downloaded profile before checking it, and the Android copy compares the fingerprint before an unauthenticated HTTP download | Accepted (within D-028). iOS: check that the profile holds only one certificate and compare its fingerprint in **More Details** before tapping **Install** (owner confirms the screen during the iPhone test). Android: download on the trusted computer, check with `Get-FileHash`, then copy by USB. Fix task 12.7. |
+| M12R2-02 | Medium | Four successful wake-lock reacquisitions exhaust the retry budget, and a `NotAllowedError` still schedules retries | Accepted (CONTRACTS v1.6.1 already says denied requests are ignored). Reset the budget after a lock held for 30 s; stop retrying on denial until visibility, page show or pairing changes. Fix task 12.7. |
+| M12R2-03 | Low | No test proves a hanging `/up` probe is aborted at the deadline | Accepted. Add a clock-based regression test. Fix task 12.7. |
+| M12R2-04 | Low | The Windows README lists route ports 8310–8312; the test uses 8340–8342 | Accepted. Add `-RoutePortBase` (default 8340) and fix the README. Fix task 12.7. |
