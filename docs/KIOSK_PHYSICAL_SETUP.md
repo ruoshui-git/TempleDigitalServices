@@ -70,6 +70,8 @@ Boot into maintenance, connect the stick as the only device with a `CIDATA` part
 
 The import keeps the installed host link, Wi-Fi connections and maintenance credentials. A changed LAN host name clears its pinned address. Changing console switching reboots the kiosk. Afterward, run `sudo tds-kiosk status` to verify the new root and trusted HTTPS. If the host name changed, pair again with a fresh code. Remove the stick once the import has finished.
 
+If the import fails and rollback also fails, the command exits nonzero and prints the path to the root-only recovery directory it retained. Leave that directory in place for maintenance to recover the previous trust and settings.
+
 ### Recover provisioning or retire a cable connection
 
 When changing the host link, start the Windows demo with the matching `-KioskHostLink` and pair again with a fresh code. If provisioning stalls, use `status` and `logs` and restore the network. Retry with `sudo systemctl restart tds-kiosk-provision.service`. Rebuild the stick with a signed snap bundle or use the [snap recovery procedure](KIOSK_SETUP.md#recover-from-a-guest-snap-store-timeout) if the Snap Store repeatedly times out. To retire the host’s direct-cable configuration, stop the demo and preview `Set-KioskCable.ps1 -Adapter '<cable alias>' -Remove -WhatIf`, then apply it and reconcile the demo firewall through the normal runbook. Removal requires the original Windows interface GUID and exact alias. Reconnect the original adapter and restore its alias if either check fails.
@@ -85,4 +87,4 @@ Replace `grub.key` and refresh the stick’s CIDATA separately if future install
 
 ## Physical acceptance
 
-Verify UEFI boot and the non-installing timeout on the owner’s laptop. On that laptop, verify a secured Wi-Fi connection and retry, trusted HTTPS pairing and automatic recovery after a network interruption, and continued operation after closing and opening the lid. Also verify the owner’s live ICS setup if used. The [acceptance matrix](project/ACCEPTANCE_CRITERIA.md#physical-kiosk-install) records available automated and Hyper-V evidence.
+Verify UEFI boot and the non-installing timeout on the owner’s Lenovo, then install from fresh media. Verify a secured Wi-Fi connection and retry, trusted HTTPS pairing, automatic recovery after a network interruption and continued operation after closing and opening the lid. Move the Lenovo to a second host using the same site CA, verify trusted HTTPS and pair with a fresh code. Also verify the owner’s live ICS setup if used. The [acceptance matrix](project/ACCEPTANCE_CRITERIA.md#physical-kiosk-install) records available automated and Hyper-V evidence.
