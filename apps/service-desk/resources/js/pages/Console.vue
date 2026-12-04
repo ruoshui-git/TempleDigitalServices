@@ -12,6 +12,7 @@ import { useI18n } from 'vue-i18n';
 import { StatusBadge } from '@tds/design';
 import { TriangleAlert } from '@lucide/vue';
 import { Badge } from '@/components/ui/badge';
+import BatteryIndicator from '@/components/desk/BatteryIndicator.vue';
 import DeskMirror from '@/components/desk/DeskMirror.vue';
 import GuidedPanel from '@/components/desk/guided/GuidedPanel.vue';
 import {
@@ -560,6 +561,10 @@ function finish() {
                 <TriangleAlert aria-hidden="true" /> {{ t('desk.stale') }}
             </Badge>
             <StatusBadge v-else-if="station" :status="station.presence" />
+            <BatteryIndicator
+                v-if="station?.battery"
+                :battery="station.battery"
+            />
             <small v-if="lastSeen" class="text-muted-foreground">
                 {{ t('desk.lastSeen') }}
                 <time :datetime="lastSeen.iso">{{ lastSeen.label }}</time>

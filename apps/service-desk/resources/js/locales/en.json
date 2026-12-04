@@ -60,6 +60,14 @@
         "console": "Employee console",
         "workstation": "Workstation",
         "lastSeen": "Last seen",
+        "battery": {
+            "level": "Battery {level}%",
+            "percent": "{level}%",
+            "label": "Battery {level}%",
+            "charging": "Battery {level}%, charging",
+            "lowLabel": "Battery {level}%, battery low",
+            "low": "Battery low"
+        },
         "stale": "Connection delayed",
         "session": "Service session",
         "occupied": "This workstation is in use.",

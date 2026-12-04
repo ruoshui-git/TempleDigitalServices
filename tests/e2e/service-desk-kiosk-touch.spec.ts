@@ -220,7 +220,14 @@ for (const orientation of ["portrait", "landscape"]) {
       const code = staff.getByTestId("desk-pair-code");
       await expect(code).toHaveText(/^[23456789A-HJ-NP-Z]{8}$/);
 
+      const initialPoll = kiosk.waitForRequest((request) => request.url() === `${serviceDesk}/kiosk/state`);
       await kiosk.goto(`${serviceDesk}/kiosk`);
+      const request = await initialPoll;
+      if (browserName === "webkit") {
+        expect(await kiosk.evaluate(() => "getBattery" in navigator)).toBe(false);
+        expect(request.headers()["tds-kiosk-battery"]).toBeUndefined();
+        await expect(kiosk.getByTestId("battery-indicator")).toHaveCount(0);
+      }
       const pair = button(kiosk, "配对访客屏");
       await fits(kiosk, pair);
       await fits(kiosk, kiosk.getByLabel("配对码"));

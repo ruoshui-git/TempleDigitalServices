@@ -9,6 +9,7 @@ import {
 } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { AppShell } from '@tds/design';
+import BatteryIndicator from '@/components/desk/BatteryIndicator.vue';
 import ExternalKiosk from '@/components/desk/ExternalKiosk.vue';
 import GuidedKiosk from '@/components/desk/guided/GuidedKiosk.vue';
 import KioskFile from '@/components/desk/KioskFile.vue';
@@ -16,6 +17,7 @@ import ScreenContent from '@/components/desk/ScreenContent.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useKioskBattery } from '@/composables/useKioskBattery';
 import { useKioskWakeLock } from '@/composables/useKioskWakeLock';
 import {
     createDeskPoll,
@@ -37,6 +39,7 @@ const state = shallowRef<KioskState | null>(null);
 const workstation = ref<string | null>(null);
 const status = ref<'checking' | 'unpaired' | 'ready' | 'blank'>('checking');
 const paired = ref(false);
+const { battery, report: batteryReport } = useKioskBattery();
 useKioskWakeLock(paired);
 const pairingCode = ref('');
 const name = ref('');
@@ -153,9 +156,12 @@ function unpaired() {
 const poll = createDeskPoll(async (signal) => {
     const version = epoch;
     try {
+        const report = await batteryReport();
+        if (signal.aborted || version !== epoch) return;
         const response = await deskRequest('/kiosk/state', {
             signal,
             etag: state.value ? etag : null,
+            batteryReport: report,
         });
         const next: KioskState | null =
             response.status === 304 ? null : await response.json();
@@ -475,6 +481,10 @@ onBeforeUnmount(() => {
         audience="kiosk"
         product-chinese="服务台"
         product-english="Service Desk"
+        :class="{
+            '[&>header>div>p:last-child]:ms-auto [&>header>div>p:last-child]:text-end':
+                battery,
+        }"
     >
         <template #status>
             <span v-if="status === 'unpaired' || status === 'checking'">{{
@@ -490,14 +500,27 @@ onBeforeUnmount(() => {
                     locale === 'en' ? '简体中文' : 'English'
                 }}</span>
             </Button>
+            <BatteryIndicator
+                v-if="battery && status !== 'blank'"
+                :battery="battery"
+                class="ms-2"
+                kiosk
+            />
         </template>
 
         <div
             v-if="status === 'blank'"
             class="fixed inset-0 z-50 grid place-items-center bg-background p-6 text-center"
+            :class="{ 'grid-rows-[auto_1fr]': battery }"
             data-testid="heartbeat-blank"
             role="status"
         >
+            <BatteryIndicator
+                v-if="battery"
+                :battery="battery"
+                class="justify-self-end"
+                kiosk
+            />
             <p>{{ t('desk.connection.blank') }}</p>
         </div>
         <div

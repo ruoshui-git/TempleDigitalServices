@@ -134,6 +134,10 @@ Responsive breakpoints are Tailwind defaults (`sm` 640, `md` 768, `lg` 1024, `xl
 | 员工工作台 / 访客屏 | employee console / visitor kiosk | |
 | 添加设备 | Add a device | Signed-in staff console navigation |
 | 设备设置 | Device setup | Host page for the public certificate and kiosk link |
+| 电量 {level}% | Battery {level}% | Console battery level |
+| 电池电量 {level}% | Battery {level}% | Accessible battery level |
+| 正在充电 | charging | Accessible charging state, shown with a charging mark |
+| 电量低 | Battery low | Warning at 20% or less while discharging |
 | 业务会话 | service session | |
 | 外部表单 | external form | |
 | 返回服务台 | return to service desk | |

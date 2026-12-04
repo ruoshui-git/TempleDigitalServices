@@ -61,6 +61,7 @@ export async function deskRequest(
         data?: unknown;
         signal?: AbortSignal;
         etag?: string | null;
+        batteryReport?: string;
         key?: string;
     } = {},
 ): Promise<Response> {
@@ -77,6 +78,9 @@ export async function deskRequest(
                 ? {}
                 : { 'Content-Type': 'application/json' }),
             ...(options.etag ? { 'If-None-Match': options.etag } : {}),
+            ...(options.batteryReport
+                ? { 'TDS-Kiosk-Battery': options.batteryReport }
+                : {}),
             ...(options.key ? { 'Idempotency-Key': options.key } : {}),
         },
         body:
