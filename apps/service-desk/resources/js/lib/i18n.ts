@@ -9,6 +9,8 @@ import externalEn from '@/locales/external/en.json';
 import externalZh from '@/locales/external/zh-CN.json';
 import historyEn from '@/locales/history/en.json';
 import historyZh from '@/locales/history/zh-CN.json';
+import devicesEn from '@/locales/devices/en.json';
+import devicesZh from '@/locales/devices/zh-CN.json';
 
 export function createUiI18n(initialLocale: unknown, ssr: boolean) {
     const i18n = createI18n({
@@ -22,6 +24,7 @@ export function createUiI18n(initialLocale: unknown, ssr: boolean) {
                 guided: guidedZh,
                 external: externalZh,
                 history: historyZh,
+                devices: devicesZh,
             },
             en: {
                 ...en,
@@ -29,6 +32,7 @@ export function createUiI18n(initialLocale: unknown, ssr: boolean) {
                 guided: guidedEn,
                 external: externalEn,
                 history: historyEn,
+                devices: devicesEn,
             },
         },
     });

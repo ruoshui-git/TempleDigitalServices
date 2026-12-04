@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+        <meta name="referrer" content="no-referrer">
+        <title>正在连接服务台…</title>
+        <style>
+            :root {
+                --tds-bg: #faf9f7;
+                --tds-text: #1c1a17;
+                --tds-text-muted: #5c564d;
+                color: var(--tds-text);
+                background: var(--tds-bg);
+                font: 24px/1.6 system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB",
+                    "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC",
+                    "Source Han Sans SC", sans-serif;
+            }
+            body {
+                box-sizing: border-box;
+                display: grid;
+                min-height: 100dvh;
+                margin: 0;
+                padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+                    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+                place-items: center;
+                text-align: center;
+            }
+            h1 { margin: 0; font-size: 44px; font-weight: 600; }
+            p { margin: 8px 0 0; color: var(--tds-text-muted); }
+        </style>
+    </head>
+    <body>
+        <main>
+            <h1>正在连接服务台…</h1>
+            <p lang="en">Connecting to Service Desk…</p>
+        </main>
+        <script>
+            let request;
+            const timer = setInterval(async () => {
+                request?.abort();
+                request = new AbortController();
+                const signal = request.signal;
+                try {
+                    const response = await fetch('/up', {
+                        cache: 'no-store',
+                        credentials: 'omit',
+                        redirect: 'error',
+                        signal,
+                    });
+                    if (response.status === 200 && !signal.aborted) {
+                        clearInterval(timer);
+                        location.replace('/kiosk');
+                    }
+                } catch {
+                    // The origin is still unreachable.
+                }
+            }, 2000);
+        </script>
+    </body>
+</html>

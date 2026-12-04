@@ -17,6 +17,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Support\Env;
 use Illuminate\Support\Facades\Route;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
@@ -26,6 +27,18 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__ . '/../routes/console.php',
         then: static function (): void {
             Route::get('/up', static fn() => response()->json(['status' => 'ok']));
+            foreach ([
+                'manifest.webmanifest' => 'application/manifest+json',
+                'kiosk-sw.js' => 'text/javascript; charset=UTF-8',
+                'kiosk-offline.html' => 'text/html; charset=UTF-8',
+                'kiosk-icons/kiosk-192.png' => 'image/png',
+                'kiosk-icons/kiosk-512.png' => 'image/png',
+                'kiosk-icons/kiosk-maskable-512.png' => 'image/png',
+            ] as $path => $type) {
+                Route::get($path, static fn(): BinaryFileResponse => response()->file(resource_path("kiosk/{$path}"), [
+                    'Content-Type' => $type,
+                ]));
+            }
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {

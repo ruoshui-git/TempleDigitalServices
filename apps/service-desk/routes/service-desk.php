@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\DeskSessionController;
+use App\Http\Controllers\DeviceSetupController;
 use App\Http\Controllers\KioskController;
 use App\Http\Controllers\WorkstationController;
 use App\Http\Middleware\DeskStaff;
@@ -12,6 +13,11 @@ Route::middleware(DeskTransport::class)->group(function (): void {
     Route::get('console', [WorkstationController::class, 'show'])->middleware(['auth', 'verified'])->name(
         'desk.console',
     );
+    Route::get('console/devices', DeviceSetupController::class)->middleware([
+        'auth',
+        'verified',
+        DeskStaff::class,
+    ])->name('desk.devices');
 
     Route::get('console/sessions/{id}/assets/{slot}', [DeskSessionController::class, 'asset'])->name(
         'desk.api.sessions.asset',

@@ -2,6 +2,7 @@
 
 return [
     'kiosk' => 'Visitor kiosk',
+    'product_name' => 'Service Desk',
     'demo_workstation' => 'Demo counter',
     'demo_cancel_reason' => 'Demo visitor asked to stop the registration.',
     'external_settings_saved' => 'External form settings saved.',

@@ -2,6 +2,7 @@
 
 return [
     'kiosk' => '访客屏',
+    'product_name' => '服务台',
     'demo_workstation' => '演示工作站',
     'demo_cancel_reason' => '演示访客要求停止登记。',
     'external_settings_saved' => '外部表单设置已保存。',
