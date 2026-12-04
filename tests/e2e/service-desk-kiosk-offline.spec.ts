@@ -127,44 +127,42 @@ test("uses the offline page for gateway failures and preserves other HTTP respon
 });
 
 test("aborts a hanging health probe and waits two seconds before starting another", async ({ page }) => {
-  const probeUrl = `${serviceDesk}/up`;
-  let started = 0;
-  let inFlight = 0;
-  let peakInFlight = 0;
-  const failures: string[] = [];
-
-  await page.route(probeUrl, () => {
+  await page.route(`${serviceDesk}/up`, () => {
     // Leave the request pending until the page aborts it.
   });
-  page.on("request", (request) => {
-    if (request.url() !== probeUrl) return;
-    started++;
-    inFlight++;
-    peakInFlight = Math.max(peakInFlight, inFlight);
+  // Record probe starts and aborts in the page on its controlled clock.
+  await page.addInitScript(() => {
+    const record = { starts: [] as number[], aborts: [] as number[], inFlight: 0, peak: 0 };
+    Object.assign(window, { probeTest: record });
+    const original = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (!new URL(url, location.href).pathname.endsWith("/up")) return original(input, init);
+      record.starts.push(Date.now());
+      record.inFlight++;
+      record.peak = Math.max(record.peak, record.inFlight);
+      init?.signal?.addEventListener("abort", () => record.aborts.push(Date.now()), { once: true });
+      return original(input, init).finally(() => { record.inFlight--; });
+    };
   });
-  page.on("requestfailed", (request) => {
-    if (request.url() !== probeUrl) return;
-    inFlight--;
-    failures.push(request.failure()!.errorText);
-  });
+  const probes = () => page.evaluate(() => (window as Window & {
+    probeTest: { starts: number[]; aborts: number[]; inFlight: number; peak: number };
+  }).probeTest);
 
   const now = Date.now();
   await page.clock.install({ time: now });
   await page.clock.pauseAt(now + 1_000);
   await page.goto(`${serviceDesk}/kiosk-offline.html`);
-  await expect.poll(() => started).toBe(1);
-  await page.clock.runFor(9_999);
-  expect(inFlight).toBe(1);
-  expect(failures).toEqual([]);
+  await expect.poll(async () => (await probes()).starts.length).toBe(1);
 
-  await page.clock.runFor(1);
-  await expect.poll(() => failures).toEqual(["net::ERR_ABORTED"]);
-  expect(inFlight).toBe(0);
-
-  await page.clock.runFor(1_999);
-  expect(started).toBe(1);
-  await page.clock.runFor(1);
-  await expect.poll(() => started).toBe(2);
-  expect(inFlight).toBe(1);
-  expect(peakInFlight).toBe(1);
+  // Let the aborted request settle before the clock reaches the next probe.
+  await page.clock.runFor(10_000);
+  await expect.poll(async () => (await probes()).inFlight).toBe(0);
+  await page.clock.runFor(2_000);
+  await expect.poll(async () => (await probes()).starts.length).toBe(2);
+  const { starts, aborts, peak } = await probes();
+  expect(aborts).toHaveLength(1);
+  expect(aborts[0] - starts[0]).toBe(10_000);
+  expect(starts[1] - aborts[0]).toBe(2_000);
+  expect(peak).toBe(1);
 });

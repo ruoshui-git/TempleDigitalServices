@@ -101,13 +101,15 @@ test("replenishes the wake-lock retry budget only after a stable hold", async ({
   }
 
   for (const [index, backoff] of [2_000, 5_000, 10_000].entries()) {
-    // The last reacquisition already used the first retry.
+    // The last reacquisition already used the first retry. A hold just short of 30 s keeps the budget.
+    await kiosk.clock.fastForward(29_999);
     await dropWakeLock();
     await kiosk.clock.fastForward(backoff - 1);
     expect(await wakeLock()).toMatchObject({ acquired: 7 + index, requests: 7 + index });
     await kiosk.clock.fastForward(1);
     expect(await wakeLock()).toMatchObject({ acquired: 8 + index, requests: 8 + index });
   }
+  await kiosk.clock.fastForward(29_999);
   await dropWakeLock();
   await kiosk.clock.runFor(30_000);
   expect(await wakeLock()).toMatchObject({ acquired: 10, requests: 10 });
@@ -381,17 +383,34 @@ for (const orientation of ["portrait", "landscape"]) {
           await setHidden(kiosk, true);
           await setHidden(kiosk, false);
           expect(await wakeLock()).toMatchObject({ acquired: 6, requests: 11 });
-          await dropWakeLock();
+
+          // A transient failure on the fresh request after a visibility change still retries.
+          await setWakeLockError("AbortError");
           await setHidden(kiosk, true);
+          await setHidden(kiosk, false);
+          expect(await wakeLock()).toMatchObject({ acquired: 6, requests: 12 });
+          await setWakeLockError(null);
+          await kiosk.clock.fastForward(999);
+          expect(await wakeLock()).toMatchObject({ acquired: 6, requests: 12 });
+          await kiosk.clock.fastForward(1);
+          expect(await wakeLock()).toMatchObject({ acquired: 7, requests: 13 });
+
+          // Revoke while visible with a retry pending; the unpaired kiosk must not request again.
+          await setWakeLockError("AbortError");
+          await dropWakeLock();
         }
         await button(staff, "撤销配对").click();
         await staff.getByRole("alertdialog").getByRole("button", { name: "确认", exact: true }).click();
         if (orientation === "portrait") await kiosk.clock.resume();
         await expect(pair).toBeVisible();
         if (orientation === "portrait") {
+          const { requests } = await wakeLock();
+          await setWakeLockError(null);
           await kiosk.clock.fastForward(30_000);
+          await setHidden(kiosk, true);
           await setHidden(kiosk, false);
-          expect(await wakeLock()).toMatchObject({ acquired: 6, requests: 11 });
+          await kiosk.clock.fastForward(30_000);
+          expect(await wakeLock()).toMatchObject({ acquired: 7, requests });
         } else {
           await expect.poll(wakeLock).toMatchObject({ acquired: 2, released: 2, requests: 2 });
         }

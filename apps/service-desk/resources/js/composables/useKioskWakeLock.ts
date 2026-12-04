@@ -27,11 +27,11 @@ export function useKioskWakeLock(paired: Ref<boolean>) {
         retries++;
         retryTimer = setTimeout(() => {
             retryTimer = undefined;
-            void sync(true);
+            void sync();
         }, delay);
     }
 
-    async function sync(retrying = false) {
+    async function sync() {
         if (!wanted()) {
             release();
             return;
@@ -66,8 +66,9 @@ export function useKioskWakeLock(paired: Ref<boolean>) {
                 );
             }
         } catch (error) {
+            // Wake lock is optional. A denial waits for the next visibility,
+            // page show or pairing change; other failures use the bounded retry.
             if (
-                retrying &&
                 !resync &&
                 !(
                     error instanceof DOMException &&
