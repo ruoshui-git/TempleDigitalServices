@@ -3,6 +3,7 @@ import ipaddress
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -266,26 +267,49 @@ def install_snaps():
         raise KioskError("The signed bundle did not install Chromium.")
 
 
+def remove_veyon_firewall_rules():
+    status = cmd("ufw", "status", "numbered").stdout
+    if status.strip() == "Status: inactive":
+        # Numbered status omits saved rules when UFW is inactive. Remove them
+        # before the upgrade enables the firewall.
+        for line in cmd("ufw", "show", "added").stdout.splitlines():
+            rule, _, comment = line.partition(" comment ")
+            if rule.startswith("ufw allow ") and not rule.startswith("ufw allow out ") and (
+                comment == "'TDS Veyon Master'"
+                or re.fullmatch(r"ufw allow (?:(?:log-all|log) )?11100(?:/tcp)?", rule)
+                or re.search(r"\bto \S+ port 11100(?: proto tcp)?$", rule)
+            ):
+                cmd("ufw", "--force", "delete", *shlex.split(rule)[1:])
+        return
+
+    for line in reversed(status.splitlines()):
+        match = re.fullmatch(r"\[\s*(\d+)\]\s*(.*?)", line)
+        if match and (match[2].endswith("# TDS Veyon Master")
+                      or re.search(r"(?<!\S)11100(?:/tcp)?(?=\s|$).*\bALLOW IN\b", match[2])):
+            cmd("ufw", "--force", "delete", match[1])
+
+
 def cleanup_retired():
     # The original provisioner could leave either a masked unit or an enabled one.
     unit = "veyon.service"
+    systemd = CONFIG.parent / "systemd/system"
+    (STATE / "veyon-ready").unlink(missing_ok=True)
     service = cmd("systemctl", "show", "--property=LoadState", "--value", unit, check=False)
     if service.stdout.strip() in {"loaded", "masked", "error", "bad-setting"}:
-        cmd("systemctl", "stop", unit)
+        cmd("systemctl", "disable", unit)
+        # A local unit file would prevent systemctl from creating the mask.
+        if (systemd / unit).is_file():
+            (systemd / unit).unlink()
+        cmd("systemctl", "mask", "--now", unit)
 
     if shutil.which("ufw"):
-        for line in reversed(cmd("ufw", "status", "numbered").stdout.splitlines()):
-            match = re.fullmatch(r"\[\s*(\d+)\]\s*(.*?)", line)
-            if match and (match[2].endswith("# TDS Veyon Master")
-                          or re.search(r"(?<!\S)11100(?:/tcp)?(?=\s|$).*\bALLOW IN\b", match[2])):
-                cmd("ufw", "--force", "delete", match[1])
+        remove_veyon_firewall_rules()
 
     for package in ("veyon", "conntrack"):
         installed = cmd("dpkg-query", "-W", "-f=${db:Status-Status}", package, check=False)
         if installed.returncode == 0 and installed.stdout.strip() != "not-installed":
             cmd("dpkg", "--purge", package)
 
-    systemd = CONFIG.parent / "systemd/system"
     for directory in (CONFIG / "public", systemd / f"{unit}.d", CONFIG.parent / "veyon"):
         if directory.is_symlink():
             directory.unlink()
@@ -296,7 +320,7 @@ def cleanup_retired():
         cmd("sysctl", "--quiet", "--write", "net.netfilter.nf_conntrack_tcp_loose=1")
     for path in (
         CONFIG / "servicedesk-public.pem", CONFIG / "veyon.sha256", CONFIG / "cidata.sha256",
-        STATE / "veyon.deb", STATE / "veyon.deb.part", STATE / "veyon-ready",
+        STATE / "veyon.deb", STATE / "veyon.deb.part",
         RUN / "veyon-revoke", RUN / "veyon-interface",
         CONFIG.parent / "modules-load.d/90-tds-kiosk.conf", sysctl,
         systemd / unit, systemd / f"multi-user.target.wants/{unit}",

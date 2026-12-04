@@ -59,12 +59,12 @@ fi
 if [[ ! -e $state/provisioned ]]; then
     apt-get -o Acquire::Retries=3 update
     apt-get -o Acquire::Retries=3 -y --no-install-recommends install "${packages[@]}"
+    ufw --force reset
+    ufw default allow outgoing
+    ufw default deny routed
 fi
 
-ufw --force reset
 ufw default deny incoming
-ufw default allow outgoing
-ufw default deny routed
 ufw --force enable
 systemctl enable --now avahi-daemon.service
 touch "$state/network-ready"
