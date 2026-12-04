@@ -192,6 +192,24 @@ Four guest tests were added. They cover both probe timeouts with forced Chromium
 - After a cold boot into maintenance, `sudo tds-kiosk status` exited zero and verified mDNS and the demo certificate. `ss -ltnu` showed only loopback DNS for TCP. UFW was active with deny incoming and one LAN-subnet mDNS allowance. The system CUPS units were inactive, and both CUPS snap services were disabled and inactive. The installed browser supervisor matched the source SHA-256. The maintenance status warned that the display manager was stopped, as expected for that boot entry.
 - A normal boot reached the Service Desk pairing screen and paired a fictional workstation. The bilingual connecting page was visible by **7.040 s** after starting the Hyper-V adapter disconnect (**15 s** limit). The paired Service Desk welcome page returned without input by **5.396 s** after starting the reconnect (**30 s** limit). Both measurements include screenshot capture time. The pairing was revoked and the VM powered off. `review-link-timing.log`, `review-unplug-04.png`, `review-replug-03.png` and `review-status-firewall-cups.png` are in the private M11 evidence directory.
 
+## M12 portable host trust and browser kiosks
+
+M12 adds the shared site CA, the hardware LAN host-name prompt and guest settings import (KI-12, KI-13), and the home-screen kiosk and staff device setup page (SD-27, SD-28). The VM gate used integrated source `ca19d96`, disposable site CAs, fictional Service Desk fixtures and the Hyper-V Default Switch.
+
+| Gate | Result |
+| --- | --- |
+| WSL app, contract and source checks | ROOT-GATE |
+| Playwright | ROOT-GATE |
+| Windows and WSL kiosk preparation and unit tests | ROOT-GATE |
+| Windows isolated setup routes | All six HTTP and trusted-HTTPS requests passed across the setup page, DER certificate and Apple profile. All six returned `Cache-Control: no-store`. The DER certificate and the profile's embedded certificate both matched the rig root's SHA-256 fingerprint. |
+
+### Fresh-media hardware-profile VM
+
+- `New-KioskUsb.ps1 -VhdPath` built fresh `hardware` / `lan` media with the first test site CA in **108.53 s**. A blank Gen2 VM with Secure Boot enabled reached the host-link prompt by **320 s** after selecting the offline install. The wired-network menu appeared with the adapter still disconnected. Attaching it to the Default Switch let wired DHCP reach the host-name prompt with the media's label prefilled.
+- The second site's `-SettingsOnly` rewrite took **8.29 s** using the verified package cache. A separate copy with a stale settings manifest was staged for the guest denial check.
+
+See [physical kiosk setup](KIOSK_PHYSICAL_SETUP.md) and [browser device setup](DEVICE_KIOSK_SETUP.md) for owner procedures.
+
 ## Outstanding acceptance
 
 | Requirement | Owner or release check |
