@@ -33,4 +33,6 @@ These steps are unverified on physical Android hardware. Menu names vary by manu
 
 Wait for the console to show the paired kiosk online. Use a fictional session to confirm that the visitor can tap through the prompts, open the document reader and draw on the signature pad. On a real iPhone, draw with a finger in Safari and check that the rest of the page stays in place. Open the app online first so its service worker can install. Briefly interrupt its network and navigate or reopen the app. The kiosk shows **正在连接服务台… · Connecting to Service Desk…**. Restore the connection and confirm that the kiosk returns automatically.
 
+On Android, when Chrome reports a battery, check the percentage and charging mark in the kiosk corner and beside the paired workstation's presence. At 20% or less while discharging, the console shows **电量低 · Battery low**. On iPhone and iPad, use the device's system battery indicator. Safari has no Battery Status API, so the Service Desk indicators are hidden.
+
 For a dedicated Linux kiosk, use the [physical installation and maintenance guide](KIOSK_PHYSICAL_SETUP.md). To move to a different Windows host using the same site CA, select the new host with `sudo tds-kiosk set-host --lan <name>` and issue a fresh pairing code.

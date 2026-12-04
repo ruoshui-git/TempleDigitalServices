@@ -219,6 +219,18 @@ Guest status output is recorded with the subject, fingerprints, host names and I
 
 See [physical kiosk setup](KIOSK_PHYSICAL_SETUP.md) and [browser device setup](DEVICE_KIOSK_SETUP.md) for owner procedures.
 
+## M13 quiet kiosk console and battery display
+
+M13 covers quiet startup and interactive consoles, battery reporting in Linux maintenance, and the Service Desk kiosk and console battery indicators (KI-14 and SD-29). The automated checks use simulated battery readings. Physical console output and live battery behavior remain owner acceptance checks.
+
+| Gate | Result |
+| --- | --- |
+| WSL app checks | `ROOT-GATE` for `tools/dev/check.sh all`, including both Pest counts. |
+| Playwright | `ROOT-GATE` for the touched Service Desk core and kiosk touch specs, including the simulated Chromium battery and unavailable WebKit API cases. |
+| Guest and installer | `ROOT-GATE` for WSL guest and rendered installer suites, Bash syntax and ShellCheck. |
+
+See the [physical kiosk procedure](KIOSK_PHYSICAL_SETUP.md#physical-acceptance) and [device setup procedure](DEVICE_KIOSK_SETUP.md#check-the-kiosk) for owner checks.
+
 ## Outstanding acceptance
 
 | Requirement | Owner or release check |
@@ -227,5 +239,6 @@ See [physical kiosk setup](KIOSK_PHYSICAL_SETUP.md) and [browser device setup](D
 | T-4/5, CC-21/24 | Print a multi-page Chinese batch report and check legibility, clipping, repeated headers, revision, totals and space for the collector signature. Rehearse signing and handing over the printed revision with the fictional originals, then recording that revision digitally. [Handover procedure](DEMO_GUIDE.md#demo-2--check-collect) |
 | G-4 | Operator acceptance with coding tools closed remains a separate rehearsal. [Owner procedure](DEMO_GUIDE.md#rehearsal-with-coding-tools-closed) |
 | SD-27, SD-28, KI-12 | Verify iPhone certificate trust, the Home Screen app, Guided Access, finger signing without page scroll in real Safari and profile removal after the test. Install on the Lenovo and repeat the trusted host move. Verify Android when a tablet is available. [Owner procedures](project/ACCEPTANCE_CRITERIA.md#owner-procedures-for-t-4) |
+| KI-14, SD-29 | Reinstall the Lenovo kiosk from rebuilt media and check first-boot prompts, provisioning progress and maintenance output. Compare battery percentage and charging state across maintenance, the kiosk and the console. Check Android battery display when a device is available. [Owner procedures](project/ACCEPTANCE_CRITERIA.md#owner-procedures-for-t-4) |
 
 Use fictional fixtures for all reruns. Record the SHA, runtime and device/browser versions, the command or operator steps, expected and actual results, pass/fail/skip counts, and where sanitized evidence is stored. Automated commands and the ignored artifact locations are in the development guide. [Reproduction commands](DEVELOPMENT.md#run-the-gates)
