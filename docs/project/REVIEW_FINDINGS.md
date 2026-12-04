@@ -258,3 +258,17 @@ Reviewer: `codex_ws5` / `gpt-6.2-sol`, task `delegate-task:1af994d7-6776-4610-b3
 | M11R-04 | Low | Loopback DNS stub contradicts "listens on no TCP port" | Accepted by root as a contract clarification: no network-reachable TCP listener; the loopback resolver stub is allowed (v1.3 §11.6). |
 | M11R-05 | Low | A `top_level` screen presented before the upgrade offers a launch that always fails | Accepted as a residual, not fixed. It needs a screen already presented during the upgrade; the visitor can request return and staff can present a new screen. End sessions before upgrading. |
 | M11R-06 | Low | A cleanup test could unlink a file in the checkout | Accepted. Fix task 11.4. |
+
+## M12 portable host trust and browser kiosks review
+
+Reviewer: `codex_ws2` / `gpt-6.2-sol`, task `delegate-task:e8bf6fcb-9d0f-40cd-8259-d44a8e174bd2`, at `c3d5b71`. An earlier attempt on `codex_ws5` (`delegate-task:a74610d4-14b3-40f0-88e2-181d80d5b388`) stopped on a credit limit before reviewing. Verdict: don't merge as written. Root accepted all seven findings, recorded D-028 and amended the contracts to CONTRACTS v1.6.1 and kiosk-install v1.4.1 at `942ee2d`.
+
+| ID | Sev | Finding (short) | Disposition |
+| --- | --- | --- | --- |
+| M12R-01 | High | Chrome on Android does not enforce name constraints in user-installed roots, so a leaked site key could impersonate public sites there | Accepted as a documented limit (D-028): constraints are defense in depth. Site CA only on dedicated kiosk devices, removed at retirement. The owner's iPhone test profile is removed afterwards. Android stays unverified. Docs in task 12.4. |
+| M12R-02 | High | The unsigned `.mobileconfig` over HTTP could carry extra payloads that the certificate fingerprint check misses | Accepted (D-028, CONTRACTS v1.6.1): the profile is dropped. iOS installs the DER certificate. Fix tasks 12.5 (host) and 12.6 (console page). |
+| M12R-03 | Medium | A failed `import-settings` rollback deletes the only NSS snapshot | Accepted (kiosk-install v1.4.1). Fix task 12.5. |
+| M12R-04 | Medium | The offline page aborts each `/up` probe after 2 s, so a slow but healthy host never recovers | Accepted (CONTRACTS v1.6.1). Fix task 12.6. |
+| M12R-05 | Medium | `-ReplaceSiteCA` leaves the old site root trusted on Windows | Accepted (D-028, kiosk-install v1.4.1): replacement retires the previous site root by thumbprint. Fix task 12.5. |
+| M12R-06 | Low | A browser-released wake lock is not reacquired while the page stays visible | Accepted (CONTRACTS v1.6.1): bounded retry. Fix task 12.6. |
+| M12R-07 | Low | The emulated touch test cannot prove native scroll suppression | Accepted. The test claim is narrowed in task 12.6; real-Safari swipe behavior is an owner physical check (D-028). |
