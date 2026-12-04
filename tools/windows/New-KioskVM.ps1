@@ -6,6 +6,8 @@ param(
     [string]$PublicKeyPath,
     [string]$ChMeetingsOrigin,
     [switch]$PersistPairing,
+    [switch]$AllowConsoleSwitch,
+    [ValidatePattern('\ATDS-M10-[A-Za-z0-9][A-Za-z0-9-]{0,39}\z')][string]$TestVMName,
     [switch]$Recreate
 )
 
@@ -15,19 +17,21 @@ Import-Module (Join-Path $PSScriptRoot 'lib/TdsKiosk.psm1') -DisableNameChecking
 
 $paths = Get-TdsPaths $DataRoot
 $kioskPaths = Get-TdsPaths (Join-Path $paths.Home 'kiosk')
+$vmName = if ($TestVMName) { $TestVMName } else { 'TDS-Kiosk' }
+$buildPaths = if ($TestVMName) { Get-TdsPaths (Join-Path $paths.Home 'm10') } else { $kioskPaths }
 if (!$MaintenanceHashFile) { $MaintenanceHashFile = Join-Path $kioskPaths.Home 'maintenance.key' }
 if (!$PublicKeyPath) { $PublicKeyPath = Join-Path $kioskPaths.Home 'servicedesk-public.pem' }
 $null = Get-TdsChMeetingsFilter $ChMeetingsOrigin
 Assert-TdsKioskMemory
-$existing = Get-TdsManagedKioskVM
-if ($existing -and !$Recreate) { throw 'TDS-Kiosk already exists. Use -Recreate to replace its VM registration.' }
-if ($existing -and $existing.State -ne 'Off') { throw 'Stop TDS-Kiosk before recreating it.' }
+$existing = Get-TdsManagedKioskVM $vmName
+if ($existing -and !$Recreate) { throw "$vmName already exists. Use -Recreate to replace its VM registration." }
+if ($existing -and $existing.State -ne 'Off') { throw "Stop $vmName before recreating it." }
 
 $null = Get-VMSwitch -Name 'Default Switch'
 $hostAddress = Get-TdsKioskHostAddress
-$action = 'Create Gen2 VM with 2 vCPU, 2 GiB static RAM, 32 GiB dynamic VHDX, Default Switch, Secure Boot and a CIDATA DVD'
+$action = 'Create Gen2 VM with 2 vCPU, 32 GiB dynamic VHDX, Default Switch, Secure Boot and a CIDATA DVD'
 if ($existing) { $action = "Replace existing VM registration and checkpoints (retain old files). $action" }
-if (!$PSCmdlet.ShouldProcess('TDS-Kiosk', $action)) { return }
+if (!$PSCmdlet.ShouldProcess($vmName, $action)) { return }
 Assert-TdsFirewallAdministrator
 Assert-TdsNoReparsePoints $paths.CA
 Assert-TdsNoReparsePoints $PublicKeyPath
@@ -38,15 +42,15 @@ $userData = New-TdsKioskUserData -HostAddress $hostAddress `
     -MaintenanceHash ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $MaintenanceHashFile).ProviderPath).Trim()) `
     -CertificatePath (Resolve-Path -LiteralPath $paths.CA).ProviderPath `
     -PublicKeyPath (Resolve-Path -LiteralPath $PublicKeyPath).ProviderPath `
-    -ChMeetingsOrigin $ChMeetingsOrigin -PersistPairing:$PersistPairing
+    -ChMeetingsOrigin $ChMeetingsOrigin -PersistPairing:$PersistPairing -AllowConsoleSwitch:$AllowConsoleSwitch
 $sevenZip = (Get-Command 7z.exe -CommandType Application).Source
 $image = Get-TdsKioskAsset ubuntu
 $qemu = Get-TdsKioskAsset qemu
 $veyon = Get-TdsKioskAsset veyonGuest
-Initialize-TdsPrivateRoot $kioskPaths
+Initialize-TdsPrivateRoot $buildPaths
 
 $buildId = [guid]::NewGuid().ToString()
-$build = Join-Path $kioskPaths.Home $buildId
+$build = Join-Path $buildPaths.Home $buildId
 $seed = Join-Path $build 'seed'
 $disk = Join-Path $build 'kiosk.vhdx'
 $iso = Join-Path $build 'cidata.iso'
@@ -82,16 +86,19 @@ try {
 # Complete disk and seed staging before removing the previous registration.
 if ((Get-TdsKioskHostAddress) -ne $hostAddress) { throw 'The Default Switch address changed during staging. Run the build again.' }
 if ($existing) {
-    $current = Get-TdsManagedKioskVM
+    $current = Get-TdsManagedKioskVM $vmName
     if (!$current -or $current.Id -ne $existing.Id -or $current.State -ne 'Off') {
         throw 'The existing VM changed during staging.'
     }
     Remove-VM -VM $current -Force
 }
-$vm = New-VM -Name 'TDS-Kiosk' -Generation 2 -Path $build -VHDPath $disk `
-    -MemoryStartupBytes 2GB -SwitchName 'Default Switch'
+$startupMemory = if ($TestVMName) { 1536MB } else { 2GB }
+$vm = New-VM -Name $vmName -Generation 2 -Path $build -VHDPath $disk `
+    -MemoryStartupBytes $startupMemory -SwitchName 'Default Switch'
 try {
-    Set-VM -VM $vm -ProcessorCount 2 -StaticMemory -AutomaticCheckpointsEnabled $false `
+    $memory = if ($TestVMName) { @{ DynamicMemory = $true; MemoryMinimumBytes = 1GB; MemoryMaximumBytes = 2GB } }
+        else { @{ StaticMemory = $true } }
+    Set-VM -VM $vm -ProcessorCount 2 @memory -AutomaticCheckpointsEnabled $false `
         -AutomaticStartAction Nothing -AutomaticStopAction ShutDown -CheckpointType Standard `
         -Notes "Temple Digital Services kiosk build $buildId"
     $null = Add-VMDvdDrive -VM $vm -Path $iso
@@ -101,4 +108,8 @@ try {
     Remove-VM -VM $vm -Force
     throw
 }
-Write-Host 'TDS-Kiosk is off. Create the base-OS checkpoint, then run Start-KioskVM.ps1.'
+if ($TestVMName) {
+    Write-Host "$vmName is off. Start it with Start-VM when the test window is ready."
+} else {
+    Write-Host 'TDS-Kiosk is off. Create the base-OS checkpoint, then run Start-KioskVM.ps1.'
+}

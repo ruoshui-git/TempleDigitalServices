@@ -35,10 +35,13 @@ function Assert-TdsKioskMemory {
     }
 }
 
-function Get-TdsManagedKioskVM {
-    $vm = Get-VM -Name 'TDS-Kiosk' -ErrorAction SilentlyContinue
+function Get-TdsManagedKioskVM([string]$Name = 'TDS-Kiosk') {
+    if ($Name -cne 'TDS-Kiosk' -and $Name -cnotmatch '\ATDS-M10-[A-Za-z0-9][A-Za-z0-9-]{0,39}\z') {
+        throw 'Use TDS-Kiosk or a TDS-M10- test VM name.'
+    }
+    $vm = Get-VM -Name $Name -ErrorAction SilentlyContinue
     if ($vm -and ($vm.Notes -cnotmatch '^Temple Digital Services kiosk build [0-9a-f-]{36}$' -or $vm.Generation -ne 2)) {
-        throw 'The existing TDS-Kiosk VM is outside the scope of these scripts.'
+        throw 'The existing VM is outside the scope of these scripts.'
     }
     $vm
 }
@@ -69,17 +72,55 @@ function Get-TdsChMeetingsFilter([string]$Origin) {
     "https://.$($Matches.hostname):443"
 }
 
-function New-TdsKioskUserData {
+function New-TdsKioskSettings {
     param(
-        [Parameter(Mandatory)][string]$HostAddress,
-        [Parameter(Mandatory)][string]$MaintenanceHash,
-        [Parameter(Mandatory)][string]$CertificatePath,
-        [Parameter(Mandatory)][string]$PublicKeyPath,
+        [Parameter(Mandatory)][ValidateSet('hyperv', 'hardware', IgnoreCase = $false)][string]$Platform,
+        [Parameter(Mandatory)][ValidateSet('switch', 'lan', 'cable', IgnoreCase = $false)][string]$HostLink,
+        [string]$HostName,
+        [string]$HostAddress,
+        [string]$KioskHostname = 'tds-kiosk',
         [string]$ChMeetingsOrigin,
-        [switch]$PersistPairing
+        [switch]$PersistPairing,
+        [switch]$AllowConsoleSwitch
     )
 
-    $address = ConvertTo-TdsKioskIPv4 $HostAddress
+    $label = '\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z'
+    if (($HostName -or $HostLink -ceq 'lan') -and $HostName -cnotmatch $label) {
+        throw 'Supply a lowercase Windows host DNS label without the .local suffix.'
+    }
+    if ($KioskHostname -cnotmatch $label) { throw 'Supply a lowercase kiosk DNS label.' }
+    if ($HostLink -ceq 'cable') {
+        if ($HostAddress -and $HostAddress -cne '192.168.137.1') {
+            throw 'The cable host address is fixed at 192.168.137.1.'
+        }
+        $HostAddress = '192.168.137.1'
+    }
+    if ($HostAddress -or $HostLink -ceq 'switch') {
+        $HostAddress = ConvertTo-TdsKioskIPv4 $HostAddress
+    }
+    $null = Get-TdsChMeetingsFilter $ChMeetingsOrigin
+    $values = [ordered]@{
+        TDS_PLATFORM = $Platform
+        TDS_HOST_LINK = $HostLink
+        TDS_HOST_NAME = $HostName
+        TDS_HOST_ADDRESS = $HostAddress
+        TDS_SD_PORT = 8111
+        TDS_MOCK_PORT = 8112
+        TDS_PERSIST_PAIRING = [int][bool]$PersistPairing
+        TDS_CHMEETINGS_ORIGIN = $ChMeetingsOrigin
+        TDS_ALLOW_CONSOLE_SWITCH = [int][bool]$AllowConsoleSwitch
+        TDS_KIOSK_HOSTNAME = $KioskHostname
+    }
+    ($values.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)`n" }) -join ''
+}
+
+function Get-TdsKioskPublicMaterial {
+    param(
+        [Parameter(Mandatory)][string]$MaintenanceHash,
+        [Parameter(Mandatory)][string]$CertificatePath,
+        [Parameter(Mandatory)][string]$PublicKeyPath
+    )
+
     if ($MaintenanceHash -cnotmatch '^\$6\$(rounds=[0-9]+\$)?[a-zA-Z0-9./]{1,16}\$[a-zA-Z0-9./]{86}$') {
         throw 'The maintenance secret must be one SHA-512 crypt hash (openssl passwd -6).'
     }
@@ -94,41 +135,59 @@ function New-TdsKioskUserData {
         $pem.ImportFromPem($publicKey)
         if ($pem.KeySize -lt 2048) { throw 'Expected a Veyon RSA public key of at least 2048 bits.' }
     } finally { $pem.Dispose() }
+    [pscustomobject]@{ Certificate = $certificate; PublicKey = $publicKey; MaintenanceHash = $MaintenanceHash }
+}
 
-    $kioskUrl = "https://${address}:8111/kiosk"
-    $allow = @("https://.${address}:8111", "https://.${address}:8112") + @(Get-TdsChMeetingsFilter $ChMeetingsOrigin)
-    $policies = [ordered]@{
-        URLBlocklist = @('*')
-        URLAllowlist = $allow
-        DeveloperToolsAvailability = 2
-        DownloadRestrictions = 3
-        AllowFileSelectionDialogs = $false
-        TranslateEnabled = $false
-        NewTabPageLocation = $kioskUrl
-        DefaultSearchProviderEnabled = $false
-        IncognitoModeAvailability = $(if ($PersistPairing) { 1 } else { 2 })
-        BackgroundModeEnabled = $false
-        BrowserSignin = 0
-        PasswordManagerEnabled = $false
-        PrintingEnabled = $false
-        ExtensionInstallBlocklist = @('*')
-    } | ConvertTo-Json -Depth 4
-    $assets = Get-Content -LiteralPath (Join-Path $script:Infra 'assets.lock.json') -Raw | ConvertFrom-Json
+function Get-TdsKioskGuestFiles {
     $files = [ordered]@{
-        '/etc/tds-kiosk/host-ip' = $address
-        '/etc/tds-kiosk/browser.env' = "KIOSK_URL=$kioskUrl"
-        '/etc/tds-kiosk/chromium-policy.json' = $policies
-        '/etc/tds-kiosk/demo-root.crt' = $certificate
-        '/etc/tds-kiosk/servicedesk-public.pem' = $publicKey
-        '/etc/tds-kiosk/veyon.sha256' = "$($assets.veyonGuest.sha256)  /var/lib/tds-kiosk/veyon.deb"
         '/usr/local/sbin/tds-kiosk-provision' = Get-Content -LiteralPath (Join-Path $script:Infra 'provision.sh') -Raw
         '/etc/systemd/system/tds-kiosk-provision.service' = Get-Content -LiteralPath (Join-Path $script:Infra 'tds-kiosk-provision.service') -Raw
     }
+    $guest = Join-Path $script:Infra 'guest'
+    if (Test-Path -LiteralPath $guest -PathType Container) {
+        foreach ($file in (Get-ChildItem -LiteralPath $guest -Recurse -File | Sort-Object FullName)) {
+            $path = '/' + [IO.Path]::GetRelativePath($guest, $file.FullName).Replace('\', '/')
+            $files.Add($path, (Get-Content -LiteralPath $file.FullName -Raw))
+        }
+    }
+    $files
+}
+
+function Get-TdsKioskGuestFileMode([string]$Path) {
+    if ($Path -cmatch '\A(?:/usr/local/(?:bin|sbin|libexec)/|/etc/(?:NetworkManager/dispatcher\.d|grub\.d)/)') {
+        '0755'
+    } else {
+        '0644'
+    }
+}
+
+function New-TdsKioskUserData {
+    param(
+        [Parameter(Mandatory)][string]$HostAddress,
+        [Parameter(Mandatory)][string]$MaintenanceHash,
+        [Parameter(Mandatory)][string]$CertificatePath,
+        [Parameter(Mandatory)][string]$PublicKeyPath,
+        [string]$ChMeetingsOrigin,
+        [switch]$PersistPairing,
+        [switch]$AllowConsoleSwitch
+    )
+
+    $settings = New-TdsKioskSettings -Platform hyperv -HostLink switch -HostAddress $HostAddress `
+        -ChMeetingsOrigin $ChMeetingsOrigin -PersistPairing:$PersistPairing -AllowConsoleSwitch:$AllowConsoleSwitch
+    $material = Get-TdsKioskPublicMaterial -MaintenanceHash $MaintenanceHash -CertificatePath $CertificatePath `
+        -PublicKeyPath $PublicKeyPath
+    $assets = Get-Content -LiteralPath (Join-Path $script:Infra 'assets.lock.json') -Raw | ConvertFrom-Json
+    $files = Get-TdsKioskGuestFiles
+    $files['/etc/tds-kiosk/kiosk.conf'] = $settings
+    $files['/etc/tds-kiosk/demo-root.crt'] = $material.Certificate
+    $files['/etc/tds-kiosk/servicedesk-public.pem'] = $material.PublicKey
+    $files['/etc/tds-kiosk/veyon.sha256'] = "$($assets.veyonGuest.sha256)  /var/lib/tds-kiosk/veyon.deb"
     $writeFiles = foreach ($entry in $files.GetEnumerator()) {
         $normalized = $entry.Value.TrimEnd() -replace "`r`n", "`n"
         @{
             path = $entry.Key
-            permissions = $(if ($entry.Key -eq '/usr/local/sbin/tds-kiosk-provision') { '0755' } else { '0644' })
+            owner = 'root:root'
+            permissions = Get-TdsKioskGuestFileMode $entry.Key
             encoding = 'b64'
             content = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("$normalized`n"))
         }
@@ -143,7 +202,7 @@ function New-TdsKioskUserData {
             @{ name = 'kiosk'; shell = '/bin/bash'; lock_passwd = $true }
             @{
                 name = 'tds-maint'; shell = '/bin/bash'; groups = @('sudo')
-                hashed_passwd = $MaintenanceHash; lock_passwd = $false
+                hashed_passwd = $material.MaintenanceHash; lock_passwd = $false
             }
         )
         growpart = @{ mode = 'auto'; devices = @('/'); ignore_growroot_disabled = $false }
