@@ -1,6 +1,7 @@
 """Supervise Chromium without giving the browser a health-check or debug listener."""
 
 import os
+import signal
 import subprocess
 from pathlib import Path
 
@@ -40,12 +41,17 @@ def launch(url):
 
 
 def stop(browser):
-    browser.terminate()
+    # SIGINT takes Chromium's normal exit path, which saves profile state.
+    browser.send_signal(signal.SIGINT)
     try:
-        browser.wait(timeout=3)
+        browser.wait(timeout=6)
     except subprocess.TimeoutExpired:
         browser.kill()
         browser.wait()
+
+
+def exit_on_terminate(_signal, _frame):
+    raise SystemExit(0)
 
 
 def supervise(kiosk_url):
@@ -77,4 +83,5 @@ def supervise(kiosk_url):
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, exit_on_terminate)
     supervise(os.environ["KIOSK_URL"])

@@ -532,6 +532,27 @@ class BrowserRecoveryTests(unittest.TestCase):
     origin = "https://fixture.local:8310"
     kiosk_url = f"{origin}/kiosk"
 
+    def test_transition_asks_chromium_to_exit_cleanly_before_killing(self):
+        for needs_kill in (False, True):
+            with self.subTest(needs_kill=needs_kill):
+                process = Mock()
+                process.wait.side_effect = [subprocess.TimeoutExpired("chromium", 6), 0] if needs_kill else [0]
+                browser.stop(process)
+                process.send_signal.assert_called_once_with(browser.signal.SIGINT)
+                expected_waits = [call(timeout=6), call()] if needs_kill else [call(timeout=6)]
+                self.assertEqual(process.wait.call_args_list, expected_waits)
+                self.assertEqual(process.kill.call_count, int(needs_kill))
+
+    def test_terminating_the_supervisor_also_closes_chromium(self):
+        process = Mock()
+        process.poll.return_value = None
+        process.wait.side_effect = [subprocess.TimeoutExpired("chromium", 3), 0]
+        with (patch.object(browser, "healthy", side_effect=[True, SystemExit(0)]),
+              patch.object(browser, "launch", return_value=process),
+              contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit)):
+            browser.supervise(self.kiosk_url)
+        process.send_signal.assert_called_once_with(browser.signal.SIGINT)
+
     def test_health_checks_exact_origin_path_status_and_ca(self):
         for reply, expected in ((result("200"), True), (result("204"), False),
                                 (result("302"), False), (result("503"), False),
@@ -559,7 +580,7 @@ class BrowserRecoveryTests(unittest.TestCase):
               contextlib.redirect_stdout(io.StringIO()) as output):
             browser.supervise(self.kiosk_url)
         self.assertTrue(all(probe == call(self.origin) for probe in health.call_args_list))
-        return (launch.call_args_list, [process.terminate.call_count for process in processes],
+        return (launch.call_args_list, [process.send_signal.call_count for process in processes],
                 output.getvalue().splitlines())
 
     def test_healthy_start_and_single_failure_do_not_restart(self):

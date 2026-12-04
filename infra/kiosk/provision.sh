@@ -25,8 +25,9 @@ hostnamectl set-hostname "$(/usr/local/sbin/tds-kiosk hostname)"
 
 # Keep the display and network services offline until their configuration is in place.
 systemctl mask lightdm.service ssh.service ssh.socket ctrl-alt-del.target \
+    cups.service cups.socket cups.path cups-browsed.service \
     sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
-for unit in lightdm.service ssh.socket ssh.service; do
+for unit in lightdm.service ssh.socket ssh.service cups.socket cups.path cups-browsed.service cups.service; do
     if systemctl is-active --quiet "$unit"; then
         systemctl stop "$unit"
     fi
@@ -74,6 +75,10 @@ update-ca-certificates
 snap wait system seed.loaded
 if [[ ! -e $state/provisioned ]]; then
     /usr/local/sbin/tds-kiosk install-snaps
+fi
+# Chromium's printing plug may install the CUPS snap even when printing is blocked.
+if snap list cups >/dev/null 2>&1; then
+    snap stop --disable cups
 fi
 if ! snap connections chromium | awk '$2 == "chromium:etc-chromium-browser-policies" && $3 != "-" { connected=1 } END { exit !connected }'; then
     snap connect chromium:etc-chromium-browser-policies
@@ -176,6 +181,7 @@ ExecStartPre=/usr/local/libexec/tds-kiosk-trust
 ExecStart=/usr/bin/python3 -B -E -s /usr/local/libexec/tds_kiosk_browser.py
 Restart=always
 RestartSec=2
+KillMode=mixed
 TimeoutStopSec=20
 StandardOutput=journal
 StandardError=null
