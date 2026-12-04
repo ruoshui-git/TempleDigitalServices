@@ -9,7 +9,7 @@
 (device_setup) {
 	@device_setup {
 		method GET HEAD
-		expression `{http.request.local.host} != '' && {http.request.local.host} != '{args[1]}' && {http.request.orig_uri}.matches('^/device-setup/(site-ca[.]crt|site-ca[.]mobileconfig)?([?].*)?$')`
+		expression `{http.request.local.host} != '' && {http.request.local.host} != '{args[1]}' && {http.request.orig_uri}.matches('^/device-setup/(site-ca[.]crt)?([?].*)?$')`
 	}
 	handle @device_setup {
 		root * "{args[0]}"
@@ -20,7 +20,6 @@
 			X-Content-Type-Options nosniff
 		}
 		header /device-setup/site-ca.crt Content-Type application/x-x509-ca-cert
-		header /device-setup/site-ca.mobileconfig Content-Type application/x-apple-aspen-config
 		uri strip_prefix /device-setup
 		file_server {
 			index index.html

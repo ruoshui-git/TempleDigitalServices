@@ -9,6 +9,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
 ETC = Path("/etc")
@@ -49,11 +50,11 @@ class KioskError(ValueError):
     pass
 
 
-def cmd(*args, check=True, timeout=45, input: str | None = None):
+def cmd(*args, check=True, timeout=45, input: str | None = None, cwd=None):
     # Captured diagnostics can contain SSIDs, machine names and upstream URLs.
     return subprocess.run(args, text=True, encoding="utf-8", errors="replace", capture_output=True,
                           stdin=subprocess.DEVNULL if input is None else None, input=input,
-                          check=check, timeout=timeout, env={**os.environ, "LC_ALL": "C.UTF-8"})
+                          check=check, timeout=timeout, cwd=cwd, env={**os.environ, "LC_ALL": "C.UTF-8"})
 
 
 def succeeds(*args, **kwargs):
@@ -353,6 +354,34 @@ def nss_has_root(database, expected):
     return bool(re.search(r"(?m)^TDS Demo Root[ \t]+C,,[ \t]*$", listing))
 
 
+def restore_nss_databases(databases, backup):
+    with ExitStack() as staged:
+        replacements = []
+        for i, db in enumerate(databases):
+            saved = backup / str(i)
+            if not (saved.exists() or db.exists() or db.is_symlink()):
+                continue
+            db.parent.mkdir(parents=True, exist_ok=True)
+            work = Path(staged.enter_context(tempfile.TemporaryDirectory(prefix=".nss-restore-", dir=db.parent)))
+            restored = work / "restored"
+            if saved.exists():
+                shutil.copytree(saved, restored, symlinks=True)
+            replacements.append((db, restored, work / "active"))
+
+        # Every saved database is copied before changing any active directory.
+        for db, restored, active in replacements:
+            had_active = db.exists() or db.is_symlink()
+            if had_active:
+                db.rename(active)
+            try:
+                if restored.exists():
+                    restored.rename(db)
+            except OSError:
+                if had_active:
+                    active.rename(db)
+                raise
+
+
 def nss_action(args):
     account = pwd.getpwuid(os.geteuid())
     if account.pw_name != "kiosk":
@@ -393,20 +422,7 @@ def nss_action(args):
             if db.exists():
                 shutil.copytree(db, backup / str(i), symlinks=True)
     else:
-        failures = []
-        for i, db in enumerate(nss_databases(home, revision)):
-            saved = backup / str(i)
-            try:
-                if db.is_symlink():
-                    db.unlink()
-                elif db.exists():
-                    shutil.rmtree(db)
-                if saved.exists():
-                    shutil.copytree(saved, db, symlinks=True)
-            except OSError as error:
-                failures.append(error)
-        if failures:
-            raise KioskError("Could not restore all kiosk NSS databases.") from failures[0]
+        restore_nss_databases(nss_databases(home, revision), backup)
 
 
 if __name__ == "__main__":

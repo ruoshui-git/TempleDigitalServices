@@ -292,8 +292,11 @@ def read_import_payload():
     return reply["payload"]
 
 
-def nss(*args):
-    cmd("runuser", "-u", "kiosk", "--", *PYTHON, str(Path(__file__).with_name("tds_kiosk_config.py")), *args)
+def nss(action, backup):
+    # Enter as root before runuser drops privileges. The kiosk user can access
+    # its NSS files from this directory without access to the recovery parent.
+    cmd("runuser", "-u", "kiosk", "--", *PYTHON, str(Path(__file__).with_name("tds_kiosk_config.py")),
+        action, ".", cwd=backup)
 
 
 def stop_browser():
@@ -304,8 +307,10 @@ def stop_browser():
 def apply_import(previous, candidate, pem, host_changed):
     probe_ca = CONFIG / "demo-root.crt"
     paths = (TRUST_ANCHOR, probe_ca, SETTINGS, PIN, *rendered_paths(), issue_path())
-    saved = {path: (path.read_bytes(), stat.S_IMODE(path.stat().st_mode)) if path.exists() else None
-             for path in paths}
+    # Keep recovery material on disk so it is still available after a reboot.
+    backup = Path(tempfile.mkdtemp(prefix="import-recovery-", dir=STATE))
+    nss_backup = backup / "nss"
+    saved = {}
 
     def restore_files():
         restored = True
@@ -314,23 +319,37 @@ def apply_import(previous, candidate, pem, host_changed):
                 if state is None:
                     path.unlink(missing_ok=True)
                 else:
-                    atomic_write(path, *state)
+                    atomic_write(path, state.read_bytes(), stat.S_IMODE(state.stat().st_mode))
             except OSError:
                 restored = False
         return restored
 
-    with tempfile.TemporaryDirectory(prefix="import-nss-", dir=RUN) as backup:
+    retain_recovery = False
+    try:
+        files = backup / "files"
+        files.mkdir(mode=0o700)
+        for i, path in enumerate(paths):
+            saved[path] = None
+            if path.exists():
+                snapshot = files / str(i)
+                atomic_write(snapshot, path.read_bytes(), stat.S_IMODE(path.stat().st_mode))
+                saved[path] = snapshot
+        atomic_write(backup / "files.json", json.dumps({
+            str(path): str(snapshot.relative_to(backup)) if snapshot is not None else None
+            for path, snapshot in saved.items()
+        }), 0o600)
+        nss_backup.mkdir(mode=0o700)
         kiosk = pwd.getpwnam("kiosk")
-        os.chown(backup, kiosk.pw_uid, kiosk.pw_gid)
+        os.chown(nss_backup, kiosk.pw_uid, kiosk.pw_gid)
         snapshotted = changed = browser_restarted = False
         try:
             stop_browser()
-            nss("snapshot", backup)
+            nss("snapshot", nss_backup)
             snapshotted = True
             changed = True
             atomic_write(TRUST_ANCHOR, pem)
             cmd("update-ca-certificates", "--fresh", timeout=180)
-            nss("trust", backup)
+            nss("trust", nss_backup)
             atomic_write(probe_ca, pem)
             if host_changed:
                 PIN.unlink(missing_ok=True)
@@ -345,6 +364,7 @@ def apply_import(previous, candidate, pem, host_changed):
             if previous["TDS_ALLOW_CONSOLE_SWITCH"] != candidate["TDS_ALLOW_CONSOLE_SWITCH"]:
                 cmd("systemctl", "--no-block", "reboot")
         except (Exception, KeyboardInterrupt) as error:
+            retain_recovery = True
             operations = []
             if browser_restarted:
                 operations.append(stop_browser)
@@ -352,7 +372,7 @@ def apply_import(previous, candidate, pem, host_changed):
                 operations.append(restore_files)
                 operations.append(lambda: cmd("update-ca-certificates", "--fresh", timeout=180))
             if snapshotted:
-                operations.append(lambda: nss("restore", backup))
+                operations.append(lambda: nss("restore", nss_backup))
             if changed:
                 operations.append(lambda: cmd("agetty", "--reload", check=False))
             operations.append(restart_browser)
@@ -366,10 +386,14 @@ def apply_import(previous, candidate, pem, host_changed):
                     except (Exception, KeyboardInterrupt):
                         restored = False
             if not restored:
-                raise KioskError("Settings import failed and rollback needs attention. Check kiosk trust and services.") from None
+                raise KioskError(f"Settings import failed and rollback needs attention. The recovery directory is {backup}.") from None
+            retain_recovery = False
             if not isinstance(error, (OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt)):
                 raise KioskError("Settings import failed. The previous settings were restored.") from None
             raise
+    finally:
+        if not retain_recovery:
+            shutil.rmtree(backup)
 
 
 @contextmanager
