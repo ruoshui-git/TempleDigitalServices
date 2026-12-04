@@ -62,18 +62,24 @@ _Authoritative synthesis of the owner's mission brief (received 2026-11-30). IDs
 - **SD-25** Dedicated unprivileged kiosk user, browser autostart, navigation restrictions, desktop restrictions, recovery after restart, safe admin access. Document the lockdown limits.
 - **SD-26** Real biometrics excluded. Simulated fingerprint is optional (MAY).
 
+### Browser kiosks (M12, SHOULD; D-027)
+- **SD-27** iPad, iPhone and Android devices can run the kiosk as a home-screen web app over trusted HTTPS. It is usable by touch from phone to laptop sizes, keeps the screen awake while paired, and shows a bilingual connecting page instead of a browser error while the host is unreachable. The device is locked with Guided Access (iOS, iPadOS) or app pinning (Android); the setup guide documents the limits.
+- **SD-28** A console page, "Add a device", gives staff the device setup link as a QR code, the site certificate authority's SHA-256 fingerprint and the setup steps for each device type.
+
 ### Physical kiosk install (M10, SHOULD; contract: [kiosk-install.md](contracts/kiosk-install.md))
 - **KI-1** A single USB stick built on Windows installs the kiosk on a physical PC. The wipe-and-install boot entry is never the default.
 - **KI-2** One guest settings file (`kiosk.conf`) and one guest renderer produce the browser URL, Chromium policy, firewall and host mapping for every platform.
 - **KI-3** Host link `lan`: the kiosk finds the Windows host by its `.local` name, with a manual address fallback.
 - **KI-4** Host link `cable`: a direct cable with fixed addresses. Internet goes through the host first, with optional Wi-Fi as an automatic backup.
-- **KI-5** First boot asks only for the host link and the network. The Wi-Fi picker lists networks, asks only for the password and allows retry.
-- **KI-6** Maintenance boot entry into a text console, and a root-only `tds-kiosk` command (status, wifi, set-host, restart-browser, logs, exit).
+- **KI-5** First boot asks only for the host link, the network and, on `lan`, confirmation of the host name (D-027). The Wi-Fi picker lists networks, asks only for the password and allows retry.
+- **KI-6** Maintenance boot entry into a text console, and a root-only `tds-kiosk` command (status, wifi, set-host, import-settings, restart-browser, logs, exit).
 - **KI-7** Ctrl+Alt+F-key console switching is an install option, off by default.
 - **KI-8** Real-hardware kernel, firmware and drivers. A laptop never suspends on lid close or battery.
 - **KI-9** The Windows demo supports the kiosk cable adapter, optional internet sharing, name-based certificates.
 - **KI-10** The SD-25 lockdown and the D-012 publication rules are unchanged.
 - **KI-11** The kiosk never stays on a browser error page. While Service Desk is unreachable it shows a local bilingual connecting screen and retries until the host answers (D-026).
+- **KI-12** One site certificate authority, imported by every Windows host, so a kiosk built from any host trusts every host. Moving a kiosk to another host needs only `set-host` and a fresh pairing code (D-027).
+- **KI-13** `tds-kiosk import-settings` replaces the trusted authority and the browser settings from a settings-only stick without reinstalling (D-027).
 
 ## CC — Check Collect
 
@@ -205,7 +211,7 @@ _Authoritative synthesis of the owner's mission brief (received 2026-11-30). IDs
 
 ## DOC — Documentation
 
-- **DOC-1** `START_HERE.md`, user guide, demo guide, development, kiosk setup, security, testing and results, review findings, recovery, known limitations, production readiness, design system, decisions.
+- **DOC-1** `START_HERE.md`, user guide, demo guide, development, kiosk setup, security, testing and results, review findings, recovery, known limitations, production readiness, design system, decisions, and device setup for iPhone, iPad and Android browser kiosks (D-027).
 - **DOC-2** Requirements-discovery checklist for the temple:
   - forms; Excel/PDF formats; purpose categories;
   - signature and photo requirements; custody procedures; permissions;

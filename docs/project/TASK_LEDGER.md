@@ -155,3 +155,10 @@ Planned under D-026 against CONTRACTS v1.5 and [kiosk-install contract v1.3](con
 **M11 closed 2026-12-04.** Root fast-forwarded `main` to the integration head. Root gate: WSL check of both apps (180 Service Desk, 172 Check Collect, lint, formatting, types) and 23 Playwright tests at `0beb524`; Windows 43 prep + 52 USB, 47 guest, 27 installer, 148 safety and 50 USB at `c8d5e9b`, 0 failed. The later commits change only the kiosk guest and records. Owner acceptance on physical hardware and the temple network remains open.
 
 **Host cleanup after M11.** On the owner's request, root removed the portable Veyon Master, its key pair, the exported public key, the ownership record and its `HKLM\SOFTWARE\Veyon Solutions` settings from the Windows demo host. The owner's `TDS-Kiosk` VM still contains Veyon but can no longer be controlled. Root rebuilt both apps with `Install-Runtime.ps1` and restarted the demo from the main checkout; the `retire_top_level_external_apps` migration ran and both `/up` checks returned 200.
+
+## M12 portable host trust and browser kiosks
+
+Planned under D-027 against CONTRACTS v1.6 and [kiosk-install contract v1.4](contracts/kiosk-install.md#12-amendments-v14-d-027-portable-host-trust). Requirements: KI-12, KI-13, SD-27, SD-28 and the DOC-1 device setup guide. The orchestrator integrates on `integration/m12-portable-hosts-tablets`. On the owner's request, root removed the M11 test VMs `TDS-M11-LAN` and `TDS-M11-REVIEW` and their private test files (38.5 GB) before M12. Baseline: 180 Service Desk and 172 Check Collect tests, 23 Playwright tests; Windows 43 prep + 52 USB, 47 guest, 27 installer, 148 safety and 50 USB.
+
+| Task | Assignment | Delegate task identifier | State |
+| --- | --- | --- | --- |

@@ -709,6 +709,12 @@ export type ConsolePage = {
   selected_workstation_id: Id | null;
   manual_assets: ManualAssetRef[];
 };
+// v1.6 (D-027): console "Add a device" page.
+export type DeviceSetupPage = {
+  kiosk_url: string;
+  setup_url: string | null;
+  ca_sha256: string | null; // 64 uppercase hex digits
+};
 export type ViewScreen =
   | { mode: "kiosk"; screen: Screen }
   | {

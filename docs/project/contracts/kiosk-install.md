@@ -1,4 +1,4 @@
-# Physical kiosk install contract v1.3 (frozen 2026-12-03; amended by D-024, D-025, D-026)
+# Physical kiosk install contract v1.4 (frozen 2026-12-03; amended by D-024, D-025, D-026, D-027)
 
 This contract fixes the interfaces shared by the M10 slices: the USB stick, the guest settings, the network modes, the first-boot screens, the maintenance tools and the Windows host side. Requirements are KI-1 to KI-10 in [MASTER_REQUIREMENTS](../MASTER_REQUIREMENTS.md). Decisions are D-022 and D-023. Changing anything here needs root approval and a decision entry.
 
@@ -220,3 +220,28 @@ These override every earlier section where they differ, including §9.4, §9.6 a
 5. **Windows host (§7).** `Install-VeyonMaster.ps1`, Veyon key generation and the `-RegisterKiosk` path are removed. `New-KioskUsb.ps1` and `New-KioskVM.ps1` need no Veyon key or package. The cable, certificate and ICS behavior is unchanged.
 6. **Invariants (§8).** Drop the Veyon bullet. The kiosk listens on no TCP port reachable from the network. The systemd-resolved DNS stub on loopback (`127.0.0.53`, `127.0.0.54`) is allowed (M11R-04).
 7. **Existing installs.** Re-running provisioning, or a fresh install, removes Veyon packages, keys, units and the 11100 rule left by an earlier version. The owner's `TDS-Kiosk` VM is not touched by agents.
+
+## 12. Amendments v1.4 (D-027, portable host trust)
+
+These override every earlier section where they differ. Requirements are KI-12 and KI-13; the Service Desk side is CONTRACTS v1.6.
+
+1. **Site CA (Windows, KI-12).**
+   - **Create once:** `tools/windows/New-SiteCA.ps1 -BackupPath <file.pfx>` creates the authority and writes only the backup. It refuses a path inside the repository or an existing file, and supports `-WhatIf`.
+   - **Authority:** ECDSA P-256, self-signed, 10-year validity, subject `CN=TDS Site CA <yyyy-mm-dd>, O=Temple Digital Services demo`. Basic constraints: CA, path length 1 so Caddy can add its intermediate. Key usage: certificate signing and CRL signing, critical. Name constraints, non-critical for client compatibility: permitted DNS `local` and `localhost`; permitted IPv4 `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `127.0.0.0/8`.
+   - **Backup:** PKCS#12 holding the certificate and key, encrypted with AES-256 and PBKDF2-SHA256. The owner types the password, 12 or more characters, twice at a hidden prompt. It never appears on the command line, in logs, in history or in the private data root.
+   - **Import:** `Install-Runtime.ps1 -SiteCA <file.pfx>` prompts for the password. It installs the certificate and key as the runtime's Caddy local authority root, removes the old intermediate so Caddy issues a new one under the site root, keeps the existing private ACL checks, and trusts the root in `CurrentUser\Root`. It removes from `CurrentUser\Root` only the per-host root it replaced, matched by thumbprint. Re-importing the same authority is a no-op, and importing a different site authority over an existing one requires `-ReplaceSiteCA`. Without `-SiteCA`, an existing runtime keeps its current authority.
+   - **Recognition:** a runtime uses a site CA when its root matches the subject prefix and name constraints above. `New-KioskUsb.ps1` refuses a runtime without one and names the two commands to run. `New-KioskVM.ps1` warns and continues, because Hyper-V tests may still use a per-host authority.
+   - **Server certificate:** the Service Desk leaf is still minted at each start, valid up to 7 days, now under the site root. Its subject alternative names stay the same, and all of them must satisfy the name constraints. Start fails with a clear message otherwise.
+2. **Stick (§1, §7).** The stick's `demo-root.crt` is the site CA certificate. `-HostName` still defaults to this computer's lowercase name.
+3. **First boot (§4, KI-5).** On `hardware` with `lan`, after the network step, an input box shows the stick's host name, prefilled. Staff confirm it or type another lowercase DNS label, validated as in §2. With no name on the stick, the box starts empty. `cable` does not ask.
+4. **Moving to another host.** `tds-kiosk set-host --lan <name>` is the supported move, followed by a fresh pairing code. No certificate step is needed when both hosts use the same site CA. The final message of `set-host` and the setup guide say so.
+5. **`tds-kiosk import-settings` (KI-13, §5).**
+   - **Source:** a stick whose `CIDATA` partition was written by `New-KioskUsb.ps1`, either a full build or `-SettingsOnly`. The command finds the partition by label, mounts it read-only with `nosuid,nodev,noexec`, verifies its payload manifest the way the installer does, and unmounts it on every exit path. Two or more `CIDATA` partitions are refused.
+   - **Imported:** `demo-root.crt`, plus the `TDS_HOST_NAME`, `TDS_CHMEETINGS_ORIGIN`, `TDS_PERSIST_PAIRING` and `TDS_ALLOW_CONSOLE_SWITCH` values from the stick's `kiosk.conf`. Both are validated exactly as at install, and the certificate must be a CA certificate.
+   - **Kept:** the platform, host link, kiosk host name, Wi-Fi connections, maintenance and GRUB hashes, and any pinned address unless the host name changes.
+   - **Confirmation:** before changing anything it prints a before-and-after summary: the root SHA-256 fingerprints, host name, form origin and the two flags. It applies only after an explicit `y`.
+   - **Apply:** all or nothing. It replaces the system trust anchor, the kiosk NSS databases and the probe's CA file, then saves the settings, re-renders, restarts the browser, and reboots when console switching changed. On any failure it restores the previous files and settings.
+   - **Output:** it says to pair again when the host name changed. It never prints the stick's password hashes.
+   - **Menu and logs:** the maintenance menu lists it. `logs` and the journal record only the outcome and the fingerprints.
+6. **Status (§5).** `status` prints the trusted root's SHA-256 fingerprint and subject. It shows `WARN` when the root is not a site CA.
+7. **Unchanged.** KI-11 recovery, the lockdown, the firewall, the Hyper-V `switch` path and the cable and ICS behavior stay the same. The direct-cable firewall rule stays limited to 8111 and 8112, so cable kiosks do not get the device setup page.

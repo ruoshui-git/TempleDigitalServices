@@ -4,7 +4,11 @@
 
 Updated 2026-12-04.
 
-## Latest milestone: M11 retire Veyon (closed 2026-12-04)
+## Current milestone: M12 portable host trust and browser kiosks (started 2026-12-04)
+
+One site certificate authority shared by every Windows host lets a kiosk move between hosts with `tds-kiosk set-host` and a fresh pairing code. `tds-kiosk import-settings` updates the trusted authority without reinstalling. iPhone, iPad and Android devices run the kiosk as a home-screen web app with its own connecting page, and a console page helps staff set them up (D-027, CONTRACTS v1.6, kiosk-install v1.4). The owner has no tablets yet and will test with an iPhone and a spare Lenovo laptop; the laptop install waits for M12. See [TASK_LEDGER.md](TASK_LEDGER.md#m12-portable-host-trust-and-browser-kiosks).
+
+## M11 retire Veyon (closed 2026-12-04)
 
 The kiosk is now a locked-down Chromium kiosk without Veyon (D-026, CONTRACTS v1.5, kiosk-install v1.3). Staff supervise through the console mirror and in person. The hardware-profile Gen2 guest verified offline installation, trusted LAN pairing, the local connecting page, recovery within 30 seconds and no TCP listener outside loopback. A fresh install from media rebuilt after the review fixes showed the connecting page 7.0 s after a disconnect and Service Desk 5.4 s after reconnecting. Service Desk uses iframe-only external forms. Owner acceptance on the laptop and the temple network remains open, as for M10. [M11 test results](../TEST_RESULTS.md#m11-kiosk-recovery-and-iframe-only-external-forms)
 
