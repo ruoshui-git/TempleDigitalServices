@@ -139,6 +139,7 @@ class RenderedSchema(unittest.TestCase):
         self.assertIn("Dir::Etc::SourceList=/dev/null", command)
         self.assertIn("Dir::Etc::SourceParts=-", command)
         self.assertIn("Dir::State::Lists=/nonexistent", command)
+        self.assertIn("--assume-yes", command)
         self.assertIn("--no-remove", command)
         self.assertEqual(command[-1], "/package.deb")
 

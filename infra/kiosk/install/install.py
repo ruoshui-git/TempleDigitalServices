@@ -165,7 +165,7 @@ def stage_snap_bundle(state):
 
 
 def apt_arguments(debs):
-    return ["apt-get", *APT_OPTIONS, "--no-remove", "install", *NETWORK_PACKAGES, *map(str, debs)]
+    return ["apt-get", *APT_OPTIONS, "--assume-yes", "--no-remove", "install", *NETWORK_PACKAGES, *map(str, debs)]
 
 
 def source_status():
