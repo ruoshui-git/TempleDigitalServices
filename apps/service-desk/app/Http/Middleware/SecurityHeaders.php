@@ -17,6 +17,7 @@ final class SecurityHeaders
         $kiosk = $request->is('kiosk');
         $ancestors = $kiosk ? "'self'" : "'none'";
         $frames = $kiosk ? $this->frameOrigins() : "'none'";
+        $workers = $kiosk ? "'self'" : "'self' blob:";
         $response = $next($request);
 
         $response->headers->set('Content-Security-Policy', implode('; ', [
@@ -25,7 +26,8 @@ final class SecurityHeaders
             "style-src 'self' 'nonce-{$nonce}'",
             "style-src-attr 'unsafe-inline'",
             "img-src 'self' data: blob:",
-            "worker-src 'self' blob:",
+            "worker-src {$workers}",
+            "manifest-src 'self'",
             "object-src 'none'",
             "base-uri 'none'",
             "form-action 'self'",

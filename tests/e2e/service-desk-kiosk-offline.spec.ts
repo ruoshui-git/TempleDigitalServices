@@ -1,0 +1,89 @@
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, test } from "@playwright/test";
+import { serviceDesk } from "./origins";
+
+// Chromium verifies the worker script outside the context's TLS override.
+// The isolated smoke runtime creates a disposable local CA for each run.
+test.use({ launchOptions: { args: ["--ignore-certificate-errors"] } });
+
+test("installs an isolated offline fallback and recovers after the host returns", async ({ context, page }) => {
+  await page.goto(`${serviceDesk}/up`);
+  await page.evaluate(async () => {
+    await caches.open("tds-kiosk-offline-v0");
+    await caches.open("unrelated-test-cache");
+  });
+  const response = await page.goto(`${serviceDesk}/kiosk`);
+  expect(response?.headers()["content-security-policy"]).toContain("worker-src 'self'; manifest-src 'self';");
+  const manifest = await context.request.get(`${serviceDesk}/manifest.webmanifest`);
+  expect(manifest.headers()["content-type"]).toMatch(/^application\/manifest\+json\b/);
+  expect(manifest.headers()["set-cookie"]).toBeUndefined();
+  const metadata = await manifest.json();
+  expect(metadata).toMatchObject({ start_url: "/kiosk", scope: "/kiosk", display: "standalone" });
+  for (const icon of metadata.icons) {
+    const image = await context.request.get(`${serviceDesk}${icon.src}`);
+    expect(image.ok()).toBe(true);
+    expect(image.headers()["set-cookie"]).toBeUndefined();
+    expect(image.headers()["content-type"]).toContain("image/png");
+  }
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.scriptURL))
+    .toBe(`${serviceDesk}/kiosk-sw.js`);
+  expect(await page.evaluate(async () => (await navigator.serviceWorker.ready).scope)).toBe(`${serviceDesk}/kiosk`);
+
+  const pairing = page.getByLabel("配对码");
+  await expect(pairing).toBeVisible();
+  await expect.poll(() => page.evaluate(async () => (await fetch("/kiosk/state")).status)).toBe(401);
+  const cacheContents = () => page.evaluate(async () => {
+    const names = await caches.keys();
+    return Promise.all(names.sort().map(async (name) => ({
+      name,
+      urls: (await (await caches.open(name)).keys()).map((request) => new URL(request.url).pathname),
+    })));
+  });
+  const cache = [
+    { name: expect.stringMatching(/^tds-kiosk-offline-v[1-9]\d*$/), urls: ["/kiosk-offline.html"] },
+    { name: "unrelated-test-cache", urls: [] },
+  ];
+  expect(await cacheContents()).toEqual(cache);
+
+  await context.setOffline(true);
+  try {
+    const offline = await page.reload();
+    expect(offline?.fromServiceWorker()).toBe(true);
+    await expect(page.getByRole("heading", { name: "正在连接服务台…" })).toBeVisible();
+    await expect(page.getByText("Connecting to Service Desk…")).toBeVisible();
+    expect(await page.evaluate(() => fetch("/kiosk/state").then(() => "response", () => "network error")))
+      .toBe("network error");
+    const evidence = process.env.TDS_KIOSK_EVIDENCE;
+    if (evidence) {
+      await mkdir(evidence, { recursive: true });
+      await page.screenshot({ path: join(evidence, "kiosk-offline.png") });
+    }
+  } finally {
+    await context.setOffline(false);
+  }
+
+  await expect(pairing).toBeVisible({ timeout: 12_000 });
+  expect(await cacheContents()).toEqual(cache);
+});
+
+test("uses the offline page for gateway failures and preserves other HTTP responses", async ({ context, page }) => {
+  await page.goto(`${serviceDesk}/kiosk`);
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  for (const status of [502, 503, 504, 500, 404]) {
+    const url = `${serviceDesk}/kiosk?probe=${status}`;
+    let workerFetched = false;
+    await context.route(url, async (route) => {
+      workerFetched = route.request().serviceWorker() !== null;
+      await route.fulfill({ status, contentType: "text/plain", body: "Network response" });
+    });
+    const navigation = await page.goto(url);
+    expect(workerFetched).toBe(true);
+    if (status >= 502) {
+      await expect(page.getByText("Connecting to Service Desk…")).toBeVisible();
+    } else {
+      expect(navigation?.status()).toBe(status);
+      await expect(page.getByText("Network response")).toBeVisible();
+    }
+  }
+});

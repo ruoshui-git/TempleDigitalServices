@@ -527,6 +527,11 @@ function finish() {
                         class="underline underline-offset-4"
                         >{{ t('external.settings') }}</Link
                     >
+                    <Link
+                        href="/console/devices"
+                        class="underline underline-offset-4"
+                        >{{ t('devices.title') }}</Link
+                    >
                 </nav>
             </div>
             <div v-if="stations.length" class="space-y-1">

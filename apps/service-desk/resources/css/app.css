@@ -6,6 +6,17 @@
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 @source '../../storage/framework/views/*.php';
 
+.kiosk-safe-area {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+        env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.kiosk-safe-area > [data-tds-audience='kiosk'] {
+    min-height: calc(
+        100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)
+    );
+}
+
 [data-tds-audience='kiosk']
     :is(
         [data-slot='button'],
@@ -24,6 +35,11 @@
         [data-slot='select-trigger']
     ) {
     min-height: var(--tds-target);
+}
+
+[data-tds-audience='kiosk'] [data-slot='button'] {
+    height: auto;
+    white-space: normal;
 }
 
 [data-tds-audience='kiosk'] [data-slot='checkbox'] {

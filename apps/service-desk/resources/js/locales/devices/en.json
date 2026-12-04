@@ -1,0 +1,27 @@
+{
+    "title": "Add a device",
+    "back": "Back to employee console",
+    "setupLink": "Device setup link",
+    "qrLabel": "QR code for the device setup link",
+    "fingerprint": "Site certificate authority SHA-256 fingerprint",
+    "kioskLink": "Visitor kiosk URL",
+    "unconfigured": "Device setup is not configured on this host. Ask an administrator to configure the setup link and site certificate authority fingerprint.",
+    "ios": {
+        "title": "iPhone and iPad",
+        "step1": "Open the setup link on the device. Compare the certificate fingerprint with the one shown here before installing the iOS profile from Settings → General → VPN & Device Management.",
+        "step2": "In Settings → General → About → Certificate Trust Settings, enable full trust for the site certificate authority. Open the visitor kiosk URL in Safari and use Share → Add to Home Screen.",
+        "step3": "Launch the kiosk from the Home Screen, enter a fresh pairing code from the employee console, and start Guided Access to keep the kiosk on screen."
+    },
+    "android": {
+        "title": "Android",
+        "step1": "Open the setup link on the device. Compare the certificate fingerprint with the one shown here and download the site's CA certificate.",
+        "step2": "In Android settings, find Install a certificate and install it as a CA certificate. Open the visitor kiosk URL in Chrome and use Add to Home screen → Install.",
+        "step3": "Launch the kiosk, enter a fresh pairing code from the employee console, and use app pinning to keep the kiosk on screen. Settings and menu names vary by device."
+    },
+    "linux": {
+        "title": "Linux kiosk",
+        "step1": "Use the managed Linux kiosk installer. Obtain the site settings export from an administrator and compare the certificate fingerprint with the one shown here.",
+        "step2": "On an existing kiosk, import the exported site settings with tds-kiosk import-settings if the site certificate authority has changed. Use tds-kiosk set-host to switch to the desired host.",
+        "step3": "Open the visitor kiosk and enter a fresh pairing code from the employee console."
+    }
+}

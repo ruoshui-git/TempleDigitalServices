@@ -16,6 +16,7 @@ import ScreenContent from '@/components/desk/ScreenContent.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useKioskWakeLock } from '@/composables/useKioskWakeLock';
 import {
     createDeskPoll,
     deskActionKey,
@@ -35,6 +36,8 @@ const { t, locale } = useI18n();
 const state = shallowRef<KioskState | null>(null);
 const workstation = ref<string | null>(null);
 const status = ref<'checking' | 'unpaired' | 'ready' | 'blank'>('checking');
+const paired = ref(false);
+useKioskWakeLock(paired);
 const pairingCode = ref('');
 const name = ref('');
 const phone = ref('');
@@ -135,12 +138,14 @@ function accept(next: KioskState, identity = workstation.value): boolean {
 
     if ('draft_seq' in next) draftSeq = Math.max(next.draft_seq, draftSeq);
     state.value = next;
+    paired.value = true;
     status.value = 'ready';
     return true;
 }
 
 function unpaired() {
     clearState();
+    paired.value = false;
     status.value = 'unpaired';
     poll.pause();
 }
@@ -497,7 +502,7 @@ onBeforeUnmount(() => {
         </div>
         <div
             v-else
-            class="grid min-h-[65dvh] place-items-center"
+            class="grid min-h-[65dvh] grid-cols-[minmax(0,1fr)] place-items-center"
             aria-live="polite"
         >
             <form
@@ -515,6 +520,7 @@ onBeforeUnmount(() => {
                         maxlength="8"
                         autocomplete="off"
                         autocapitalize="characters"
+                        :spellcheck="false"
                         required
                     />
                 </div>
