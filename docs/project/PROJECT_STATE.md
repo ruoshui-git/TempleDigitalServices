@@ -2,9 +2,21 @@
 
 Updated 2026-12-03.
 
-## Current milestone: M10 physical kiosk install
+## Latest milestone: M10 physical kiosk install (closed 2026-12-03)
 
-The owner approved a USB-stick install of the kiosk on physical PCs (D-022, D-023, KI-1 to KI-10). The frozen interface is [kiosk-install contract v1](contracts/kiosk-install.md). A Codex Sol orchestrator builds it on `integration/m10-physical-kiosk`. Root verifies the result in Hyper-V VMs. Wi-Fi scanning, the owner's laptop and the temple network stay unverified until the owner tries the stick. See [TASK_LEDGER.md](TASK_LEDGER.md#m10-physical-kiosk-install).
+A Windows-built USB stick installs the locked-down Chromium and Veyon kiosk on a physical x64 UEFI PC (D-022 to D-025, KI-1 to KI-10, [kiosk-install contract v1.2](contracts/kiosk-install.md)). Owner steps are in [KIOSK_PHYSICAL_SETUP.md](../KIOSK_PHYSICAL_SETUP.md).
+- **Verified in Hyper-V Gen2 VMs:**
+  - install and connection: offline install, first-boot screens, `.local` host discovery with HTTPS proof, cable mode with Wi-Fi backup failover;
+  - maintenance: the password-gated boot menu, the maintenance boot entry and `tds-kiosk`;
+  - Veyon view and key denial.
+- **Reviews:** three independent review rounds (M10R, M10R2, M10R3) are closed. Two timing residuals are accepted in D-025.
+- **Still open, owner acceptance:**
+  - the physical USB stick, laptop firmware, Wi-Fi and lid behavior;
+  - the temple network and live ICS;
+  - boot-password rotation.
+- **Before building a real stick:** the private `grub.key` is an agent test key; replace it.
+
+See [TASK_LEDGER.md](TASK_LEDGER.md#m10-physical-kiosk-install).
 
 ## Application baseline
 
