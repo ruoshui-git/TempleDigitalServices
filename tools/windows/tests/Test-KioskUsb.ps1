@@ -59,6 +59,46 @@ Assert-Rejected { Assert-TdsKioskUsbSameDisk $before @{ Disk = $replacement; Par
 Assert-Rejected { Get-TdsKioskUsbSettingsPartition $before 512MB } `
     '*two-partition TDS installer*' 'Reject SettingsOnly on a disk without the installer layout'
 
+# GPT preparation after Clear-Disk, with the storage cmdlets mocked in module scope.
+$gptCase = {
+    param($expected, [string]$cleared, [int]$partitions, [string]$after)
+    $script:gptCalls = [Collections.Generic.List[string]]::new()
+    $script:gptState = @{ Style = $cleared; Partitions = $partitions; After = $after }
+    function Get-Disk([string]$UniqueId) {
+        if ($UniqueId -cne $expected.UniqueId) { throw 'Unexpected disk lookup.' }
+        $current = $expected.Clone()
+        $current.PartitionStyle = $script:gptState.Style
+        $current.NumberOfPartitions = $script:gptState.Partitions
+        [pscustomobject]$current
+    }
+    function Initialize-Disk($InputObject, $PartitionStyle, [switch]$PassThru) {
+        $script:gptCalls.Add("Initialize-Disk:$PartitionStyle")
+        if ($script:gptState.Style -cne 'RAW') { throw 'The disk has already been initialized.' }
+        $script:gptState.Style = $script:gptState.After
+    }
+    function Set-Disk($InputObject, $PartitionStyle) {
+        $script:gptCalls.Add("Set-Disk:$PartitionStyle")
+        $script:gptState.Style = $script:gptState.After
+    }
+    $result = $null
+    $failure = $null
+    try { $result = Initialize-TdsKioskUsbGpt $expected } catch { $failure = $_.Exception.Message }
+    @{ Calls = @($script:gptCalls); Style = $(if ($result) { $result.PartitionStyle }); Failure = $failure }
+}
+$usbModule = Get-Module TdsKioskUsb
+$gpt = & $usbModule $gptCase $disk 'RAW' 0 'GPT'
+Assert-Condition ($gpt.Style -ceq 'GPT' -and ($gpt.Calls -join ',') -ceq 'Initialize-Disk:GPT') 'A RAW disk is initialized as GPT'
+$gpt = & $usbModule $gptCase $disk 'MBR' 0 'GPT'
+Assert-Condition ($gpt.Style -ceq 'GPT' -and ($gpt.Calls -join ',') -ceq 'Set-Disk:GPT') `
+    'A cleared removable disk left as MBR is converted to GPT without Initialize-Disk'
+$gpt = & $usbModule $gptCase $disk 'GPT' 0 'GPT'
+Assert-Condition ($gpt.Style -ceq 'GPT' -and $gpt.Calls.Count -eq 0) 'A cleared disk already GPT is used as is'
+$gpt = & $usbModule $gptCase $disk 'MBR' 1 'GPT'
+Assert-Condition ($gpt.Failure -like '*Unexpected partitions remain*' -and $gpt.Calls.Count -eq 0) `
+    'Reject conversion when partitions remain after clearing'
+$gpt = & $usbModule $gptCase $disk 'MBR' 0 'MBR'
+Assert-Condition ($gpt.Failure -like '*changed during initialization*') 'Reject a disk that is still not GPT after conversion'
+
 $lockResult = & (Get-Module TdsKioskUsb) {
     param($fixtureDisk, $fixtureVolume)
     $fixtureDisk.NumberOfPartitions = 1

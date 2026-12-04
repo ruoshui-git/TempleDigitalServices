@@ -407,6 +407,26 @@ function Copy-TdsKioskUsbPartition($Disk, $Partition, [string]$Label, [string]$S
     }
 }
 
+function Initialize-TdsKioskUsbGpt($Expected) {
+    # A cleared VHDX is RAW. Removable USB media stay initialized as MBR (or GPT) after Clear-Disk,
+    # so Initialize-Disk refuses them; convert the empty disk instead.
+    $disk = Get-Disk -UniqueId $Expected.UniqueId
+    if ($disk.PartitionStyle -eq 'RAW') {
+        $null = Initialize-Disk -InputObject $disk -PartitionStyle GPT -PassThru
+    } elseif ($disk.PartitionStyle -ne 'GPT') {
+        if ($disk.NumberOfPartitions) { throw 'Unexpected partitions remain after clearing the installer disk.' }
+        Set-Disk -InputObject $disk -PartitionStyle GPT
+    }
+    # Windows can create an MSR on GPT initialization for fixed-type media.
+    # The installer has exactly two partitions, including on the VHDX path.
+    $disk = Get-Disk -UniqueId $Expected.UniqueId
+    if ($disk.Number -ne $Expected.Number -or $disk.Path -cne $Expected.Path -or
+        $disk.Size -ne $Expected.Size -or $disk.PartitionStyle -ne 'GPT') {
+        throw 'The selected disk changed during initialization.'
+    }
+    $disk
+}
+
 function Write-TdsKioskUsbDisk($Target, [string]$Seed, [string]$Installer, [switch]$SettingsOnly) {
     $seedSize = Get-TdsKioskUsbSeedSize $Seed
     if ($SettingsOnly) {
@@ -422,14 +442,7 @@ function Write-TdsKioskUsbDisk($Target, [string]$Seed, [string]$Installer, [swit
             Clear-Disk -InputObject $Target.Disk -RemoveData -RemoveOEM -PassThru -Confirm:$false
         }
     } else { $disk = $Target.Disk }
-    $disk = Initialize-Disk -InputObject $disk -PartitionStyle GPT -PassThru
-    # Windows can create an MSR on GPT initialization for fixed-type media.
-    # The installer has exactly two partitions, including on the VHDX path.
-    $disk = Get-Disk -UniqueId $Target.Disk.UniqueId
-    if ($disk.Number -ne $Target.Disk.Number -or $disk.Path -cne $Target.Disk.Path -or
-        $disk.Size -ne $Target.Disk.Size -or $disk.PartitionStyle -ne 'GPT') {
-        throw 'The selected disk changed during initialization.'
-    }
+    $disk = Initialize-TdsKioskUsbGpt $Target.Disk
     if ($disk.NumberOfPartitions) {
         $reserved = @(Get-Partition -Disk $disk)
         if ($reserved.Count -ne 1 -or $reserved[0].GptType -ne $script:Msr) {
