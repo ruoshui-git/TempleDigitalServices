@@ -3,7 +3,7 @@
 param(
     [string]$DataRoot,
     [switch]$RegisterKiosk,
-    [string]$KioskAddress
+    [ValidateNotNullOrEmpty()][string]$KioskAddress
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,20 +19,21 @@ $record = Join-Path $homePath 'veyon-master.json'
 $target = @()
 
 if ($RegisterKiosk -or $KioskAddress) {
-    $vm = Get-TdsManagedKioskVM
-    if (!$vm -or $vm.State -ne 'Running') { throw 'Start the managed TDS-Kiosk VM before registering it.' }
-    $adapter = @(Get-VMNetworkAdapter -VM $vm | Where-Object SwitchName -eq 'Default Switch')
-    if ($adapter.Count -ne 1) { throw 'Expected one kiosk adapter on the Default Switch.' }
-    if (!$KioskAddress) {
+    if ($KioskAddress) {
+        $KioskAddress = ConvertTo-TdsVeyonAddress $KioskAddress
+    } else {
+        $vm = Get-TdsManagedKioskVM
+        if (!$vm -or $vm.State -ne 'Running') { throw 'Start the managed TDS-Kiosk VM or pass -KioskAddress for a physical kiosk.' }
+        $adapter = @(Get-VMNetworkAdapter -VM $vm | Where-Object SwitchName -eq 'Default Switch')
+        if ($adapter.Count -ne 1) { throw 'Expected one kiosk adapter on the Default Switch.' }
         $ipv4 = @($adapter[0].IPAddresses | Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' -and $_ -notlike '169.254.*' })
         if ($ipv4.Count -ne 1) { throw 'No single guest IPv4 reported. Read ip -4 addr in VMConnect and pass -KioskAddress.' }
-        $KioskAddress = $ipv4[0]
-    }
-    $KioskAddress = ConvertTo-TdsKioskIPv4 $KioskAddress
-    $hostAddress = Get-TdsKioskHostAddress
-    $hostNetwork = Get-TdsNetwork | Where-Object { $_.Kind -eq 'DefaultSwitch' -and $_.Address -eq $hostAddress }
-    if ($KioskAddress -eq $hostAddress -or (Get-TdsSubnet $KioskAddress $hostNetwork.PrefixLength) -ne $hostNetwork.Subnet) {
-        throw 'The kiosk must have its own IPv4 address on the Default Switch subnet.'
+        $KioskAddress = ConvertTo-TdsKioskIPv4 $ipv4[0]
+        $hostAddress = Get-TdsKioskHostAddress
+        $hostNetwork = Get-TdsNetwork | Where-Object { $_.Kind -eq 'DefaultSwitch' -and $_.Address -eq $hostAddress }
+        if ($KioskAddress -eq $hostAddress -or (Get-TdsSubnet $KioskAddress $hostNetwork.PrefixLength) -ne $hostNetwork.Subnet) {
+            throw 'The kiosk must have its own IPv4 address on the Default Switch subnet.'
+        }
     }
     $locationUid = '{c2f322ce-ca5c-497f-8c6d-6a6b88d34a3c}'
     $target = @(
@@ -42,7 +43,9 @@ if ($RegisterKiosk -or $KioskAddress) {
     )
 }
 
-if (!$PSCmdlet.ShouldProcess($homePath, 'Prepare portable Veyon Master and Configurator, configure key-file auth and export the public key')) { return }
+$operation = 'Prepare portable Veyon Master and Configurator, configure key-file auth and export the public key'
+if ($target.Count) { $operation += " and register kiosk $KioskAddress" }
+if (!$PSCmdlet.ShouldProcess($homePath, $operation)) { return }
 Assert-TdsFirewallAdministrator
 Initialize-TdsPrivateRoot $kioskPaths
 Assert-TdsNoReparsePoints $record

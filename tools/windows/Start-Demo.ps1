@@ -6,6 +6,7 @@ param(
     [Parameter(ParameterSetName = 'Start')][switch]$LoopbackOnly,
     [Parameter(ParameterSetName = 'Start')][switch]$NoOpen,
     [Parameter(ParameterSetName = 'Start')][string]$LanAddress,
+    [Parameter(ParameterSetName = 'Start')][ValidateSet('switch', 'lan', 'cable')][string]$KioskHostLink,
     [Parameter(ParameterSetName = 'Start')][string]$MemberOrigin = $env:TDS_MEMBER_ORIGIN,
     [Parameter(Mandatory, ParameterSetName = 'Configure')][switch]$ConfigureFirewall,
     [Parameter(Mandatory, ParameterSetName = 'Remove')][switch]$RemoveFirewall
@@ -15,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib/TdsDemo.psm1') -Force -DisableNameChecking
 $paths = Get-TdsPaths $DataRoot
 if ($paths.Standalone) {
-    if ($ConfigureFirewall -or $RemoveFirewall -or $LanAddress) { throw 'Standalone packages bind to loopback only.' }
+    if ($ConfigureFirewall -or $RemoveFirewall -or $LanAddress -or $KioskHostLink) { throw 'Standalone packages bind to loopback only.' }
     if (!$PSBoundParameters.ContainsKey('PortBase')) { throw 'Specify -PortBase for the standalone package.' }
     $LoopbackOnly = $true
 }
@@ -26,13 +27,24 @@ if ($RemoveFirewall) {
     return
 }
 $ports = Get-TdsPorts $PortBase $paths.Apps
-$network = @(Get-TdsNetwork -LoopbackOnly:$LoopbackOnly)
-$addresses = @('127.0.0.1') + @($network | Select-Object -ExpandProperty Address -Unique)
-$plan = @(Get-TdsFirewallPlan $paths $network $ports $PortBase)
-if ($LanAddress -and $LanAddress -notin @($network | Select-Object -ExpandProperty Address)) {
+$cable = if (!$LoopbackOnly) { Get-TdsCableState $paths }
+$network = @(Get-TdsNetwork -LoopbackOnly:$LoopbackOnly -Cable $cable)
+Write-TdsCableWarnings $cable $network $PortBase
+$plan = @(Get-TdsFirewallPlan $paths $network $ports $PortBase $cable)
+if ($PortBase -ne 8110) { $network = @($network | Where-Object Kind -ne 'KioskCable') }
+$addresses = @(Get-TdsBindAddresses $network)
+$secureAddresses = @(Get-TdsBindAddresses $network -Cable)
+if ($LanAddress -and ($LanAddress -eq '127.0.0.1' -or $LanAddress -notin $addresses)) {
     throw '-LanAddress must match an eligible Wi-Fi or Hyper-V Default Switch IPv4 address.'
 }
 $hasCheckCollect = 'check-collect' -in $paths.Apps
+$hasServiceDesk = 'service-desk' -in $paths.Apps
+$kioskAddress = ''
+$hostName = ''
+if (!$ConfigureFirewall -and $hasServiceDesk) {
+    $hostName = if (!$LoopbackOnly) { Get-TdsHostName }
+    $kioskAddress = Get-TdsKioskAddress $network $KioskHostLink $LanAddress $hostName
+}
 if (!$ConfigureFirewall -and $hasCheckCollect) {
     $memberEnvironment = Get-TdsMemberEnvironment $network $ports['check-collect'] $LanAddress $MemberOrigin
 }
@@ -40,7 +52,8 @@ if (!$ConfigureFirewall -and $hasCheckCollect) {
 if ($WhatIfPreference) {
     Write-Host "Data root: $($paths.Home)"
     Write-Host "CA file: $($paths.CA)"
-    Write-Host "Bind addresses: $($addresses -join ', ')"
+    Write-Host "Standard bind addresses: $($addresses -join ', ')"
+    if ($hasServiceDesk) { Write-Host "Service Desk HTTPS and mock bind addresses: $($secureAddresses -join ', ')" }
     Write-Host "Firewall group: $(Get-TdsFirewallGroup $paths $PortBase)"
     foreach ($app in $paths.Apps) {
         Write-Host "$app HTTP $($ports[$app].Http), HTTPS $($ports[$app].Https)"
@@ -50,7 +63,7 @@ if ($WhatIfPreference) {
         Write-Host "Firewall: $($entry.InterfaceAlias) [$($entry.Profile)] $($entry.RemoteAddress) -> $($entry.LocalAddress) TCP $($entry.LocalPort -join ', ')"
     }
     if (!$ConfigureFirewall) {
-        $links = Get-TdsLauncherLinks $network $ports $LanAddress
+        $links = Get-TdsLauncherLinks $network $ports $LanAddress -KioskAddress $kioskAddress
         foreach ($label in $links.Keys) { Write-Host "$label  $($links[$label])" }
         if ($hasCheckCollect) { Write-Host "Member origin: $($memberEnvironment.TDS_MEMBER_ORIGIN)" }
     }
@@ -62,7 +75,7 @@ if (!(Test-Path -LiteralPath $paths.FrankenPhp -PathType Leaf)) {
     throw 'FrankenPHP is missing. Run Install-Runtime.ps1 first.'
 }
 if ($ConfigureFirewall) {
-    if (!$plan.Count) { throw 'No Wi-Fi or Hyper-V Default Switch IPv4 addresses were detected.' }
+    if (!$plan.Count) { throw 'No eligible Wi-Fi, Hyper-V Default Switch or kiosk cable IPv4 addresses were detected.' }
     if ($PSCmdlet.ShouldProcess('Windows Firewall', 'Apply scoped demo inbound rules')) {
         Set-TdsFirewallRules $paths $plan $PortBase
         Write-Host 'Applied the scoped demo firewall rules. Start the demo from your normal PowerShell window.'
@@ -119,9 +132,9 @@ try {
         $ccEnvironment += $memberEnvironment
         $ccEnvironment.APP_URL = "https://127.0.0.1:$($ports['check-collect'].Https)"
         $slug = Get-TdsDemoMemberSlug $paths $ccEnvironment
-        Get-TdsLauncherLinks $network $ports $LanAddress $ccEnvironment.TDS_MEMBER_ORIGIN $slug
+        Get-TdsLauncherLinks $network $ports $LanAddress $ccEnvironment.TDS_MEMBER_ORIGIN $slug $kioskAddress
     } else {
-        Get-TdsLauncherLinks $network $ports $LanAddress
+        Get-TdsLauncherLinks $network $ports $LanAddress -KioskAddress $kioskAddress
     }
 
     Assert-TdsNoReparsePoints $paths.Logs
@@ -130,16 +143,21 @@ try {
     try {
         foreach ($app in $paths.Apps) {
             $appPorts = $ports[$app]
-            $config = New-TdsCaddyfile $paths $app $appPorts $addresses
             if ($app -eq 'check-collect') {
+                $config = New-TdsCaddyfile $paths $app $appPorts $addresses
                 $environment = $ccEnvironment
                 $environment.PHP_INI_SCAN_DIR = Join-Path (Get-TdsAppPath $paths $app) 'config'
             } else {
+                $certificate = if ($hostName) {
+                    New-TdsServiceDeskCertificate $paths $secureAddresses $hostName -IncludeCable:([bool]$cable)
+                }
+                $config = New-TdsCaddyfile $paths $app $appPorts $addresses $secureAddresses $hostName $certificate
                 $environment = Get-TdsAppEnvironment $paths (Join-Path $paths.Data $app)
                 $environment.APP_URL = "https://127.0.0.1:$($appPorts.Https)"
-                $kioskAddress = ([uri]$links['访客屏 · Visitor kiosk']).Host
+                $httpsHosts = $secureAddresses
+                if ($hostName) { $httpsHosts += $hostName }
                 $environment.TDS_MOCK_FORM_ORIGIN = "https://${kioskAddress}:$($appPorts.Mock)"
-                $environment.TDS_KIOSK_ORIGINS = (Get-TdsOrigins $addresses 'https' $appPorts.Https) -join ','
+                $environment.TDS_KIOSK_ORIGINS = (Get-TdsOrigins $httpsHosts 'https' $appPorts.Https) -join ','
                 $environment.TDS_KIOSK_FRAME_ORIGINS = (@($environment.TDS_MOCK_FORM_ORIGIN) +
                     @($env:TDS_KIOSK_FRAME_ORIGINS -split ',' | Where-Object { $_ })) -join ','
             }
@@ -155,6 +173,13 @@ try {
             # The apps share local TLS storage. Let the first site finish
             # certificate issuance before the second tries to lock the same file.
             Wait-TdsHealth $paths $server.App "https://127.0.0.1:$($ports[$server.App].Https)"
+            if ($server.App -eq 'service-desk' -and $hostName) {
+                $httpsPort = $ports['service-desk'].Https
+                Wait-TdsHealth $paths $server.App "https://${hostName}:$httpsPort" "${hostName}:${httpsPort}:127.0.0.1"
+                foreach ($entry in ($network | Where-Object Kind -eq 'KioskCable')) {
+                    Wait-TdsHealth $paths $server.App "https://$($entry.Address):$httpsPort"
+                }
+            }
         }
         $launcher = Write-TdsLauncher $paths $links $network $ports
     } catch {

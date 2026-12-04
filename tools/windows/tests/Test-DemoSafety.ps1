@@ -252,6 +252,180 @@ try {
 
     & $module {
         param($p)
+        $cableId = [guid]::NewGuid()
+        $wifiId = [guid]::NewGuid()
+        $otherId = [guid]::NewGuid()
+        $script:net = @{
+            Cable = [pscustomobject]@{ Name = 'Kiosk Ethernet'; ifIndex = 41; InterfaceType = 6; NdisPhysicalMedium = 14; InterfaceGuid = $cableId; Status = 'Up' }
+            WiFi = [pscustomobject]@{ Name = 'Test Wi-Fi'; ifIndex = 42; InterfaceType = 71; NdisPhysicalMedium = 9; InterfaceGuid = $wifiId; Status = 'Up' }
+            Other = [pscustomobject]@{ Name = 'Unrelated Ethernet'; ifIndex = 43; InterfaceType = 6; NdisPhysicalMedium = 14; InterfaceGuid = $otherId; Status = 'Up' }
+            Switch = [pscustomobject]@{ Name = 'vEthernet (Default Switch)'; ifIndex = 44; InterfaceType = 6; NdisPhysicalMedium = 0; InterfaceGuid = [guid]::NewGuid(); Status = 'Up' }
+            IPs = @(
+                [pscustomobject]@{ InterfaceIndex = 42; IPAddress = '192.0.2.5'; PrefixLength = 24; PrefixOrigin = 'Dhcp'; AddressFamily = 'IPv4'; AddressState = 'Preferred'; SkipAsSource = $false }
+                [pscustomobject]@{ InterfaceIndex = 44; IPAddress = '203.0.113.1'; PrefixLength = 24; PrefixOrigin = 'Manual'; AddressFamily = 'IPv4'; AddressState = 'Preferred'; SkipAsSource = $false }
+            )
+            Dhcp = 'Enabled'; NetworkWrites = 0; IcsReads = 0; IcsWrites = 0; FailPrivate = $false
+        }
+        function script:Get-NetAdapter { $net.Cable; $net.WiFi; $net.Other; $net.Switch }
+        function script:Get-NetIPAddress($InterfaceIndex, $AddressFamily, $PolicyStore) {
+            $net.IPs | Where-Object { !$InterfaceIndex -or $_.InterfaceIndex -eq $InterfaceIndex }
+        }
+        function script:Get-NetConnectionProfile {}
+        function script:Get-NetRoute {}
+        function script:Get-NetIPInterface($InterfaceIndex, $AddressFamily) {
+            if ($InterfaceIndex -ne $net.Cable.ifIndex) { throw 'Unexpected IPv4 interface lookup.' }
+            @{ Dhcp = $net.Dhcp }
+        }
+        function script:Set-NetIPInterface($InterfaceIndex, $AddressFamily, $Dhcp) {
+            if ($InterfaceIndex -ne $net.Cable.ifIndex -or $AddressFamily -ne 'IPv4') { throw 'Unexpected DHCP mutation.' }
+            $net.NetworkWrites++
+            $net.Dhcp = $Dhcp
+        }
+        function script:New-NetIPAddress($InterfaceIndex, $IPAddress, $PrefixLength) {
+            if ($InterfaceIndex -ne $net.Cable.ifIndex -or $IPAddress -ne '192.168.137.1' -or $PrefixLength -ne 24) {
+                throw 'Unexpected static IP mutation.'
+            }
+            $net.NetworkWrites++
+            $net.Dhcp = 'Disabled'
+            $net.IPs += [pscustomobject]@{
+                InterfaceIndex = $InterfaceIndex; IPAddress = $IPAddress; PrefixLength = $PrefixLength
+                AddressFamily = 'IPv4'; PrefixOrigin = 'Manual'; AddressState = 'Preferred'; SkipAsSource = $false
+            }
+        }
+        filter script:Remove-NetIPAddress {
+            param([switch]$Confirm)
+            if ($_.InterfaceIndex -ne $net.Cable.ifIndex -or !(Test-TdsCableAddress $_)) { throw 'Unexpected address removal.' }
+            $net.NetworkWrites++
+            $net.IPs = @($net.IPs | Where-Object InterfaceIndex -ne $net.Cable.ifIndex)
+        }
+        $script:connections = foreach ($adapter in $net.Cable, $net.WiFi, $net.Other) {
+            $connection = [pscustomobject]@{ Id = $adapter.InterfaceGuid; Role = $null }
+            $connection | Add-Member NoteProperty Configuration $connection
+            $connection | Add-Member ScriptMethod EnableSharing {
+                param($role)
+                $net.IcsWrites++
+                if ($role -eq 1) {
+                    if ($net.FailPrivate) { throw 'Mock ICS private failure.' }
+                    New-NetIPAddress $net.Cable.ifIndex '192.168.137.1' 24
+                }
+                $this.Role = $role
+            }
+            $connection | Add-Member ScriptMethod DisableSharing { $net.IcsWrites++; $this.Role = $null }
+            $connection
+        }
+        function script:Get-TdsIcsConnections { $net.IcsReads++; $connections }
+
+        Invoke-TdsCableSetup $p $net.Cable.Name $net.WiFi.Name -WhatIf
+        Invoke-TdsCableSetup $p $net.Cable.Name -Remove -WhatIf
+        Assert-True (!$net.IcsReads -and !$net.IcsWrites -and !$net.NetworkWrites -and !(Get-TdsCableState $p)) 'ICS and Remove WhatIf skip COM and all writes'
+        Assert-Denied { Invoke-TdsCableSetup $p $net.WiFi.Name -WhatIf } 'dedicated Ethernet' 'Wi-Fi cannot be the designated cable'
+        Assert-Denied { Invoke-TdsCableSetup $p $net.Switch.Name -WhatIf } 'dedicated Ethernet' 'Default Switch cannot be the designated cable'
+        Assert-Denied { Invoke-TdsCableSetup $p 'Unrelated*' -WhatIf } 'exact alias' 'wildcard cable selector is denied'
+        Assert-Denied { Invoke-TdsCableSetup $p $net.Cable.Name $net.Cable.Name -WhatIf } 'different, connected' 'cable cannot also be the upstream'
+        Assert-Denied { Invoke-TdsCableSetup $p $net.Cable.Name $net.WiFi.Name -Remove -WhatIf } 'Omit -ShareInternetFrom' 'Remove rejects a supplied upstream'
+        $net.IPs[0].IPAddress = '192.168.136.5'
+        $net.IPs[0].PrefixLength = 23
+        Assert-Denied { Invoke-TdsCableSetup $p $net.Cable.Name } 'subnet overlaps' 'a supernet on another adapter blocks cable setup'
+        $net.IPs[0].IPAddress = '192.0.2.5'
+        $net.IPs[0].PrefixLength = 24
+        Assert-True (!(Get-TdsNetwork | Where-Object Kind -eq 'KioskCable')) 'Ethernet is never auto-designated'
+
+        Invoke-TdsCableSetup $p $net.Cable.Name
+        $state = Get-TdsCableState $p
+        Assert-True ($state.adapter -ceq $net.Cable.Name -and $state.dhcp -ceq 'Enabled' -and $state.phase -ceq 'ready') 'static cable and prior DHCP are recorded privately'
+        $network = @(Get-TdsNetwork -Cable $state)
+        $entry = $network | Where-Object Kind -eq 'KioskCable'
+        Assert-True ($entry.Interface -ceq $net.Cable.Name -and $entry.Address -eq '192.168.137.1' -and $entry.PrefixLength -eq 24) 'only the designated adapter supplies the required cable address'
+        Assert-True (!(Get-TdsNetwork -Cable $state -LoopbackOnly)) 'loopback-only mode omits every network adapter'
+        $id = $net.Cable.InterfaceGuid
+        $net.Cable.InterfaceGuid = [guid]::NewGuid()
+        Assert-True (!(Get-TdsNetwork -Cable $state | Where-Object Kind -eq 'KioskCable')) 'a recycled interface alias is not a cable match'
+        Assert-Denied { Invoke-TdsCableSetup $p $net.Cable.Name -Remove } 'different adapter' 'Remove refuses a recycled interface alias'
+        $net.Cable.InterfaceGuid = $id
+        $net.IPs[-1].PrefixLength = 25
+        Assert-True (!(Get-TdsNetwork -Cable $state | Where-Object Kind -eq 'KioskCable')) 'a wrong prefix is excluded from cable listeners'
+        Assert-Denied { Invoke-TdsCableSetup $p $net.Cable.Name -Remove } 'different static IPv4' 'Remove preserves a different manual prefix'
+        $net.IPs[-1].PrefixLength = 24
+        $net.IPs[0].IPAddress = '192.168.137.5'
+        Assert-True (!(Get-TdsNetwork -Cable $state | Where-Object Kind -eq 'KioskCable')) 'a later subnet conflict disables cable binding'
+        $net.IPs[0].IPAddress = '192.0.2.5'
+        $ports = Get-TdsPorts 8110
+        $rules = @(Get-TdsFirewallPlan $p $network $ports 8110 $state)
+        $rule = $rules | Where-Object Name -like '*-KioskCable'
+        Assert-True ($rule.InterfaceAlias -ceq $state.adapter -and $rule.LocalAddress -eq '192.168.137.1' -and
+            $rule.RemoteAddress -eq '192.168.137.2/32' -and $rule.Protocol -eq 'TCP' -and
+            $rule.Profile -eq 'Private,Public' -and ($rule.LocalPort -join ',') -eq '8111,8112' -and
+            $rule.Program -eq $p.FrankenPhp) 'D-023 permits only the exact cable peer, interface, application and two TCP ports'
+        Assert-True (!(Get-TdsFirewallPlan $p $network (Get-TdsPorts 8330) 8330 $state | Where-Object Name -like '*-KioskCable')) 'alternate port bases never open a cable rule'
+        Assert-Denied { Get-TdsFirewallPlan $p @($entry) $ports 8110 } 'Unexpected kiosk cable' 'cable firewall rule requires a designation'
+        foreach ($mutation in @{ Interface = 'other'; Profile = 'Domain'; Address = '192.168.137.2'; PrefixLength = 23; AdapterId = $otherId }.GetEnumerator()) {
+            $original = $entry.($mutation.Key)
+            $entry.($mutation.Key) = $mutation.Value
+            Assert-Denied { Get-TdsFirewallPlan $p @($entry) $ports 8110 $state } 'Unexpected kiosk cable' "cable firewall denies unrelated $($mutation.Key)"
+            $entry.($mutation.Key) = $original
+        }
+        Set-TdsFirewallRules $p $rules 8110
+        Assert-True (Test-TdsFirewallRule $rule) 'cable firewall reconciliation accepts the single-peer rule'
+        $fixture.Rules[$rule.Name].RemoteAddress = '192.168.137.0/24'
+        Assert-True (!(Test-TdsFirewallRule $rule)) 'cable firewall reconciliation rejects a subnet-wide peer filter'
+
+        $name = 'test-host.local'
+        $normal = @(Get-TdsBindAddresses $network)
+        $secure = @(Get-TdsBindAddresses $network -Cable)
+        $member = Get-TdsMemberEnvironment $network $ports['check-collect']
+        Assert-True ('192.168.137.1' -notin $normal -and '192.168.137.1' -in $secure -and
+            $member.TDS_MEMBER_ORIGINS -notmatch '192\.168\.137\.1') 'cable joins only secure Service Desk binds and stays out of member topology'
+        Assert-Denied { Get-TdsMemberEnvironment $network $ports['check-collect'] '' 'https://192.168.137.1:8121' } 'enabled Check Collect listener' 'member origin cannot point to the cable'
+        Assert-True ((Get-TdsKioskAddress $network cable '' $name) -eq '192.168.137.1' -and
+            (Get-TdsKioskAddress $network lan '' $name) -ceq $name -and
+            (Get-TdsKioskAddress $network switch '' $name) -eq '203.0.113.1') 'kiosk selects the cable, name-based LAN or Default Switch origin independently'
+        Assert-Denied { Get-TdsKioskAddress @() lan '' $name } 'eligible Wi-Fi' 'LAN link requires an eligible LAN listener'
+        Assert-Denied { Get-TdsKioskAddress @() cable '' $name } 'listener is unavailable' 'cable link requires its active listener'
+        Invoke-TdsCableSetup $p $net.Other.Name -Remove -WhatIf
+        Assert-True ($net.NetworkWrites -eq 1) 'static setup writes once and Remove WhatIf leaves it intact'
+        Invoke-TdsCableSetup $p $net.Cable.Name
+        Assert-True ($net.NetworkWrites -eq 1) 'same static setup is idempotent'
+        Invoke-TdsCableSetup $p $net.Cable.Name -Remove
+        Assert-True (!(Get-TdsCableState $p) -and $net.Dhcp -eq 'Enabled' -and $net.IPs.Count -eq 2 -and
+            !$fixture.Rules.ContainsKey($rule.Name) -and $fixture.Rules.ContainsKey($rules[1].Name)) 'static Remove restores DHCP, removes only its address and cable rule, and clears its record'
+
+        $connections[2].Role = 0
+        Assert-Denied { Invoke-TdsCableSetup $p $net.Cable.Name $net.WiFi.Name } 'already configured' 'ICS setup refuses to replace unrelated sharing'
+        Assert-True (!$net.IcsWrites -and !(Get-TdsCableState $p)) 'ICS conflict does not change Windows sharing or persist ownership'
+        $connections[2].Role = $null
+        $net.FailPrivate = $true
+        Assert-Denied { Invoke-TdsCableSetup $p $net.Cable.Name $net.WiFi.Name } 'Mock ICS private failure' 'ICS reports a failed private-side enable'
+        Assert-True ($null -eq $connections[1].Role -and !(Get-TdsCableState $p)) 'ICS rollback disables the partially enabled upstream'
+        $net.FailPrivate = $false
+        Invoke-TdsCableSetup $p $net.Cable.Name $net.WiFi.Name
+        $state = Get-TdsCableState $p
+        Assert-True ($state.upstream_id -eq $net.WiFi.InterfaceGuid.ToString() -and
+            $connections[0].Role -eq 1 -and $connections[1].Role -eq 0 -and $null -eq $connections[2].Role) 'ICS enables only the requested private and upstream roles'
+        $connections[1].Role = $null
+        $warnings = @(Write-TdsCableWarnings $state @() 8330 3>&1) -join ' '
+        Assert-True ($warnings -match 'missing the active' -and $warnings -match '8111 and 8112' -and
+            $warnings -match 'pair is not sharing') 'cable health warns for missing IP, alternate ports and missing sharing'
+        $connections[1].Role = 0
+        $connections[2].Role = 1
+        Assert-Denied { Invoke-TdsCableSetup $p $net.Cable.Name -Remove } 'changed outside' 'Remove preserves unrelated ICS configuration'
+        Assert-True ($connections[0].Role -eq 1 -and $connections[1].Role -eq 0 -and $connections[2].Role -eq 1) 'ambiguous ICS teardown makes no sharing changes'
+        $connections[2].Role = $null
+        Invoke-TdsCableSetup $p $net.Cable.Name -Remove
+        Assert-True (!(Get-TdsCableState $p) -and $net.Dhcp -eq 'Enabled' -and $net.IPs.Count -eq 2 -and
+            $null -eq $connections[0].Role -and $null -eq $connections[1].Role) 'ICS Remove disables only its pair and restores static network state'
+    } $paths
+
+    foreach ($address in '192.168.137.2', 'tds-kiosk.local', 'k.local') {
+        Assert-True ((ConvertTo-TdsVeyonAddress $address) -ceq $address) "Veyon accepts $address"
+        & "$scripts/Install-VeyonMaster.ps1" -DataRoot $root -RegisterKiosk -KioskAddress $address -WhatIf
+    }
+    foreach ($invalid in '192.168.137.02', '192.168.137', '192.168.137.256', '::1', 'TDS-Kiosk.local',
+        'tds.local.', '-tds.local', 'tds_kiosk.local', 'a.b.local', 'tds.local:11100', 'https://tds.local') {
+        Assert-Denied { & "$scripts/Install-VeyonMaster.ps1" -DataRoot $root -RegisterKiosk -KioskAddress $invalid -WhatIf } 'canonical IPv4' "Veyon rejects $invalid"
+    }
+
+    & $module {
+        param($p)
         function Invoke-TdsNative($File, $Arguments, $Environment, $WorkingDirectory) {
             if (($Arguments -join ' ') -cne 'artisan tds:demo-member-slug --no-ansi' -or
                 $WorkingDirectory -cne (Get-TdsAppPath $p 'check-collect') -or
@@ -302,6 +476,35 @@ try {
             Assert-Denied { Set-TdsCATrust $p } 'signature does not verify' 'same-name CA signed by another key rejected'
             $ca = $request.CreateSelfSigned($now.AddDays(-1), $now.AddDays(1))
             Write-TdsAtomicText $p.CA $ca.ExportCertificatePem()
+            $caKey = Join-Path (Split-Path -Parent $p.CA) 'root.key'
+            Write-TdsAtomicText $caKey $key.ExportECPrivateKeyPem()
+            $name = 'test-host.local'
+            $local = @('127.0.0.1', '192.0.2.5')
+            $secure = $local + '192.168.137.1'
+            $pem = New-TdsServiceDeskCertificate $p $secure $name -IncludeCable
+            $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPemFile($pem.Certificate, $pem.Key)
+            $chain = [Security.Cryptography.X509Certificates.X509Chain]::new()
+            try {
+                $chain.ChainPolicy.TrustMode = 'CustomRootTrust'
+                $chain.ChainPolicy.RevocationMode = 'NoCheck'
+                $null = $chain.ChainPolicy.CustomTrustStore.Add($ca)
+                Assert-True ($certificate.HasPrivateKey -and $chain.Build($certificate)) 'the loaded server key and certificate chain to the existing Caddy CA'
+                $sans = [Security.Cryptography.X509Certificates.X509SubjectAlternativeNameExtension]::new(
+                    $certificate.Extensions['2.5.29.17'].RawData, $false)
+                Assert-True (($sans.EnumerateDnsNames() -join ',') -ceq $name -and
+                    ($sans.EnumerateIPAddresses() -join ',') -eq '127.0.0.1,192.0.2.5,192.168.137.1') 'the same served certificate covers the exact lowercase LAN name and all bound IPs'
+                Assert-True (!$certificate.MatchesHostname('other-host.local') -and !$certificate.MatchesHostname('192.168.137.2')) 'the certificate rejects unrelated DNS names and the cable peer IP'
+                $config = New-TdsCaddyfile $p 'service-desk' (Get-TdsPorts 8110)['service-desk'] $local $secure $name $pem
+                Assert-Denied { New-TdsCaddyfile $p 'service-desk' (Get-TdsPorts 8110)['service-desk'] $local $secure $name } 'requires an explicit certificate' 'a LAN name cannot fall back to Caddy single-name issuance'
+                $rendered = Get-Content -LiteralPath $config -Raw
+                Assert-True ([regex]::Matches($rendered, 'bind 127\.0\.0\.1 192\.0\.2\.5 192\.168\.137\.1').Count -eq 2 -and
+                    $rendered -match 'http://127\.0\.0\.1:8110, http://192\.0\.2\.5:8110 \{\s+bind 127\.0\.0\.1 192\.0\.2\.5\s+redir') 'only the two HTTPS site blocks bind to the cable'
+                Assert-True ($rendered -match 'auto_https off' -and $rendered -match 'default_sni 127\.0\.0\.1' -and
+                    [regex]::Matches($rendered, 'tls "[^"]+/service-desk\.crt" "[^"]+/service-desk\.key"').Count -eq 2 -and
+                    $rendered -notmatch 'tls internal') 'Caddy serves the same multi-SAN certificate on both HTTPS listeners including empty SNI'
+                Assert-True ($rendered -match 'https://test-host\.local:8112' -and
+                    $rendered -match 'frame-ancestors https://127\.0\.0\.1:8111 https://192\.0\.2\.5:8111 https://192\.168\.137\.1:8111 https://test-host\.local:8111"') 'mock site uses only exact Service Desk ancestor origins including cable and LAN'
+            } finally { $chain.Dispose(); $certificate.Dispose() }
             $ca.Dispose()
             Set-TdsCATrust $p
             Assert-True ($store.Added -eq 1 -and (Test-Path -LiteralPath (Join-Path $p.Home 'trusted-ca.json'))) 'validated certificate object imported and thumbprint recorded'
