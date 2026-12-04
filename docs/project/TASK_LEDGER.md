@@ -116,3 +116,11 @@ The operations branch integrates both changes and carries the exact release CI r
 | 9.1 review | `codex_ws1` / `gpt-6.2-sol` | `delegate-task:251d3da2-2cc5-42a0-9fd1-8161993a787f` | Read-only review. One finding about the new-tab policy's documented scope and two small teardown/test gaps. Root fixed all three. 18 preparation checks and 58 Windows demo safety checks passed. |
 | 9.2 | Windows managed Hyper-V guest | `delegate-task:89aa7f40-ad34-4f54-91b5-ac2fe67f9644` | Implemented CONTRACTS v1.4. The public ChMeetings form rendered with the demo notice in the guest and Veyon Remote view. Return, welcome and policy denial passed. Ended the session, revoked pairing and saved `validated-kiosk`. Windows passed 28 preparation and 58 safety checks. WSL passed 161 Service Desk Pest tests and both targeted Playwright tests. [Managed guest follow-up](../KIOSK_SETUP.md#public-chmeetings-form-follow-up-on-2026-12-03) |
 | 9.2 review | `codex_ws2` / `gpt-6.2-sol` | `delegate-task:2e9a1fe9-c4b7-4a51-8c94-a7b099bf49c1` | Read-only security review. Root fixed form identifiers to plain tokens, rejecting dot segments, percent-encoding and slashes. It also widened the label/note guard to scheme-less and nested-host references, with tests. The shared kiosk `frame-src` redirect case predates this change and is recorded in Known limitations. Seeding stays on `liveConfigured()`, because effective availability already requires the frame allowlist. |
+
+## M10 physical kiosk install
+
+Planned under D-022 and D-023 against [kiosk-install contract v1](contracts/kiosk-install.md), starting from `main@a404e15`. The orchestrator integrates on `integration/m10-physical-kiosk`. Root verifies in Hyper-V VMs. Real Wi-Fi hardware, the owner's laptop and the temple network stay unverified.
+
+| Task | Assignment | Delegate task identifier | State |
+| --- | --- | --- | --- |
+| 10.0 | Orchestrator, `codex_ws1` / `gpt-6.2-sol` (high) | `delegate-task:721804e5-b316-4e8e-923c-742b91c71e40` | Running. Workers on ws2–ws5, at most 3 at once and one test VM at a time. |
