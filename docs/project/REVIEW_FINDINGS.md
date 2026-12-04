@@ -223,3 +223,18 @@ Reviewer: `codex_ws5` / `gpt-6.2-sol`, task `delegate-task:e8fbb8c7-4442-401b-9d
 | M10R-R1 | Low (root) | The en dash in the GRUB install entry renders blank | Accepted. v1.1 §9.10 |
 | M10R-R2 | Low (root) | The watchdog timer writes three journal lines every 30 s | Accepted. v1.1 §9.5 |
 
+## M10 re-review of fixes
+
+Reviewer: `codex_ws5` / `gpt-6.2-sol`, task `delegate-task:625acdac-aa6f-4be6-b219-98c72e07f885`, at `c48b891`. Verdict: rework before the first physical install.
+- **Fixed:** M10R-04, -06, -07, -08, -09, -10, D1, D2, R1 and R2.
+- **Partially fixed:** M10R-01, -02, -03 and -05. Their remaining gaps are listed below.
+
+| ID | Sev | Finding (short) | Disposition |
+| --- | --- | --- | --- |
+| M10R2-01 | High | Disk identity is checked before curtin's write; the match can be path-only | Partly accepted. Match by serial or WWN and refuse disks without either (v1.2 §10.1). Root accepted the remaining seconds-long swap window as a documented limitation (D-025). |
+| M10R2-02 | High | The USB format handoff releases the target lock | Accepted as residual (v1.2 §10.2, D-025). The format targets the stick's own new partition by GUID, so it can't redirect to another disk. |
+| M10R2-03 | Medium | The GRUB hash in `user-data` can reach installer diagnostics | Accepted. Verified CIDATA payload file (v1.2 §10.3). |
+| M10R2-04 | Medium | Loose conntrack pickup can re-admit a revoked Veyon flow | Accepted. `nf_conntrack_tcp_loose=0` (v1.2 §10.4). |
+| M10R2-05 | Medium | GRUB can't type arbitrary UTF-8; no replace path for the test `grub.key` | Accepted. Printable ASCII 8–64, explicit replace and runbook (v1.2 §10.3). |
+| M10R2-06 | Medium | Runbook order and missing RAM baseline | Accepted. Verify maintenance, GRUB and the LAN fallback before hardening the firmware. IPv4 pin before pairing. 2 GiB tested baseline. |
+

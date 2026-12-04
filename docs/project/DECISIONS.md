@@ -166,3 +166,15 @@ Root approved [kiosk-install contract v1.1](contracts/kiosk-install.md#9-amendme
 - **Verified host address:** an mDNS answer opens Veyon only after the host proves its demo certificate over HTTPS.
 - **Defaults and cleanup:** the Hyper-V demo keeps its Default Switch default. The supporting packages are added on both platforms.
 
+## D-025 — Kiosk install contract v1.2 (2026-12-03, from re-review M10R2)
+
+Root approved [contract v1.2](contracts/kiosk-install.md#10-amendments-v12-d-025-from-re-review-m10r2):
+- **Disk match:** the storage match carries the serial or WWN.
+- **Boot menu hash:** it moves to a verified payload file, and boot-menu passwords are limited to what GRUB accepts.
+- **Veyon revocation:** conntrack loose pickup is disabled.
+- **Accepted residuals:** root accepted two timing windows as documented limitations instead of patching curtin's or Windows Storage's write paths:
+  - the gap between the installer's disk identity check and curtin's write;
+  - the USB builder's lock release on its own new partition before formatting.
+
+The supervised single-disk install and the GUID-targeted format bound both.
+

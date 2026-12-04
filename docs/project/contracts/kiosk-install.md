@@ -1,4 +1,4 @@
-# Physical kiosk install contract v1.1 (frozen 2026-12-03; amended by D-024)
+# Physical kiosk install contract v1.2 (frozen 2026-12-03; amended by D-024, D-025)
 
 This contract fixes the interfaces shared by the M10 slices: the USB stick, the guest settings, the network modes, the first-boot screens, the maintenance tools and the Windows host side. Requirements are KI-1 to KI-10 in [MASTER_REQUIREMENTS](../MASTER_REQUIREMENTS.md). Decisions are D-022 and D-023. Changing anything here needs root approval and a decision entry.
 
@@ -184,4 +184,21 @@ These override the earlier sections where they differ.
    - **Without `-KioskHostLink`:** the demo keeps the pre-M10 Default Switch precedence for the launcher and the mock-form origin, even when a cable is configured.
    - **Adapter checks:** cable setup and removal re-resolve the adapter by its recorded GUID and exact alias under the lifecycle lock, and revalidate it, immediately before each change.
 10. **Boot menu text (§1).** Menu entries use plain ASCII, for example "Install TDS kiosk - ERASES this computer's disk".
+
+## 10. Amendments v1.2 (D-025, from re-review M10R2)
+
+1. **Disk identity (§9.1).**
+   - **Storage match:** the storage configuration matches the target by its serial number or WWN in addition to its path. A candidate with neither is refused.
+   - **Accepted residual:** the identity is re-checked in the installer's resolver step, not inside curtin's own write path. A disk swapped in the seconds between them remains a documented limitation.
+2. **USB formatting (§9.2).**
+   - **Accepted:** the builder may release its lock on the newly created target partition immediately before `Format-Volume`, provided that:
+     - it formats that partition by volume GUID, without `-Force`;
+     - it holds the locks on every other volume on the disk;
+     - it holds the disk-level checks from §9.2 until `Clear-Disk` completes.
+   - **Why:** the residual risk is limited to the stick's own new partition.
+3. **Boot menu hash (§9.3).**
+   - **Placement:** the GRUB PBKDF2 hash travels as a manifest-verified CIDATA payload file, never inside `user-data`.
+   - **Password rules:** the builder accepts only printable ASCII boot-menu passwords of 8–64 characters.
+   - **Replacing the key:** the builder offers an explicit replace option for `grub.key`.
+4. **Veyon revocation (§9.4).** The kiosk disables conntrack loose TCP pickup (`net.netfilter.nf_conntrack_tcp_loose=0`), so a revoked established Veyon flow cannot be re-admitted after its conntrack entry is deleted.
 
