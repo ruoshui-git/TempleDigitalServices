@@ -328,7 +328,7 @@ Every file (image, signature, report, export) is authorized **through its parent
 
 - The Hyper-V reference guest uses Gen2 Secure Boot, 2 vCPU, 2 GiB RAM and Xubuntu 24.04. The same guest renderer supports the physical installer.
 - `provision.sh` installs Chromium kiosk policy, the demo CA and a locked Xfce/Xorg session with LightDM autologin. Chromium can load the configured HTTPS destinations and one local connecting page.
-- UFW denies incoming traffic. The `lan` profile allows local-subnet mDNS replies. Hostwatch proves the discovered Service Desk endpoint over trusted HTTPS before updating the managed host mapping.
+- UFW denies incoming traffic. The `lan` profile allows local-subnet mDNS replies. Hostwatch proves the discovered Service Desk endpoint over trusted HTTPS before updating the managed host mapping. Provisioning disables the distribution and snap printing services to close their TCP listener.
 - The guest checks the Service Desk `/up` endpoint and shows the bilingual connecting screen during a sustained outage. It returns to Service Desk automatically within 30 seconds of recovery. See [kiosk-install §11](contracts/kiosk-install.md#11-amendments-v13-d-026-veyon-retired).
 - Hyper-V checkpoints preserve the offline base and validated guest. See [VM acceptance](../KIOSK_SETUP.md#pairing-and-acceptance) and [physical setup](../KIOSK_PHYSICAL_SETUP.md).
 

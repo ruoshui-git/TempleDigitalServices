@@ -153,6 +153,31 @@ Physical Wi-Fi scan and connection, laptop UEFI and lid behavior, the temple net
 - Pressing `e` on the installed normal GRUB entry prompted for and accepted the replacement private test boot-menu password. The authentication script and generated GRUB configuration were root-only after provisioning. A scan of 23 installed installer files, including two cloud-init logs, found no raw, Base64 or hexadecimal GRUB hash patterns.
 - The staged maintenance hash did not match the saved test password. An authorized one-boot GRUB console applied the matching existing private maintenance fixture to the rehearsal VM. The `tds-maint` login and `sudo tds-kiosk status` then passed. Status exited zero, verified mDNS, HTTPS and Veyon, and reported conntrack TCP loose pickup off. The v1.2 switch path was checked through its rendered seed and guest tests. Physical Wi-Fi, laptop keyboard and firmware behavior, direct cable and an in-place GRUB rotation were outside this rerun.
 
+## M11 kiosk recovery and iframe-only external forms
+
+D-026 retired Veyon and full-page external forms. The earlier exercises remain above as historical evidence. The M11 application suites use fictional forms and never submit the live ChMeetings form.
+
+| Gate | Result |
+| --- | --- |
+| WSL Service Desk | Build, Mago format and lint, Larastan, frontend format and lint, and Vue type checks passed. Pest passed 180 tests with 2,012 assertions. |
+| WSL Check Collect | The same quality gate passed. Pest passed 172 tests with 6,139 assertions. |
+| Playwright | The integrated WSL suite passed all 23 tests on loopback. A focused Check Collect run also passed 14 tests. |
+| WSL contracts | 31 allowed and 81 denied SQL probes passed with 34 trigger witnesses. Lease fencing, canonical JSON and the contract TypeScript check passed. |
+| Windows preparation with WSL schema checks | 43 preparation assertions and 52 USB assertions passed. Both rendered seeds passed cloud-init schema validation. WSL passed 43 guest tests and 27 installer tests, including Subiquity schema validation. |
+| Windows standalone tests | 148 demo safety and 50 USB assertions passed. |
+| Package audits | All three npm audits and both Composer audits reported zero vulnerabilities. |
+| Source and publication checks | Bash syntax and ShellCheck passed for four guest scripts. Five Windows scripts and modules parsed. The diff passed whitespace and publication scans. |
+
+The M10 baseline was 42 preparation, 52 schema-enabled USB, 37 guest, 26 installer, 162 demo safety and 50 standalone USB checks. The 14 retired demo assertions covered registration and key inputs. The seed suites replaced legacy payload and conntrack assertions with omission checks and now verify the recovery module is included in both media paths. Guest and installer counts include startup and outage recovery, legacy cleanup and payload denials.
+
+The kiosk account checks the exact Service Desk health endpoint against the demo CA with a three-second timeout and a three-second interval after each check. Two failures switch Chromium to the local connecting page. Two successes return it to Service Desk.
+
+- A Gen2 hardware-profile VM booted from the Windows-built VHDX at `62a0fcf` with Secure Boot and its network adapter disconnected. It reached both first-boot menus offline. Wired LAN on the Default Switch then completed desktop and Chromium provisioning and paired against the existing demo over trusted `.local` HTTPS. Host memory prevented the 2 GiB static start. The isolated guest used dynamic memory, and a provisioning retry used temporary guest swap after an out-of-memory failure.
+- The VM exposed a TCP listener from the Chromium bundle’s CUPS snap. The follow-up at `9cb1598` disables snap and system printing services and was applied to the installed guest. After cold boot, `sudo tds-kiosk status` reported all checks OK and exited zero, `ss -ltn` showed only loopback DNS, and UFW showed deny-incoming with one local-subnet UDP mDNS allowance. Both printing snap services remained disabled.
+- Chromium retained the same process during the healthy interval. With a persisted pairing cookie, disconnecting the adapter showed the bilingual connecting screen by the 15.1-second capture. The paired welcome screen returned by the 19-second capture after reconnecting, without input. An earlier run immediately after pairing returned to the pairing screen at 17.9 seconds. [Pairing limitation](KNOWN_LIMITATIONS.md#kiosk-and-device-verification)
+- After powering off, the guest booted from its installed disk with the adapter still disconnected and displayed the connecting page. Reconnecting brought back the paired welcome screen without input by the 23.2-second capture. The fixture pairing was revoked and the VM was shut down.
+- The managed browser allowed the connecting page and denied a test sibling file and the containing directory. Re-running provisioning on the isolated guest removed a synthetic retired package, masked service, key artifacts and TCP firewall rule. The test used a fixture package and did not run vendor installation scripts.
+
 ## Outstanding acceptance
 
 | Requirement | Owner or release check |

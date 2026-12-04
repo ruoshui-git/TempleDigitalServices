@@ -1,10 +1,14 @@
 # Project state
 
-> The historical records below predate M11. Veyon and top-level external forms were retired by D-026. See [M11 test results](../TEST_RESULTS.md#m11-kiosk-recovery-and-iframe-only-external-forms).
+> The M10 and earlier records are historical. Veyon and top-level external forms were retired by D-026.
 
-Updated 2026-12-03.
+Updated 2026-12-04.
 
-## Latest milestone: M10 physical kiosk install (closed 2026-12-03)
+## M11 kiosk recovery and iframe-only external forms
+
+M11 is integrated for root review under D-026. The hardware-profile Gen2 guest verified offline installation, trusted LAN pairing, the local connecting page, recovery within 30 seconds and no TCP listener outside loopback. Service Desk uses iframe-only external forms. [M11 test results](../TEST_RESULTS.md#m11-kiosk-recovery-and-iframe-only-external-forms)
+
+## M10 physical kiosk install (closed 2026-12-03)
 
 A Windows-built USB stick installs the locked-down Chromium and Veyon kiosk on a physical x64 UEFI PC (D-022 to D-025, KI-1 to KI-10, [kiosk-install contract v1.2](contracts/kiosk-install.md)). Owner steps are in [KIOSK_PHYSICAL_SETUP.md](../KIOSK_PHYSICAL_SETUP.md).
 - **Verified in Hyper-V Gen2 VMs:**

@@ -63,7 +63,7 @@ The [physical kiosk runbook](../KIOSK_PHYSICAL_SETUP.md) covers the owner’s ac
 | KI-8 | Hardware kernel, firmware and no suspend | The M10 hardware-profile VM booted the HWE kernel and the switch guest refused `systemctl suspend`. | Physical lid acceptance pending. |
 | KI-9 | Windows cable adapter and TLS name | The M10 demo served trusted HTTPS by name and cable address with a D-023 test-adapter rule. Windows tests cover the name form and mocked ICS. | Owner ICS pending. |
 | KI-10 | Kiosk restrictions and publication controls | Tests check signed media and isolate GRUB hashes from seed data. The guest uses a locked account, managed Chromium policy and deny-incoming UFW. | See the M10 and M11 gates. |
-| KI-11 | Bilingual connecting screen and automatic recovery | Disconnect the test kiosk network after pairing and at boot. Verify the connecting page appears and Service Desk returns within 30 seconds after reconnecting without visitor input. | See the [M11 results](../TEST_RESULTS.md#m11-kiosk-recovery-and-iframe-only-external-forms). |
+| KI-11 | Bilingual connecting screen and automatic recovery | The Gen2 guest showed the connecting page during an outage and after a cold boot with the network disconnected. The saved pairing returned by 19 seconds and 23.2 seconds after the two reconnections, respectively. | Verified on the M11 test VM. A cookie issued just before an outage may need re-pairing. [M11 results](../TEST_RESULTS.md#m11-kiosk-recovery-and-iframe-only-external-forms) |
 
 ## Check Collect
 
