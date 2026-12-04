@@ -465,6 +465,18 @@ function Test-TdsCableAdapter($Adapter) {
         [int]$Adapter.NdisPhysicalMedium -in 0, 14
 }
 
+function Get-TdsRecordedCableAdapter($State, [Nullable[uint32]]$ExpectedIndex) {
+    $id = [guid]$State.adapter_id
+    $matches = @(Get-NetAdapter | Where-Object { [guid]$_.InterfaceGuid -eq $id })
+    if ($matches.Count -ne 1 -or $matches[0].Name -cne $State.adapter -or !(Test-TdsCableAdapter $matches[0])) {
+        throw 'The recorded kiosk cable adapter no longer matches its GUID, exact alias and Ethernet type. Reconnect it and retry.'
+    }
+    if ($null -ne $ExpectedIndex -and $matches[0].ifIndex -ne $ExpectedIndex) {
+        throw 'The recorded kiosk cable adapter index changed during configuration. Retry the command.'
+    }
+    $matches[0]
+}
+
 function Get-TdsCableState($Paths) {
     $file = Join-Path $Paths.Home 'kiosk-cable.json'
     Assert-TdsNoReparsePoints $file
@@ -546,14 +558,15 @@ function Invoke-TdsCableSetup {
     if ($Remove -and $ShareInternetFrom) { throw 'Omit -ShareInternetFrom when removing the kiosk cable.' }
     $stateFile = Join-Path $Paths.Home 'kiosk-cable.json'
     $adapters = @(Get-NetAdapter)
-    $cable = @($adapters | Where-Object Name -eq $Adapter)
+    $cable = @($adapters | Where-Object Name -CEQ $Adapter)
     if ($cable.Count -ne 1 -or !(Test-TdsCableAdapter $cable[0])) {
         throw 'Choose the exact alias of a dedicated Ethernet adapter for the kiosk cable.'
     }
-    $cable = $cable[0]
+    $cableId = [guid]$cable[0].InterfaceGuid
+    if ($cableId -eq [guid]::Empty) { throw 'The kiosk cable adapter has no interface GUID.' }
     $upstreamId = if ($ShareInternetFrom) {
         $upstream = @($adapters | Where-Object Name -eq $ShareInternetFrom)
-        if ($upstream.Count -ne 1 -or $upstream[0].ifIndex -eq $cable.ifIndex -or $upstream[0].Status -ne 'Up') {
+        if ($upstream.Count -ne 1 -or [guid]$upstream[0].InterfaceGuid -eq $cableId -or $upstream[0].Status -ne 'Up') {
             throw 'Choose a different, connected upstream adapter to share internet.'
         }
         ([guid]$upstream[0].InterfaceGuid).ToString()
@@ -561,7 +574,7 @@ function Invoke-TdsCableSetup {
     $operation = if ($Remove) { 'Remove recorded kiosk cable configuration' }
         elseif ($ShareInternetFrom) { "Configure kiosk cable with Internet Connection Sharing from '$ShareInternetFrom'" }
         else { "Configure static $script:TdsCableAddress/24 kiosk cable" }
-    if (!$PSCmdlet.ShouldProcess($cable.Name, $operation)) { return }
+    if (!$PSCmdlet.ShouldProcess($Adapter, $operation)) { return }
 
     Assert-TdsFirewallAdministrator
     # ICS and the fixed subnet are machine-wide, while demo lifecycle locks are per root.
@@ -577,11 +590,11 @@ function Invoke-TdsCableSetup {
         try {
             Assert-TdsStopped $Paths
             $state = Get-TdsCableState $Paths
-            if ($state -and ($state.adapter -cne $cable.Name -or [guid]$state.adapter_id -ne [guid]$cable.InterfaceGuid)) {
+            if ($state -and ($state.adapter -cne $Adapter -or [guid]$state.adapter_id -ne $cableId)) {
                 throw 'The private cable record belongs to a different adapter. Reconnect it with its original alias before removing it.'
             }
             if ($Remove) {
-                if ($state) { Remove-TdsCableSetup $Paths $state $stateFile $cable }
+                if ($state) { Remove-TdsCableSetup $Paths $state $stateFile }
                 return
             }
 
@@ -592,6 +605,11 @@ function Invoke-TdsCableSetup {
                 Write-TdsCableWarnings $state @(Get-TdsNetwork -Cable $state) 8110
                 return
             }
+            $state = @{
+                root_id = $Paths.RootId; adapter = $Adapter; adapter_id = $cableId.ToString()
+                upstream_id = $upstreamId; phase = 'pending'
+            }
+            $cable = Get-TdsRecordedCableAdapter $state
             $ipv4 = @(Get-NetIPAddress -AddressFamily IPv4)
             $stored = @(Get-NetIPAddress -PolicyStore PersistentStore | Where-Object AddressFamily -eq 'IPv4')
             if (($ipv4 + $stored) | Where-Object {
@@ -605,11 +623,7 @@ function Invoke-TdsCableSetup {
                     $_.InterfaceIndex -eq $cable.ifIndex -and $_.NextHop -ne '0.0.0.0'
                 }) { throw 'The dedicated cable adapter already has an IPv4 gateway or route.' }
 
-            $state = @{
-                root_id = $Paths.RootId; adapter = $cable.Name; adapter_id = ([guid]$cable.InterfaceGuid).ToString()
-                upstream_id = $upstreamId; phase = 'pending'
-                dhcp = [string](Get-NetIPInterface -InterfaceIndex $cable.ifIndex -AddressFamily IPv4).Dhcp
-            }
+            $state.dhcp = [string](Get-NetIPInterface -InterfaceIndex $cable.ifIndex -AddressFamily IPv4).Dhcp
             if ($state.dhcp -cnotin 'Enabled', 'Disabled') { throw 'Could not read the cable adapter IPv4 DHCP setting.' }
             if ($upstreamId) {
                 $sharing = Get-TdsCableSharing $state
@@ -617,23 +631,33 @@ function Invoke-TdsCableSetup {
                     throw 'Internet Connection Sharing is already configured. Leave existing sharing in place.'
                 }
             }
+            $null = Get-TdsRecordedCableAdapter $state $cable.ifIndex
             Write-TdsAtomicText $stateFile ($state | ConvertTo-Json -Compress)
+            try {
+                $current = Get-TdsRecordedCableAdapter $state $cable.ifIndex
+            } catch {
+                # No network change was attempted, so there is nothing to roll back.
+                Remove-Item -LiteralPath $stateFile
+                throw
+            }
             try {
                 if ($upstreamId) {
                     $sharing.Upstream.Configuration.EnableSharing(0)
+                    $null = Get-TdsRecordedCableAdapter $state $cable.ifIndex
                     $sharing.Cable.Configuration.EnableSharing(1)
                     $sharing = Get-TdsCableSharing $state
                     if ($sharing.Unrelated.Count -or $sharing.Upstream.Role -ne 0 -or $sharing.Cable.Role -ne 1) {
                         throw 'Windows did not enable sharing on the requested adapter pair.'
                     }
                 } else {
-                    New-NetIPAddress -InterfaceIndex $cable.ifIndex -IPAddress $script:TdsCableAddress -PrefixLength 24 | Out-Null
+                    New-NetIPAddress -InterfaceIndex $current.ifIndex -IPAddress $script:TdsCableAddress -PrefixLength 24 | Out-Null
                 }
                 # New static addresses can remain Tentative while duplicate
                 # address detection runs. The next demo command needs a usable address.
                 $timer = [Diagnostics.Stopwatch]::StartNew()
                 do {
-                    $address = Get-NetIPAddress -InterfaceIndex $cable.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+                    $current = Get-TdsRecordedCableAdapter $state
+                    $address = Get-NetIPAddress -InterfaceIndex $current.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
                         Where-Object { Test-TdsCableAddress $_ } | Select-Object -First 1
                     if ($address -and $address.AddressState -in 'Preferred', 'Duplicate') { break }
                     Start-Sleep -Milliseconds 250
@@ -641,11 +665,12 @@ function Invoke-TdsCableSetup {
                 if (!$address -or $address.AddressState -ne 'Preferred' -or $address.SkipAsSource) {
                     throw "Windows did not assign $script:TdsCableAddress/24 to the designated adapter."
                 }
+                $null = Get-TdsRecordedCableAdapter $state $current.ifIndex
                 $state.phase = 'ready'
                 Write-TdsAtomicText $stateFile ($state | ConvertTo-Json -Compress)
             } catch {
                 $failure = $_
-                try { Remove-TdsCableSetup $Paths $state $stateFile $cable }
+                try { Remove-TdsCableSetup $Paths $state $stateFile }
                 catch { throw "Cable setup failed. The private record was retained. Resolve the adapter or sharing conflict and retry -Remove. $($_.Exception.Message)" }
                 throw $failure
             }
@@ -656,8 +681,8 @@ function Invoke-TdsCableSetup {
     }
 }
 
-function Remove-TdsCableSetup($Paths, $State, [string]$StateFile, $Adapter) {
-    $index = $Adapter.ifIndex
+function Remove-TdsCableSetup($Paths, $State, [string]$StateFile) {
+    $index = (Get-TdsRecordedCableAdapter $State).ifIndex
     $ipv4 = @(Get-NetIPAddress -AddressFamily IPv4)
     $stored = @(Get-NetIPAddress -PolicyStore PersistentStore | Where-Object AddressFamily -eq 'IPv4')
     if (($ipv4 + $stored) | Where-Object {
@@ -669,27 +694,42 @@ function Remove-TdsCableSetup($Paths, $State, [string]$StateFile, $Adapter) {
             throw 'Internet Connection Sharing has been changed outside the demo. Resolve it before removal.'
         }
     }
+    $null = Get-TdsRecordedCableAdapter $State $index
     $State.phase = 'removing'
     Write-TdsAtomicText $StateFile ($State | ConvertTo-Json -Compress)
     if ($State.upstream_id) {
-        if ($sharing.Cable.Role -eq 1) { $sharing.Cable.Configuration.DisableSharing() }
+        if ($sharing.Cable.Role -eq 1) {
+            $null = Get-TdsRecordedCableAdapter $State $index
+            $sharing.Cable.Configuration.DisableSharing()
+        }
         $sharing = Get-TdsCableSharing $State
         if ($sharing.Unrelated.Count) { throw 'Internet Connection Sharing changed during cable removal.' }
-        if ($sharing.Upstream.Role -eq 0) { $sharing.Upstream.Configuration.DisableSharing() }
+        if ($sharing.Upstream.Role -eq 0) {
+            $null = Get-TdsRecordedCableAdapter $State $index
+            $sharing.Upstream.Configuration.DisableSharing()
+        }
         $sharing = Get-TdsCableSharing $State
         if ($sharing.Unrelated.Count -or $null -ne $sharing.Upstream.Role -or $null -ne $sharing.Cable.Role) {
             throw 'Windows did not remove sharing from the recorded adapter pair.'
         }
     }
     foreach ($store in 'PersistentStore', 'ActiveStore') {
-        Get-NetIPAddress -InterfaceIndex $index -AddressFamily IPv4 -PolicyStore $store -ErrorAction SilentlyContinue |
-            Where-Object { Test-TdsCableAddress $_ } | Remove-NetIPAddress -Confirm:$false
+        $current = Get-TdsRecordedCableAdapter $State $index
+        $addresses = Get-NetIPAddress -InterfaceIndex $current.ifIndex -AddressFamily IPv4 -PolicyStore $store -ErrorAction SilentlyContinue |
+            Where-Object { Test-TdsCableAddress $_ }
+        foreach ($address in $addresses) {
+            $null = Get-TdsRecordedCableAdapter $State $address.InterfaceIndex
+            $address | Remove-NetIPAddress -Confirm:$false
+        }
     }
-    if ((Get-NetIPInterface -InterfaceIndex $index -AddressFamily IPv4).Dhcp -ne $State.dhcp) {
-        Set-NetIPInterface -InterfaceIndex $index -AddressFamily IPv4 -Dhcp $State.dhcp
+    $current = Get-TdsRecordedCableAdapter $State $index
+    if ((Get-NetIPInterface -InterfaceIndex $current.ifIndex -AddressFamily IPv4).Dhcp -ne $State.dhcp) {
+        $current = Get-TdsRecordedCableAdapter $State $index
+        Set-NetIPInterface -InterfaceIndex $current.ifIndex -AddressFamily IPv4 -Dhcp $State.dhcp
     }
     $group = Get-TdsFirewallGroup $Paths 8110
     $rules = @(Get-NetFirewallRule -Group $group -ErrorAction SilentlyContinue | Where-Object Name -eq "$group-KioskCable")
+    $null = Get-TdsRecordedCableAdapter $State $index
     $rules | Remove-NetFirewallRule
     Remove-Item -LiteralPath $StateFile
 }
@@ -758,10 +798,8 @@ function Get-TdsKioskAddress($Network, [string]$Link, [string]$LanAddress, [stri
         }
     }
     if ($LanAddress) { return $LanAddress }
-    foreach ($kind in 'KioskCable', 'DefaultSwitch') {
-        $entry = $Network | Where-Object Kind -eq $kind | Select-Object -First 1
-        if ($entry) { return $entry.Address }
-    }
+    $entry = $Network | Where-Object Kind -eq 'DefaultSwitch' | Select-Object -First 1
+    if ($entry) { return $entry.Address }
     '127.0.0.1'
 }
 
