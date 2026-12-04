@@ -245,4 +245,3 @@ Reviewer: `codex_ws3` / `gpt-6.2-sol`, task `delegate-task:6e1fbd94-1c36-41d4-9e
 | ID | Sev | Finding (short) | Disposition |
 | --- | --- | --- | --- |
 | M10R3-01 | Low | GRUB password rollback restores the script but not the generated menu | Fixed by root in the runbook: regenerate with `update-grub` and `chmod 0600`, then verify the previous password |
-
