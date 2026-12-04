@@ -35,6 +35,8 @@ const fingerprint = computed(() => props.ca_sha256?.match(/.{2}/g)?.join(' '));
                     :size="192"
                     :margin="4"
                     level="L"
+                    foreground="var(--tds-text)"
+                    background="var(--tds-surface)"
                     :title="t('devices.qrLabel')"
                     role="img"
                     :aria-label="t('devices.qrLabel')"
@@ -50,7 +52,7 @@ const fingerprint = computed(() => props.ca_sha256?.match(/.{2}/g)?.join(' '));
                     <dt class="font-semibold">
                         {{ t('devices.fingerprint') }}
                     </dt>
-                    <dd class="font-mono">{{ fingerprint }}</dd>
+                    <dd class="max-w-[47ch] font-mono">{{ fingerprint }}</dd>
                 </div>
                 <div>
                     <dt class="font-semibold">{{ t('devices.kioskLink') }}</dt>

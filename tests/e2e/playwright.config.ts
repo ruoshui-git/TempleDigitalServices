@@ -7,6 +7,9 @@ const touchSpecs = "**/service-desk-kiosk-touch.spec.ts";
 const offlineSpecs = "**/service-desk-kiosk-offline.spec.ts";
 const android = devices["Pixel 7"];
 const androidTablet = { width: 800, height: 1024 };
+const iPhone = { width: 360, height: 640 };
+const iPad = { width: 768, height: 1024 };
+const unconfigured = process.env.TDS_TEST_DEVICE_SETUP === "unconfigured";
 
 export default defineConfig({
   testDir: ".",
@@ -18,12 +21,12 @@ export default defineConfig({
     {
       name: "iphone-webkit",
       testMatch: touchSpecs,
-      use: { ...devices["iPhone 13"], browserName: "webkit", viewport: { width: 360, height: 640 } },
+      use: { ...devices["iPhone 13"], browserName: "webkit", viewport: iPhone, screen: iPhone },
     },
     {
       name: "ipad-webkit",
       testMatch: touchSpecs,
-      use: { ...devices["iPad (gen 7)"], browserName: "webkit" },
+      use: { ...devices["iPad (gen 7)"], browserName: "webkit", viewport: iPad, screen: iPad },
     },
     {
       name: "android-tablet-chromium",
@@ -52,8 +55,8 @@ export default defineConfig({
         url: `${checkCollect}/up`,
         ignoreHTTPSErrors: true,
         env: {
-          TDS_DEVICE_SETUP_URL: "http://setup.example.test/device-setup/",
-          TDS_SITE_CA_SHA256: "ab".repeat(32),
+          TDS_DEVICE_SETUP_URL: unconfigured ? "" : "http://setup.example.test/device-setup/",
+          TDS_SITE_CA_SHA256: unconfigured ? "" : "ab".repeat(32),
         },
         // The launcher seeds and health-checks both apps in sequence.
         timeout: 250_000,

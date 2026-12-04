@@ -19,12 +19,19 @@ test("installs an isolated offline fallback and recovers after the host returns"
   expect(manifest.headers()["content-type"]).toMatch(/^application\/manifest\+json\b/);
   expect(manifest.headers()["set-cookie"]).toBeUndefined();
   const metadata = await manifest.json();
-  expect(metadata).toMatchObject({ start_url: "/kiosk", scope: "/kiosk", display: "standalone" });
+  expect(metadata).toMatchObject({ name: "服务台", lang: "zh-CN", start_url: "/kiosk", scope: "/kiosk", display: "standalone" });
+  expect(metadata.icons).toHaveLength(3);
   for (const icon of metadata.icons) {
     const image = await context.request.get(`${serviceDesk}${icon.src}`);
     expect(image.ok()).toBe(true);
     expect(image.headers()["set-cookie"]).toBeUndefined();
     expect(image.headers()["content-type"]).toContain("image/png");
+  }
+  for (const [path, type] of [["kiosk-sw.js", "javascript"], ["kiosk-offline.html", "text/html"]]) {
+    const asset = await context.request.get(`${serviceDesk}/${path}`);
+    expect(asset.ok()).toBe(true);
+    expect(asset.headers()["set-cookie"]).toBeUndefined();
+    expect(asset.headers()["content-type"]).toContain(type);
   }
   await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.scriptURL))
     .toBe(`${serviceDesk}/kiosk-sw.js`);
@@ -84,6 +91,8 @@ test("installs an isolated offline fallback and recovers after the host returns"
 test("uses the offline page for gateway failures and preserves other HTTP responses", async ({ context, page }) => {
   await page.goto(`${serviceDesk}/kiosk`);
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  let healthy = false;
+  await context.route(`${serviceDesk}/up`, (route) => healthy ? route.continue() : route.fulfill({ status: 503 }));
   for (const status of [502, 503, 504, 500, 404]) {
     const url = `${serviceDesk}/kiosk?probe=${status}`;
     let workerFetched = false;
@@ -93,11 +102,21 @@ test("uses the offline page for gateway failures and preserves other HTTP respon
     });
     const navigation = await page.goto(url);
     expect(workerFetched).toBe(true);
-    if (status >= 502) {
+    if ([502, 503, 504].includes(status)) {
       await expect(page.getByText("Connecting to Service Desk…")).toBeVisible();
     } else {
       expect(navigation?.status()).toBe(status);
       await expect(page.getByText("Network response")).toBeVisible();
     }
   }
+  await page.goto(`${serviceDesk}/kiosk?probe=504`);
+  await expect(page.getByText("Connecting to Service Desk…")).toBeVisible();
+  healthy = true;
+  await expect(page).toHaveURL(`${serviceDesk}/kiosk`);
+  await expect(page.getByLabel("配对码")).toBeVisible();
+  expect(await page.evaluate(async () => {
+    const names = await caches.keys();
+    const cached = await Promise.all(names.map(async (name) => (await (await caches.open(name)).keys()).map((request) => request.url)));
+    return cached.flat();
+  })).toEqual([`${serviceDesk}/kiosk-offline.html`]);
 });

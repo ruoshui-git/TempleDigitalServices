@@ -316,11 +316,16 @@ test("admin can edit mock settings and the kiosk stays on Service Desk during la
     await expect(notice).toHaveCSS("opacity", "1");
     await scan(staff, "Chinese external settings");
     await shot(staff, "zh-CN-external-settings");
-    await staff.getByTestId("locale-toggle").click();
+    const localeToggle = staff.getByTestId("locale-toggle");
+    await localeToggle.click();
     await expect(staff.getByRole("heading", { name: "External forms", exact: true })).toBeVisible();
     await scan(staff, "English external settings");
-    await staff.getByTestId("locale-toggle").click();
+    await localeToggle.click();
+    // The locale toggle reloads the current Inertia page before navigation can continue.
+    await expect(localeToggle).toBeEnabled();
+    await expect(staff.getByRole("heading", { name: "外部表单", exact: true })).toBeVisible();
     await staff.getByRole("main").getByRole("link", { name: "员工工作台" }).click();
+    await expect(staff).toHaveURL(`${serviceDesk}/console`);
     await startSession(staff, kiosk, "虚构窗口 · Fixture B");
     await chooseScreen(staff, "外部表单");
     await expect(staff.locator("#desk-external")).toHaveText("外部表单演示");
