@@ -132,8 +132,8 @@ Responsive breakpoints are Tailwind defaults (`sm` 640, `md` 768, `lg` 1024, `xl
 | 实物状态：未收到 / 已收到 / 已退还 | physical: not received / received / returned to member | tracked separately |
 | 确认签名 | confirm signature | |
 | 员工工作台 / 访客屏 | employee console / visitor kiosk | |
-| 添加设备 | Add a device | Console navigation |
-| 设备设置 | Device setup | Device setup page |
+| 添加设备 | Add a device | Signed-in staff console navigation |
+| 设备设置 | Device setup | Host page for the public certificate and kiosk link |
 | 业务会话 | service session | |
 | 外部表单 | external form | |
 | 返回服务台 | return to service desk | |
