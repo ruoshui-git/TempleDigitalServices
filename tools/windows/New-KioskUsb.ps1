@@ -12,6 +12,8 @@ existing demo data root. SettingsOnly replaces CIDATA on an existing installer.
 .EXAMPLE
 ./New-KioskUsb.ps1 -CreateGrubKey
 .EXAMPLE
+./New-KioskUsb.ps1 -CreateGrubKey -ReplaceGrubKey -WhatIf
+.EXAMPLE
 ./New-KioskUsb.ps1 -VhdPath "$env:LOCALAPPDATA\TempleDigitalServices\m10\usb\installer.vhdx"
 #>
 [CmdletBinding(SupportsShouldProcess, DefaultParameterSetName = 'Usb')]
@@ -19,6 +21,7 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Usb')][uint32]$DiskNumber,
     [Parameter(Mandatory, ParameterSetName = 'Vhd')][string]$VhdPath,
     [Parameter(Mandatory, ParameterSetName = 'GrubKey')][switch]$CreateGrubKey,
+    [Parameter(ParameterSetName = 'GrubKey')][switch]$ReplaceGrubKey,
     [string]$DataRoot,
     [string]$MaintenanceHashFile,
     [string]$PublicKeyPath,
@@ -41,18 +44,33 @@ $paths = Get-TdsPaths $DataRoot
 $kioskRoot = Join-Path $paths.Home 'kiosk'
 $grubKey = Join-Path $kioskRoot 'grub.key'
 if ($PSCmdlet.ParameterSetName -eq 'GrubKey') {
-    if (!$PSCmdlet.ShouldProcess($grubKey, 'Create the private GRUB password hash')) { return }
+    $action = 'Create the private GRUB password hash'
+    if ($ReplaceGrubKey) {
+        $action = 'Replace the existing private GRUB password hash'
+        if (!$PSBoundParameters.ContainsKey('Confirm')) { $ConfirmPreference = 'Low' }
+    }
+    if (!$PSCmdlet.ShouldProcess($grubKey, $action)) { return }
     Assert-TdsNoReparsePoints $grubKey
     Assert-TdsPrivateAcl $kioskRoot
-    if (Test-Path -LiteralPath $grubKey) { throw 'grub.key already exists in the private kiosk directory.' }
-    $password = Read-Host 'GRUB password' -AsSecureString
+    if ($ReplaceGrubKey) {
+        if (!(Test-Path -LiteralPath $grubKey -PathType Leaf)) { throw 'There is no existing grub.key to replace.' }
+        Assert-TdsPrivateAcl $grubKey
+    } elseif (Test-Path -LiteralPath $grubKey) {
+        throw 'grub.key already exists. Use -CreateGrubKey -ReplaceGrubKey to replace it.'
+    }
+    $password = Read-Host 'GRUB password (8 to 64 printable ASCII characters)' -AsSecureString
     try {
         $confirmation = Read-Host 'Confirm GRUB password' -AsSecureString
         try {
             $hash = New-TdsKioskGrubHash $password $confirmation
-            $stream = [IO.File]::Open($grubKey, 'CreateNew', 'Write', 'None')
-            try { $stream.Write([Text.Encoding]::ASCII.GetBytes($hash + "`n")) } finally { $stream.Dispose() }
-            Assert-TdsPrivateAcl $grubKey
+            $stagedKey = Join-Path $kioskRoot "grub-$([guid]::NewGuid()).tmp"
+            $stream = [IO.File]::Open($stagedKey, 'CreateNew', 'Write', 'None')
+            try {
+                try { $stream.Write([Text.Encoding]::ASCII.GetBytes($hash + "`n")) } finally { $stream.Dispose() }
+                Assert-TdsPrivateAcl $stagedKey
+                if ($ReplaceGrubKey) { [IO.File]::Replace($stagedKey, $grubKey, [NullString]::Value) }
+                else { [IO.File]::Move($stagedKey, $grubKey) }
+            } finally { [IO.File]::Delete($stagedKey) }
         } finally { $confirmation.Dispose() }
     } finally { $password.Dispose() }
     return

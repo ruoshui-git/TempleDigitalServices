@@ -11,6 +11,7 @@ import yaml
 import install
 
 GIB = 1024**3
+GRUB_FIXTURE = "grub.pbkdf2.sha512.10000." + "A" * 128 + "." + "B" * 128
 
 def disk(name, size, **extra):
     return dict({
@@ -54,10 +55,58 @@ class SelectDisks(unittest.TestCase):
                       self.assertRaisesRegex(ValueError, "changed before partitioning")):
                     install.verify_partition_disk("/dev/sdb")
 
-    def test_storage_match_retains_literal_udev_identity(self):
-        with patch.object(install, "capture", return_value="ID_MODEL=Fixture*\nID_SERIAL=demo[?]\n"):
-            self.assertEqual(install.storage_match("/dev/sdb"),
-                             {"path": "/dev/sdb", "model": "Fixture[*]", "serial": "demo[[][?]]"})
+    def test_storage_config_matches_serial_only_disk_by_path_and_literal_serial(self):
+        action = self.storage_for_disk(serial="demo[?]")
+        self.assertEqual(action["path"], "/dev/sdb")
+        self.assertEqual(action["serial"], "model_demo[?]")
+        self.assertNotIn("wwn", action)
+
+    def test_storage_config_matches_wwn_only_disk_by_path_and_wwn(self):
+        action = self.storage_for_disk(wwn="0x1234567890abcdef")
+        self.assertEqual(action["path"], "/dev/sdb")
+        self.assertEqual(action["wwn"], "0x1234567890abcdef")
+        self.assertNotIn("serial", action)
+
+    def test_sole_disk_without_serial_or_wwn_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "neither a serial number nor a WWN"):
+            self.storage_for_disk()
+
+    def test_partition_guard_requires_the_storage_action_to_carry_a_path_and_identity(self):
+        source = """def resolve(vol, storage_config):
+    if vol['type'] == 'disk':
+        if getattr(storage_config, 'version', 1) > 1:
+            volume_path = v2_get_path_to_disk(vol)
+        else:
+            volume_path = v1_get_path_to_disk(vol)
+    return volume_path
+"""
+        with TemporaryDirectory() as temp:
+            work = Path(temp)
+            original = work / "original.py"
+            original.write_text(source)
+            with (patch.object(install, "WORK", work), patch.object(install, "CURTIN_BLOCK_META", original),
+                  patch.object(install, "run") as run, patch("runpy.run_path") as run_path):
+                install.arm_partition_guard()
+                run.assert_called_once_with("mount", "--bind", str(work / "block_meta.py"), str(original))
+                v2 = unittest.mock.Mock(return_value="/dev/sdb")
+                namespace = {"v2_get_path_to_disk": v2}
+                exec((work / "block_meta.py").read_text(), namespace)
+                action = {"type": "disk", "id": "tds-disk", "path": "/dev/sdb"}
+                resolve = namespace["resolve"]
+                with self.assertRaisesRegex(ValueError, "lost its path or stable identity"):
+                    resolve(action, {})
+                for key in ("wwn", "serial"):
+                    self.assertEqual(resolve({**action, key: "fixture"}, {}), "/dev/sdb")
+                    v2.assert_called_with({"id": "tds-disk", "path": "/dev/sdb", key: "fixture"})
+                    run_path.return_value["verify_partition_disk"].assert_called_with("/dev/sdb")
+
+    def storage_for_disk(self, serial=None, wwn=None):
+        devices = self.media + [disk("sdb", 20 * GIB, serial=serial, wwn=wwn, model="Fixture")]
+        properties = f"ID_SERIAL=model_{serial}\n" if serial else ""
+        with (patch.object(install, "run"), patch.object(
+                install, "capture", side_effect=[json.dumps({"blockdevices": devices}), "8:1", properties])):
+            _, target, identity = install.probe_install_disks()
+            return yaml.safe_load(yaml.safe_dump(install.storage_config(target, identity)))["config"][0]
 
     def test_missing_seed_denied(self):
         with self.assertRaisesRegex(ValueError, "one CIDATA"):
@@ -124,6 +173,25 @@ class VerifyPayload(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "file checksum mismatch"):
             install.verify_payload(self.source, self.dest, digest)
 
+    def test_grub_payload_verified_and_private(self):
+        self.data["grub.key"] = GRUB_FIXTURE.encode()
+        install.verify_payload(self.source, self.dest, self.write_payload())
+        key = self.dest / "grub.key"
+        self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(install.read_grub_hash(key), GRUB_FIXTURE)
+
+    def test_changed_grub_payload_is_refused(self):
+        self.data["grub.key"] = GRUB_FIXTURE.encode()
+        digest = self.write_payload()
+        (self.source / "grub.key").write_bytes(b"changed fixture")
+        with self.assertRaisesRegex(ValueError, "file checksum mismatch"):
+            install.verify_payload(self.source, self.dest, digest)
+
+    def test_missing_grub_payload_is_refused(self):
+        del self.data["grub.key"]
+        with self.assertRaisesRegex(ValueError, "Missing required CIDATA files"):
+            install.verify_payload(self.source, self.dest, self.write_payload())
+
     def test_manifest_change_denied(self):
         self.write_payload()
         with self.assertRaisesRegex(ValueError, "manifest checksum mismatch"):
@@ -152,6 +220,8 @@ class RenderedSchema(unittest.TestCase):
 
         rendered = yaml.safe_load(Path(os.environ["TDS_KIOSK_SEED"]).read_text())
         schema = json.loads(Path(os.environ["TDS_SUBIQUITY_SCHEMA"]).read_text())
+        jsonschema.validate(rendered["autoinstall"], schema)
+        rendered["autoinstall"]["storage"] = install.storage_config("/dev/sdb", {"wwn": "0x1234567890abcdef"})
         jsonschema.validate(rendered["autoinstall"], schema)
 
     def test_apt_uses_only_local_debs_and_installed_status(self):
@@ -187,6 +257,7 @@ class RenderedSchema(unittest.TestCase):
                 patch.object(install, "assert_ready"),
                 patch.object(install, "probe_install_disks", return_value=("/dev/sda2", "/dev/sdb", {"serial": "fixture"})),
                 patch.object(install, "verify_payload"),
+                patch.object(install, "read_grub_hash"),
                 patch.object(install, "settings_hostname"),
                 patch.object(install, "verify_media"),
                 patch.object(install, "source_status", return_value="/fixture/status"),
@@ -212,8 +283,7 @@ class FinishInstall(unittest.TestCase):
             (payload / "kiosk.conf").write_text("TDS_PLATFORM=hardware\nTDS_HOST_LINK=lan\nTDS_KIOSK_HOSTNAME=fixture\n")
             hash_file = work / "maintenance.hash"
             hash_file.write_text("$6$fixture$" + "a" * 86)
-            grub_hash = "grub.pbkdf2.sha512.10000." + "A" * 128 + "." + "B" * 128
-            (work / "grub.key").write_text(grub_hash)
+            (payload / "grub.key").write_text(GRUB_FIXTURE)
             (work / "cidata.sha256").write_text("fixture")
             provision = work / "guest/usr/local/sbin/tds-kiosk-provision"
             provision.parent.mkdir(parents=True)
@@ -226,11 +296,14 @@ class FinishInstall(unittest.TestCase):
             (target / "etc/netplan").mkdir()
             (target / "etc/netplan/00-installer-config.yaml").write_text("fixture")
             (target / "etc/hosts").write_text("127.0.0.1 localhost\n127.0.1.1 old-host\n")
+            grub_cfg = target / "boot/grub/grub.cfg"
+            grub_cfg.parent.mkdir(parents=True)
+            grub_cfg.touch()
             with (
                 patch.object(install, "WORK", work),
                 patch.object(install, "TARGET", target),
                 patch.object(install, "run") as run,
-                patch.object(install.subprocess, "run") as child,
+                patch.object(install.subprocess, "run", return_value=install.subprocess.CompletedProcess([], 0)) as child,
             ):
                 install.finish()
             calls = [command.args for command in run.call_args_list]
@@ -240,16 +313,21 @@ class FinishInstall(unittest.TestCase):
                            "avahi-daemon.service", "tds-kiosk-provision.service"), calls)
             self.assertFalse(any("start" in command for command in calls))
             self.assertTrue(any(command[-3:] == ("passwd", "--lock", "kiosk") for command in calls))
-            self.assertEqual(child.call_args.args[0][-2:], ["chpasswd", "--encrypted"])
-            self.assertTrue(child.call_args.kwargs["input"].startswith("tds-maint:$6$"))
+            chpasswd, update_grub = child.call_args_list
+            self.assertEqual(chpasswd.args[0][-2:], ["chpasswd", "--encrypted"])
+            self.assertTrue(chpasswd.kwargs["input"].startswith("tds-maint:$6$"))
+            self.assertEqual(update_grub.args[0], ["curtin", "in-target", "--target=/target", "--", "update-grub"])
+            self.assertEqual(update_grub.kwargs, {"stdout": install.subprocess.DEVNULL, "stderr": install.subprocess.DEVNULL})
+            self.assertNotIn(GRUB_FIXTURE, repr((calls, child.call_args_list)))
             self.assertFalse(hash_file.exists())
-            self.assertFalse((work / "grub.key").exists())
+            self.assertFalse((payload / "grub.key").exists())
+            self.assertFalse((target / "etc/tds-kiosk/grub.key").exists())
             auth = target / "etc/grub.d/09_tds_auth"
-            self.assertIn(f"set superusers=tds-grub\nexport superusers\npassword_pbkdf2 tds-grub {grub_hash}", auth.read_text())
+            self.assertIn(f"set superusers=tds-grub\nexport superusers\npassword_pbkdf2 tds-grub {GRUB_FIXTURE}", auth.read_text())
             self.assertEqual(auth.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(grub_cfg.stat().st_mode & 0o777, 0o600)
             self.assertEqual((target / "etc/default/grub.d/99-tds-security.cfg").read_text(),
                              "GRUB_DISABLE_RECOVERY=true\n")
-            self.assertIn(("curtin", "in-target", "--target=/target", "--", "update-grub"), calls)
             normal = (target / "etc/grub.d/10_linux").read_text()
             distro = root / "fixture-grub"
             distro.write_text("#!/bin/sh\ncat <<'EOF'\nmenuentry 'Ubuntu' {\n}\n"

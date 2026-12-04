@@ -1,10 +1,10 @@
 # Install the Service Desk kiosk on a physical PC
 
-The installer supports an x64 UEFI PC with a keyboard. The first rehearsal uses a non-touch laptop. You need the Windows demo host, a blank or expendable USB drive, and permission to erase the kiosk PC’s internal disk. Keep a backup of anything on either drive that you want to retain.
+Use an x64 UEFI PC with one internal disk of at least 16 GiB, a keyboard, and at least 2 GiB RAM. The tested baseline is 2 GiB. For a physical kiosk, 4 GiB is recommended. You also need the Windows demo host, a blank or expendable USB drive, and permission to erase the kiosk PC’s internal disk. Back up anything on either drive that you want to retain.
 
 ## Prepare the Windows host
 
-1. Prepare the demo runtime and trust its local CA. Use the default Service Desk and mock HTTPS ports, 8111 and 8112. Stage the Veyon public key and the maintenance SHA-512 crypt hash in the private kiosk directory using the same [build inputs](KIOSK_SETUP.md#build-inputs) as the Hyper-V kiosk. In PowerShell, run `./tools/windows/New-KioskUsb.ps1 -CreateGrubKey` and enter the GRUB password twice. You may reuse the maintenance password. The command saves the PBKDF2 hash as `grub.key` in the private kiosk directory.
+1. Prepare the demo runtime and trust its local CA. Use the default Service Desk and mock HTTPS ports, 8111 and 8112. Stage the Veyon public key and the maintenance SHA-512 crypt hash in the private kiosk directory using the same [build inputs](KIOSK_SETUP.md#build-inputs) as the Hyper-V kiosk. Create `grub.key` before building the stick. Run `./tools/windows/New-KioskUsb.ps1 -CreateGrubKey` if the file is absent. The current private `grub.key` is an agent test key and must be replaced before the first physical build. Preview `./tools/windows/New-KioskUsb.ps1 -CreateGrubKey -ReplaceGrubKey -WhatIf`, then repeat without `-WhatIf` and accept the replacement prompt. Enter a GRUB password of 8–64 printable ASCII characters twice. You may reuse the maintenance password if it meets these rules. The command saves the PBKDF2 hash in the private kiosk directory.
 2. Choose a host connection.
    - **Local network.** Connect the Windows host to the approved Private Wi-Fi network. The kiosk can join the same local link over Wi-Fi or Ethernet. Windows Firewall’s `MDNS-In-UDP-Private-Active` rule permits local-subnet mDNS queries to the Windows DNS Client. The kiosk uses `<computername>.local`; use the Windows host’s current demo IPv4 as the fallback if the network does not carry mDNS.
    - **Direct cable.** Stop the demo before changing the cable setup. Identify the dedicated Ethernet adapter by its Windows InterfaceAlias. Preview `Set-KioskCable.ps1 -Adapter '<cable alias>' -WhatIf`, then run it without `-WhatIf`. The host uses `192.168.137.1/24` and the kiosk uses `192.168.137.2/24`. The owner may add `-ShareInternetFrom '<internet adapter alias>'` to enable Windows Internet Connection Sharing. Without sharing, select a Wi-Fi backup on the kiosk so it can download its desktop and Veyon dependencies. If the host LAN already uses `192.168.137.0/24`, use Local network instead of Direct cable.
@@ -28,11 +28,12 @@ Keep the stick private. It contains the demo CA certificate, Veyon public key, k
 ## Install and pair
 
 1. Disconnect any extra internal drives you do not want the installer to consider. Plug in the stick and use the PC’s one-time UEFI boot menu. The firmware must trust the Microsoft third-party UEFI CA used by Ubuntu’s signed shim.
-2. Select **Install TDS kiosk - ERASES this computer's disk**. The installer erases the disk only when exactly one candidate exists. A candidate is a writable, non-removable, non-USB disk of at least 16 GiB, excluding the installer stick. Hot-pluggable internal disks count. If the installer stops, check the listed candidates and disconnect extra disks. The default entry, **Boot from this computer's disk**, hands control back to the firmware after 10 seconds. If the firmware returns to its boot menu, select the internal disk there.
+2. Select **Install TDS kiosk - ERASES this computer's disk**. The installer erases the disk only when exactly one candidate exists and it reports a serial number or WWN. A candidate is a writable, non-removable, non-USB disk of at least 16 GiB, excluding the installer stick. Hot-pluggable internal disks count. If the installer stops, check the listed candidates, disconnect extra disks, or use a disk with a stable identifier. The default entry, **Boot from this computer's disk**, hands control back to the firmware after 10 seconds. If the firmware returns to its boot menu, select the internal disk there.
 3. On the installed system’s first boot, pick **Local network** or **Direct cable**. Local network accepts a connected wired LAN or asks you to select a Wi-Fi network. Enter only its password if prompted. The picker can retry, rescan, or accept a hidden network name. Direct cable offers Wi-Fi as an optional backup.
-4. Wait for provisioning on the console. The installed system needs a package source reachable from the network after the first-boot screens. With the demo running, the finished kiosk opens the Service Desk pairing screen with trusted HTTPS. Pair it using a fresh code from the [employee console procedure](KIOSK_SETUP.md#pairing-and-acceptance).
-5. On Windows, register the kiosk in Veyon Master with `Install-VeyonMaster.ps1 -RegisterKiosk -KioskAddress tds-kiosk.local`. If Windows cannot resolve it, run `sudo tds-kiosk status` in maintenance and use the kiosk IPv4 on the interface connected to the Windows host. Test Remote view using fictional demo content.
-6. Remove the installer stick. Set a firmware password and disable external boot in firmware.
+4. Wait for provisioning on the console. The installed system needs a package source reachable from the network after the first-boot screens. Remove the stick after installation and reboot from the internal disk. At the installed GRUB menu, highlight the normal entry and press `e`. Use the laptop keyboard to enter `tds-grub` and the new GRUB password. When the editor opens, press `Esc` to return to the menu.
+5. Boot **TDS kiosk maintenance (text console)**. Sign in as `tds-maint` and run `sudo tds-kiosk status` to verify maintenance access, `sudo`, and the installed kiosk settings. Check that conntrack TCP loose pickup reports **Off**. If LAN host discovery fails, run `sudo tds-kiosk set-host <ipv4>` with the current Windows demo IPv4 before pairing. Run `sudo tds-kiosk status` again and confirm the Service Desk HTTPS certificate and health check pass. Run `sudo tds-kiosk exit` to reboot into the visitor kiosk.
+6. Pair over trusted HTTPS using a fresh code from the [employee console procedure](KIOSK_SETUP.md#pairing-and-acceptance). On Windows, register the kiosk in Veyon Master with `Install-VeyonMaster.ps1 -RegisterKiosk -KioskAddress tds-kiosk.local`. If Windows cannot resolve it, use the kiosk IPv4 shown by `sudo tds-kiosk status` on the interface connected to the Windows host. Test Remote view using fictional demo content.
+7. After maintenance login, GRUB editing, status and pairing all pass, set a firmware password and disable external boot in firmware.
 
 ## Maintain and recover
 
@@ -42,7 +43,7 @@ The normal kiosk and maintenance entries boot without a GRUB password. GRUB entr
 
 | Command | Action |
 | --- | --- |
-| `sudo tds-kiosk status` | Show the kiosk IPv4 per interface and check host resolution, trusted HTTPS, Veyon and browser state. The command exits nonzero if a check reports `FAIL`. |
+| `sudo tds-kiosk status` | Show the kiosk IPv4 per interface and check host resolution, trusted HTTPS, Veyon, conntrack TCP loose pickup and browser state. The command exits nonzero if a check reports `FAIL`. |
 | `sudo tds-kiosk wifi` | Change or retry the Wi-Fi connection. |
 | `sudo tds-kiosk set-host --lan <name>` | Use a Windows host by its DNS label and resume mDNS discovery. |
 | `sudo tds-kiosk set-host <ipv4>` | Pin the current host address when discovery fails. LAN keeps the named HTTPS origin for certificate validation. |
@@ -52,6 +53,15 @@ The normal kiosk and maintenance entries boot without a GRUB password. GRUB entr
 | `sudo tds-kiosk exit` | Reboot into normal kiosk mode. |
 
 When changing the host link, start the Windows demo with the matching `-KioskHostLink` and pair again with a fresh code. If provisioning stalls, use `status` and `logs` and restore the network. If the Veyon package is unavailable, insert the original verified installer stick while the installed system is running. Retry with `sudo systemctl restart tds-kiosk-provision.service`. Rebuild the stick with a signed snap bundle or use the [snap recovery procedure](KIOSK_SETUP.md#recover-from-a-guest-snap-store-timeout) if the Snap Store repeatedly times out. To retire the host’s direct-cable configuration, stop the demo and preview `Set-KioskCable.ps1 -Adapter '<cable alias>' -Remove -WhatIf`, then apply it and reconcile the demo firewall through the normal runbook. Removal requires the original Windows interface GUID and exact alias. Reconnect the original adapter and restore its alias if either check fails.
+
+To rotate the boot-menu password in place, boot into maintenance and sign in as `tds-maint`.
+
+1. Back up the current authentication script with `sudo install -m 0700 /etc/grub.d/09_tds_auth /root/tds-grub-auth.bak`.
+2. Run `sudo grub-mkpasswd-pbkdf2` on the private maintenance console. Enter the new 8–64 character printable ASCII password twice. Keep the displayed hash private and out of shell history.
+3. Run `sudoedit /etc/grub.d/09_tds_auth`. Replace only the hash on the `password_pbkdf2 tds-grub` line. Then run `sudo update-grub && sudo chmod 0600 /boot/grub/grub.cfg`. If generation fails, restore the backup with `sudo install -m 0700 /root/tds-grub-auth.bak /etc/grub.d/09_tds_auth` and regenerate the menu.
+4. Reboot and try `e` with the new password on the laptop keyboard. If authentication fails, boot the unrestricted maintenance entry and restore the backup. Once the new password works, remove the backup with `sudo rm /root/tds-grub-auth.bak`.
+
+Replace `grub.key` and refresh the stick’s CIDATA separately if future installations should use the new password.
 
 ## Physical acceptance
 

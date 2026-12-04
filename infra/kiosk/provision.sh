@@ -22,6 +22,10 @@ id kiosk >/dev/null
 id tds-maint >/dev/null
 hostnamectl set-hostname "$(/usr/local/sbin/tds-kiosk hostname)"
 
+# The Hyper-V seed can write these files after the first boot's sysctl pass.
+modprobe nf_conntrack
+sysctl --quiet --load=/etc/sysctl.d/90-tds-kiosk.conf
+
 # Keep the display and network services offline until their configuration is in place.
 systemctl mask lightdm.service veyon.service ssh.service ssh.socket ctrl-alt-del.target \
     sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target

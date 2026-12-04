@@ -89,10 +89,18 @@ Assert-Condition ($entries[1].Groups['name'].Value -ceq "Install TDS kiosk - ERA
 $fixture = Join-Path $env:LOCALAPPDATA "TempleDigitalServices/m10/usb-test-$([guid]::NewGuid())"
 $fixturePaths = Get-TdsPaths $fixture
 Initialize-TdsPrivateRoot $fixturePaths
+
+function New-FixturePassword([string]$Value) {
+    $secure = [Security.SecureString]::new()
+    foreach ($character in $Value.ToCharArray()) { $secure.AppendChar($character) }
+    $secure.MakeReadOnly()
+    $secure
+}
+
 try {
     $hash = '$6$fixture$' + ('a' * 86)
-    $password = ConvertTo-SecureString 'fixture-plaintext' -AsPlainText -Force
-    $different = ConvertTo-SecureString 'fixture-wrongword' -AsPlainText -Force
+    $password = New-FixturePassword 'fixture-plaintext'
+    $different = New-FixturePassword 'fixture-wrongword'
     try {
         $grubHash = New-TdsKioskGrubHash $password $password
         $parts = $grubHash.Split('.')
@@ -100,7 +108,21 @@ try {
             [Convert]::FromHexString($parts[4]), [int]$parts[3], [Security.Cryptography.HashAlgorithmName]::SHA512, 64)
         Assert-Condition ([int]$parts[3] -ge 10000 -and $parts[4].Length -eq 128 -and
             [Convert]::ToHexString($derived) -ceq $parts[5]) 'Windows produces a compatible salted PBKDF2-SHA512 hash'
-        Assert-Rejected { New-TdsKioskGrubHash $password $different } '*same nonempty GRUB password*' 'Reject mismatched secure prompts'
+        Assert-Rejected { New-TdsKioskGrubHash $password $different } '*same GRUB password*' 'Reject mismatched secure prompts'
+        foreach ($valid in (' ~' * 4), ('A' * 64)) {
+            $candidate = New-FixturePassword $valid
+            try {
+                Assert-TdsKioskGrubHash (New-TdsKioskGrubHash $candidate $candidate)
+                Assert-Condition $true "Accept $($valid.Length) printable ASCII characters"
+            } finally { $candidate.Dispose() }
+        }
+        foreach ($invalid in ('A' * 7), ('A' * 65), "fixture$([char]0xe9)", "fixture`t", "fixture$([char]0x7f)") {
+            $candidate = New-FixturePassword $invalid
+            try {
+                Assert-Rejected { New-TdsKioskGrubHash $candidate $candidate } '*printable ASCII characters*' `
+                    'Reject password outside the printable ASCII range or length limits'
+            } finally { $candidate.Dispose() }
+        }
         Assert-Rejected { Assert-TdsKioskGrubHash 'fixture-plaintext' } '*GRUB PBKDF2-SHA512 hash*' 'Reject plaintext GRUB input'
         Assert-Rejected { Assert-TdsKioskGrubHash ($grubHash -replace '\.100000\.', '.9999.') } `
             '*GRUB PBKDF2-SHA512 hash*' 'Reject a low-cost GRUB hash'
@@ -139,6 +161,31 @@ try {
     Assert-Condition (!(Test-Path -LiteralPath (Split-Path -Parent $whatIfTarget))) 'WhatIf creates neither a VHDX nor staging'
     & (Join-Path $PSScriptRoot '../New-KioskUsb.ps1') -CreateGrubKey -DataRoot $fixture -WhatIf
     Assert-Condition (!(Test-Path -LiteralPath (Join-Path $fixture 'kiosk'))) 'GRUB key WhatIf creates no private files or directories'
+    $builder = Join-Path $PSScriptRoot '../New-KioskUsb.ps1'
+    $keyDirectory = Join-Path $fixture 'kiosk'
+    $null = New-Item -ItemType Directory -Path $keyDirectory
+    $keyFile = Join-Path $keyDirectory 'grub.key'
+    Assert-Rejected { & $builder -CreateGrubKey -ReplaceGrubKey -DataRoot $fixture -Confirm:$false } `
+        '*no existing grub.key*' 'Reject replace when the key is absent'
+    [IO.File]::WriteAllText($keyFile, $grubHash)
+    Assert-Rejected { & $builder -CreateGrubKey -DataRoot $fixture } '*already exists*' `
+        'Reject implicit replacement of an existing key'
+    & $builder -CreateGrubKey -ReplaceGrubKey -DataRoot $fixture -WhatIf
+    Assert-Condition ([IO.File]::ReadAllText($keyFile) -ceq $grubHash) 'Replace with WhatIf preserves the existing key'
+    & {
+        function Read-Host { New-FixturePassword 'short' }
+        Assert-Rejected { & $builder -CreateGrubKey -ReplaceGrubKey -DataRoot $fixture -Confirm:$false } `
+            '*printable ASCII characters*' 'Reject an invalid replacement password before writing'
+    }
+    Assert-Condition ([IO.File]::ReadAllText($keyFile) -ceq $grubHash) 'A rejected replacement preserves the existing key'
+    & {
+        function Read-Host { New-FixturePassword 'fixture-replacement' }
+        & $builder -CreateGrubKey -ReplaceGrubKey -DataRoot $fixture -Confirm:$false
+    }
+    $replacementHash = [IO.File]::ReadAllText($keyFile).Trim()
+    Assert-TdsKioskGrubHash $replacementHash
+    Assert-Condition ($replacementHash -cne $grubHash -and @(Get-ChildItem -LiteralPath $keyDirectory -Force).Count -eq 1) `
+        'Explicit replacement saves a new compatible private key and removes staging'
 
     $veyon = Join-Path $fixture 'fixture-veyon.deb'
     $deb = Join-Path $fixture 'fixture-network.deb'
@@ -169,7 +216,8 @@ try {
         [IO.Path]::GetRelativePath($seed, $_.FullName).Replace('\', '/')
     })
     $expected = @('meta-data', 'user-data', 'tds/kiosk.conf', 'tds/demo-root.crt', 'tds/servicedesk-public.pem',
-        'tds/veyon.deb', 'tds/manifest.sha256', 'tds/debs/fixture-network.deb', 'tds/snaps/chromium.snap', 'tds/snaps/chromium.assert')
+        'tds/grub.key', 'tds/veyon.deb', 'tds/manifest.sha256', 'tds/debs/fixture-network.deb',
+        'tds/snaps/chromium.snap', 'tds/snaps/chromium.assert')
     Assert-Condition ($seedEntries.Count -eq $expected.Count -and !(Compare-Object $expected $seedEntries -CaseSensitive)) `
         'CIDATA stages exactly the contract paths and selected packages'
     $userData = Join-Path $seed 'user-data'
@@ -191,14 +239,28 @@ try {
         @($cloud.write_files | ForEach-Object { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_.content)) })
     Assert-Condition (($text -join "`n") -cnotmatch 'BEGIN (?:RSA )?PRIVATE KEY|fixture-plaintext' -and
         !$install['user-data'].users.Count) 'CIDATA and its decoded files omit the private key and plaintext credentials'
-    $grubKey = @($cloud.write_files | Where-Object path -eq '/run/tds-kiosk-install/grub.key')
-    Assert-Condition ($grubKey.Count -eq 1 -and $grubKey[0].permissions -ceq '0600' -and
-        [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($grubKey[0].content)).Trim() -ceq $grubHash) `
-        'CIDATA contains only the GRUB PBKDF2 hash with root-only permissions'
+    $grubKey = Join-Path $seed 'tds/grub.key'
+    $fileHash = (Get-FileHash -LiteralPath $grubKey).Hash.ToLowerInvariant()
+    Assert-Condition ([IO.File]::ReadAllText($grubKey).Trim() -ceq $grubHash -and
+        "$fileHash  grub.key" -cin [IO.File]::ReadAllLines((Join-Path $seed 'tds/manifest.sha256'))) `
+        'CIDATA carries the GRUB hash in a verified payload file'
+    $metadata = [IO.File]::ReadAllText((Join-Path $seed 'meta-data'))
+    $encodedHash = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($grubHash + "`n"))
+    $cloudText = $yaml + $metadata + ($cloud.write_files | ForEach-Object {
+        [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_.content))
+    } | Join-String)
+    Assert-Condition (!$cloudText.Contains($grubHash) -and !$cloudText.Contains($encodedHash)) `
+        'The seed configuration and decoded write files omit the raw and encoded GRUB hash'
     $guestProvision = $cloud.write_files | Where-Object path -eq '/run/tds-kiosk-install/guest/usr/local/sbin/tds-kiosk-provision'
     $guestUnit = $cloud.write_files | Where-Object path -eq '/run/tds-kiosk-install/guest/etc/systemd/system/tds-kiosk-provision.service'
     Assert-Condition ($guestProvision.permissions -ceq '0755' -and $guestUnit.permissions -ceq '0644') `
         'Trusted guest executables and units have their installed modes'
+    $installedModule = $cloud.write_files | Where-Object path -ceq '/run/tds-kiosk-install/guest/etc/modules-load.d/90-tds-kiosk.conf'
+    $installedSysctl = $cloud.write_files | Where-Object path -ceq '/run/tds-kiosk-install/guest/etc/sysctl.d/90-tds-kiosk.conf'
+    Assert-Condition ($installedModule.permissions -ceq '0644' -and $installedSysctl.permissions -ceq '0644' -and
+        [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($installedModule.content)).Trim() -ceq 'nf_conntrack' -and
+        [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($installedSysctl.content)).Trim() -ceq
+            'net.netfilter.nf_conntrack_tcp_loose = 0') 'The hardware seed installs the conntrack boot settings'
 
     if ($WithWslSchema) {
         $schema = Get-TdsKioskUsbAssetFile $assets.subiquitySchema $fixture

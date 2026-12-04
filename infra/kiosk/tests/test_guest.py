@@ -487,6 +487,22 @@ class FrontDoorTests(unittest.TestCase):
         self.assertIn("IPv4 eno1: 192.0.2.15", output.getvalue())
         self.assertNotIn("fixture secret", output.getvalue())
 
+    def test_status_reports_effective_conntrack_tcp_pickup(self):
+        for guest in (settings(), lan()):
+            for value, label in (("0\n", "OK   Conntrack TCP loose pickup. Off"),
+                                 ("1\n", "FAIL Conntrack TCP loose pickup"),
+                                 (FileNotFoundError(), "FAIL Conntrack TCP loose pickup")):
+                with (self.subTest(platform=guest["TDS_PLATFORM"], value=value),
+                      patch.object(Path, "read_text", side_effect=[value]),
+                      patch.object(main, "routes", return_value=[]),
+                      patch.object(main, "cmd", return_value=result("[]")),
+                      patch.object(main, "succeeds", return_value=False),
+                      patch.object(main, "devices", return_value=[]),
+                      patch.object(main, "ufw_rules", return_value=[]),
+                      contextlib.redirect_stdout(io.StringIO()) as output):
+                    main.status(guest)
+                    self.assertIn(label, output.getvalue())
+
     def test_logs_allowlist_provision_and_veyon_failure(self):
         with (patch.object(main, "cmd", return_value=result(
                 "Installing kiosk packages…\nveyon.service: Main process exited, code=exited, status=1/FAILURE\n"

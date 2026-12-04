@@ -67,6 +67,12 @@ Assert-Condition (@($config.write_files.path | Where-Object { $_ -match '(browse
 $guestCli = $config.write_files | Where-Object path -ceq '/usr/local/sbin/tds-kiosk'
 $renderer = $config.write_files | Where-Object path -ceq '/usr/local/libexec/tds_kiosk_config.py'
 Assert-Condition ($guestCli.permissions -ceq '0755' -and $renderer.permissions -ceq '0644') 'The seed includes the executable guest command and its renderer module'
+$conntrackModule = $config.write_files | Where-Object path -ceq '/etc/modules-load.d/90-tds-kiosk.conf'
+$conntrackSysctl = $config.write_files | Where-Object path -ceq '/etc/sysctl.d/90-tds-kiosk.conf'
+Assert-Condition ($conntrackModule.permissions -ceq '0644' -and $conntrackSysctl.permissions -ceq '0644' -and
+    [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($conntrackModule.content)).Trim() -ceq 'nf_conntrack' -and
+    [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($conntrackSysctl.content)).Trim() -ceq
+        'net.netfilter.nf_conntrack_tcp_loose = 0') 'The Hyper-V seed loads nf_conntrack at boot and disables loose TCP pickup'
 $online = Read-EmbeddedFile $config '/etc/systemd/system/tds-kiosk-provision.service.d/10-hyperv-network.conf'
 Assert-Condition ($online -cmatch '(?m)^Wants=network-online\.target$' -and
     $online -cmatch '(?m)^After=network-online\.target$') 'The Hyper-V seed waits for networking before provisioning'

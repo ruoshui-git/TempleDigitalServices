@@ -29,7 +29,8 @@ MEDIA_PACKAGES = {
     "wpasupplicant": "pool/main/w/wpa/wpasupplicant_2%3a2.10-21ubuntu0.4_amd64.deb",
     "wireless-regdb": "pool/main/w/wireless-regdb/wireless-regdb_2026.02.04-0ubuntu1~24.04.1_all.deb",
 }
-REQUIRED_PAYLOAD = {"kiosk.conf", "demo-root.crt", "servicedesk-public.pem", "veyon.deb"}
+PUBLIC_CONFIG = {"kiosk.conf", "demo-root.crt", "servicedesk-public.pem"}
+REQUIRED_PAYLOAD = PUBLIC_CONFIG | {"veyon.deb", "grub.key"}
 PACKAGE_FILES = re.compile(r"debs/[a-z0-9][a-z0-9A-Z_.+~%-]*\.deb")
 SNAP_FILES = re.compile(r"snaps/[a-z0-9][a-z0-9_.+-]*\.(snap|assert)")
 NETWORK_PACKAGES = (
@@ -129,6 +130,8 @@ def verify_payload(source, destination, manifest_digest):
         target = destination / name
         target.parent.mkdir(exist_ok=True)
         shutil.copyfile(source / name, target)
+        if name == "grub.key":
+            target.chmod(0o600)
         verify_file(target, digest)
     return any(SNAP_FILES.fullmatch(name) for name in hashes)
 
@@ -192,11 +195,10 @@ def assert_ready():
     password_hash = (WORK / "maintenance.hash").read_text().strip()
     if not re.fullmatch(r"\$6\$(?:rounds=[0-9]+\$)?[a-zA-Z0-9./]{1,16}\$[a-zA-Z0-9./]{86}", password_hash):
         raise ValueError("The kiosk maintenance password hash is invalid.")
-    read_grub_hash()
 
 
-def read_grub_hash():
-    value = (WORK / "grub.key").read_text().strip()
+def read_grub_hash(path):
+    value = path.read_bytes().strip().decode("ascii", errors="replace")
     match = GRUB_HASH.fullmatch(value)
     if not match or int(match[1]) < 10000:
         raise ValueError("The kiosk GRUB password hash is invalid.")
@@ -234,8 +236,10 @@ def probe_install_disks():
     live_media_id = capture("findmnt", "-n", "-o", "MAJ:MIN", "--mountpoint", str(MEDIA))
     seed, target = select_disks(devices, live_media_id)
     disk = next(device for device in devices if device["name"] == target)
-    if not (disk["wwn"] or disk["serial"]) or not disk["model"]:
-        raise ValueError("The install disk must report a WWN or serial, model and size.")
+    if not (disk["wwn"] or disk["serial"]):
+        raise ValueError("The install disk has neither a serial number nor a WWN. Use a disk with a stable identifier.")
+    if not disk["model"]:
+        raise ValueError("The install disk must report a model.")
     return seed, target, {key: disk[key] for key in ("wwn", "serial", "model", "size")}
 
 
@@ -251,28 +255,51 @@ def arm_partition_guard():
     # partitioning stage. Guard curtin's disk resolver on the live system, so
     # the same identity is checked before clearing holders, wiping or partitioning.
     source = CURTIN_BLOCK_META.read_text()
-    anchor = "            volume_path = v1_get_path_to_disk(vol)\n"
+    anchor = (
+        "        if getattr(storage_config, 'version', 1) > 1:\n"
+        "            volume_path = v2_get_path_to_disk(vol)\n"
+        "        else:\n"
+        "            volume_path = v1_get_path_to_disk(vol)\n"
+    )
     if source.count(anchor) != 1:
         raise ValueError("The pinned Ubuntu partitioning guard could not be installed.")
     check = (
+        "        key = 'wwn' if vol.get('wwn') else 'serial'\n"
+        "        if not vol.get(key) or not vol.get('path'):\n"
+        "            raise ValueError('The kiosk disk configuration lost its path or stable identity.')\n"
+        "        volume_path = v2_get_path_to_disk({'id': vol['id'], 'path': vol['path'], key: vol[key]})\n"
         "        from runpy import run_path\n"
         f"        run_path({str(WORK / 'install.py')!r})['verify_partition_disk'](volume_path)\n"
     )
     patched = WORK / "block_meta.py"
-    patched.write_text(source.replace(anchor, anchor + check))
+    patched.write_text(source.replace(anchor, check))
     run("mount", "--bind", str(patched), str(CURTIN_BLOCK_META))
 
 
-def storage_match(target):
+def storage_match(target, identity):
+    if identity["wwn"]:
+        return {"path": target, "wwn": identity["wwn"]}
+    if not identity["serial"]:
+        raise ValueError("The install disk has neither a serial number nor a WWN. Use a disk with a stable identifier.")
     props = dict(line.split("=", 1) for line in
                  capture("udevadm", "info", "--query=property", "--name", target).splitlines() if "=" in line)
-    match = {"path": target}
-    for field in ("model", "serial"):
-        value = props.get(f"ID_{field.upper()}", "")
-        if value:
-            # Match literal udev properties. The guard additionally checks WWN and exact size.
-            match[field] = re.sub(r"[?*\[]", lambda char: f"[{char[0]}]", value)
-    return match
+    return {"path": target, "serial": props.get("ID_SERIAL") or identity["serial"]}
+
+
+def storage_config(target, identity):
+    # Subiquity's guided matcher has no WWN criterion. Carry the identity on
+    # a curtin disk action and let its conjunctive resolver check it with path.
+    return {"config": [
+        {"type": "disk", "id": "tds-disk", **storage_match(target, identity),
+         "ptable": "gpt", "wipe": "superblock-recursive"},
+        {"type": "partition", "id": "tds-esp", "device": "tds-disk", "number": 1,
+         "size": "1G", "flag": "boot", "grub_device": True},
+        {"type": "partition", "id": "tds-root", "device": "tds-disk", "number": 2, "size": -1},
+        {"type": "format", "id": "tds-esp-fs", "volume": "tds-esp", "fstype": "fat32"},
+        {"type": "format", "id": "tds-root-fs", "volume": "tds-root", "fstype": "ext4"},
+        {"type": "mount", "id": "tds-root-mount", "device": "tds-root-fs", "path": "/"},
+        {"type": "mount", "id": "tds-esp-mount", "device": "tds-esp-fs", "path": "/boot/efi"},
+    ]}
 
 
 def preflight(payload_digest, media_digest):
@@ -286,6 +313,7 @@ def preflight(payload_digest, media_digest):
         if verify_payload(source, payload, payload_digest):
             (WORK / "snap-seed.json").write_text(json.dumps([seed, payload_digest]))
 
+    read_grub_hash(payload / "grub.key")
     settings_hostname(payload / "kiosk.conf")
     verify_media(media_digest)
     for name, path in MEDIA_PACKAGES.items():
@@ -299,20 +327,21 @@ def preflight(payload_digest, media_digest):
     (WORK / "cidata.sha256").write_text(f"{payload_digest}\n")
     arm_partition_guard()
     # Subiquity re-reads this file after early-commands. Its original match has no valid path.
-    config["storage"]["layout"]["match"] = storage_match(target)
+    config["storage"] = storage_config(target, identity)
     temporary_config = CONFIG.with_suffix(".new")
     temporary_config.write_text(yaml.safe_dump(config, sort_keys=False))
     temporary_config.replace(CONFIG)
 
 
 def install_grub_auth(in_target):
-    password_hash = read_grub_hash()
+    key = WORK / "tds/grub.key"
+    password_hash = read_grub_hash(key)
     grub_dir = TARGET / "etc/grub.d"
     auth = grub_dir / "09_tds_auth"
     with open(auth, "x", opener=lambda path, flags: os.open(path, flags, 0o700)) as script:
         script.write(f"#!/bin/sh\ncat <<'EOF'\nset superusers=tds-grub\nexport superusers\n"
                      f"password_pbkdf2 tds-grub {password_hash}\nEOF\n")
-    (WORK / "grub.key").unlink()
+    key.unlink()
     defaults = TARGET / "etc/default/grub.d"
     defaults.mkdir(exist_ok=True, parents=True)
     (defaults / "99-tds-security.cfg").write_text("GRUB_DISABLE_RECOVERY=true\n")
@@ -328,7 +357,12 @@ def install_grub_auth(in_target):
                       "  END { if (!normal) exit 1 }\n"
                       "'\n")
     normal.chmod(0o755)
-    run(*in_target, "update-grub")
+    # A GRUB syntax diagnostic can include generated menu lines. Keep that
+    # output out of Subiquity and curtin's logs.
+    if subprocess.run([*in_target, "update-grub"], stdout=subprocess.DEVNULL,
+                      stderr=subprocess.DEVNULL).returncode:
+        raise ValueError("Could not generate the protected GRUB configuration.")
+    (TARGET / "boot/grub/grub.cfg").chmod(0o600)
 
 
 def finish():
@@ -347,7 +381,7 @@ def finish():
         )
     finally:
         shutil.rmtree(debs)
-    for name in REQUIRED_PAYLOAD - {"veyon.deb"}:
+    for name in PUBLIC_CONFIG:
         shutil.copyfile(payload / name, config / name)
         (config / name).chmod(0o644)
     shutil.copyfile(payload / "veyon.deb", state / "veyon.deb")
