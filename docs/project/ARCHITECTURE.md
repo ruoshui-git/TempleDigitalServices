@@ -332,8 +332,8 @@ Every file (image, signature, report, export) is authorized **through its parent
 - `provision.sh` installs Chromium kiosk policy, the demo CA and a locked Xfce/Xorg session with LightDM autologin. Chromium can load the configured HTTPS destinations and one local connecting page.
 - UFW denies incoming traffic. The `lan` profile allows local-subnet mDNS replies. Hostwatch proves the discovered Service Desk endpoint over trusted HTTPS before updating the managed host mapping. Provisioning disables the distribution and snap printing services to close their TCP listener.
 - The guest checks the Service Desk `/up` endpoint and shows the bilingual connecting screen during a sustained outage. It returns to Service Desk automatically within 30 seconds of recovery. See [kiosk-install §11](contracts/kiosk-install.md#11-amendments-v13-d-026-veyon-retired).
-- A site CA lets kiosk trust follow the host selected in maintenance. `import-settings` verifies the settings media and applies trust and browser settings as one operation with rollback. The guest trusts the imported authority for native host probes and Chromium. See [kiosk-install §12](contracts/kiosk-install.md#12-amendments-v14-d-027-portable-host-trust).
-- The home-screen web app uses the same pairing and session protocol. Its service worker uses the network for navigation and caches only the static bilingual connecting screen. That screen polls `/up` to return to the kiosk. A visible, paired page requests a screen wake lock. Staff set up devices using `/console/devices` and the host-served CA files. See [device setup](../DEVICE_KIOSK_SETUP.md).
+- The Windows USB builder requires a site CA. The hardware LAN first-boot flow confirms the target DNS label after connecting to the network. Moving to a host that shares the site CA changes the kiosk origin and requires a fresh pairing code. `import-settings` verifies the `CIDATA` payload and applies trust and browser settings as one operation with rollback. It updates the system trust anchor, the native probe CA file and Chromium NSS databases. See [kiosk-install §12](contracts/kiosk-install.md#12-amendments-v14-d-027-portable-host-trust).
+- The home-screen web app uses the same pairing and session protocol. Its service worker is scoped to `/kiosk`. It uses the network for navigation and serves the cached static bilingual connecting screen on a network error or HTTP 502, 503 or 504. That screen polls `/up` to return to the kiosk. A visible, paired page requests a screen wake lock. Staff set up devices using `/console/devices` and the host-served CA files. See [device setup](../DEVICE_KIOSK_SETUP.md).
 - Hyper-V checkpoints preserve the offline base and validated guest. See [VM acceptance](../KIOSK_SETUP.md#pairing-and-acceptance) and [physical setup](../KIOSK_PHYSICAL_SETUP.md).
 
 ## 9. Testing and evidence (T-1–T-6; AR-19)
@@ -448,7 +448,7 @@ Concurrency: ≤ 3 heavy WSL workers; M2 and M3 slices are interleaved within th
   - Caddy `admin off` (or a distinct loopback admin port).
   - `auto_https disable_redirects`.
   - Explicit `bind` per site to loopback plus detected IPs.
-  - A shared, stable CA storage directory under `%LOCALAPPDATA%\TempleDigitalServices\caddy`, so the CA trusted once stays valid.
+  - Each runtime shares its Caddy storage across its apps. On D-027 hosts the imported site CA is the root in that storage, with the default location at `%LOCALAPPDATA%\TempleDigitalServices\caddy`. Service Desk issues a leaf valid for up to seven days at each start.
   - **Classic (non-worker) mode** for the POC.
 - **M1 Windows smoke:** both apps running together, health checks over trusted HTTPS, data paths with spaces and CJK characters, PDF rendering with a 60 s timeout, page-equivalence checks.
 - **WSL integration profile (7 GB)** applies only if the owner approves Q2(v).

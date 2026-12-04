@@ -12,7 +12,7 @@ Run these commands from the repository root in PowerShell 7.4 or later on Window
 
 The default root is `%LOCALAPPDATA%\TempleDigitalServices`. Pass `-DataRoot 'D:\path with spaces\演示'` to install, start, stop or reset an isolated instance. Use the same full local path, with its on-disk spelling and no trailing separator, for each command. The root contains `data\<app>\.env`, `demo.sqlite`, private Laravel storage and logs, the runtime, Caddy CA, process logs and PID files. The installer restricts the root to the operator, SYSTEM and Administrators. Reinstalling verifies the extracted runtime against the pinned ZIP and retains application keys, demo passwords and existing demo records. Run Install again before using the updated scripts on a root created by the original installer. The apps define separate `__Host-tds_sd` and `__Host-tds_cc` staff cookies. The installer records the Windows host’s IANA display time zone in each `.env`.
 
-Service Desk listens on HTTPS `8111` and redirects HTTP `8110` to HTTPS. Check Collect listens on HTTPS `8121`. HTTP `8120` serves `/s/*` and built assets and redirects all other paths to HTTPS. The fictional `/mock-form` uses its own HTTPS origin at `8112`. Start binds to loopback and the IPv4 addresses of active Wi-Fi and Hyper-V Default Switch adapters. Use `-LoopbackOnly` to bind only to `127.0.0.1`, `-PortBase 8370` for the alternate port block `8370/8371/8372/8380/8381`, and `-NoOpen` to generate the launcher without opening a browser.
+Service Desk listens on HTTPS `8111`. With a site CA, HTTP `8110` serves the three device setup files and redirects other paths to HTTPS. Check Collect listens on HTTPS `8121`. HTTP `8120` serves `/s/*` and built assets and redirects all other paths to HTTPS. The fictional `/mock-form` uses its own HTTPS origin at `8112`. Start binds to loopback and the IPv4 addresses of active Wi-Fi and Hyper-V Default Switch adapters. Use `-LoopbackOnly` to bind only to `127.0.0.1`, `-PortBase 8370` for the alternate port block `8370/8371/8372/8380/8381`, and `-NoOpen` to generate the launcher without opening a browser.
 
 Start compiles the Blade templates for both apps in their private storage before opening listeners. Laravel reads each app's local `.env` and the selected listener and member origins at runtime.
 
@@ -26,17 +26,7 @@ The mock form follows the primary kiosk address. For the live view-only form, se
 
 ## Host setup
 
-Create the site CA once and keep its password-protected backup offline, outside the repository. The parent directory must already exist. Enter the same password of at least 12 characters twice when prompted. With the demo stopped, import that backup on each Windows host from the demo operator’s regular PowerShell window. Pass `-DataRoot` to the installer if the host uses a custom data root.
-
-~~~powershell
-.\tools\windows\New-SiteCA.ps1 -BackupPath 'D:\offline\site-ca.pfx' -WhatIf
-.\tools\windows\New-SiteCA.ps1 -BackupPath 'D:\offline\site-ca.pfx'
-.\tools\windows\Install-Runtime.ps1 -SiteCA 'D:\offline\site-ca.pfx'
-~~~
-
-The installer trusts the site CA in the operator’s Windows account. Importing the same backup again preserves the installed authority. Use `Install-Runtime.ps1 -SiteCA <file.pfx> -ReplaceSiteCA` when changing to a different site CA, then update trust on each kiosk and tablet. `New-KioskUsb.ps1` requires the site CA for both full media and `-SettingsOnly`. `New-KioskVM.ps1` can still build with a per-host CA and warns when it does.
-
-With the site CA installed, `Start-Demo.ps1` publishes the device setup link and SHA-256 fingerprint in Service Desk’s **Add a device** screen. A device opens the setup link over HTTP, compares the fingerprint with the staff screen, and downloads the public certificate or iPhone and iPad profile. The link on the setup page opens the kiosk over HTTPS. Use `-KioskHostLink lan` for the host’s `.local` name or `-KioskHostLink switch` for the Hyper-V Default Switch address. The direct cable provides the kiosk and mock form only.
+For physical or browser kiosks, configure the [site certificate authority](#site-certificate-authority) before building media or starting device setup.
 
 For a runtime using a per-host CA, install the runtime first. To trust the generated CA in the **demo operator’s** Windows user account, run this from that user’s regular PowerShell window. The root certificate is at `caddy\pki\authorities\local\root.crt` beneath the data root.
 
@@ -61,9 +51,9 @@ Stop the demo on each host before importing. Run the import as the Windows user 
 .\tools\windows\Install-Runtime.ps1 -SiteCA '<private backup path>.pfx'
 ```
 
-Re-importing the same site CA is safe. Use `-ReplaceSiteCA` with `-SiteCA` when intentionally moving a runtime to a different site authority. Restart the demo when the import finishes. It issues a new short-lived leaf for its host names and IPs. The authority permits `.local`, `localhost` and the agreed private IPv4 ranges. If start rejects an address, use a supported network address before restarting.
+Re-importing the same site CA preserves the installed authority. Both full USB builds and `-SettingsOnly` require a site CA. `New-KioskVM.ps1` warns and continues with a per-host CA for Hyper-V tests. Use `-ReplaceSiteCA` with `-SiteCA` when intentionally moving a runtime to a different site authority. Restart the demo when the import finishes. It issues a new short-lived leaf for its host names and IPs. The authority permits `.local`, `localhost` and the agreed private IPv4 ranges. If start rejects an address, use a supported network address before restarting.
 
-For browser kiosks on the LAN, start with `Start-Demo.ps1 -KioskHostLink lan`. Use **添加设备 · Add a device** in the signed-in console for the setup QR and the fingerprint. Staff verify the certificate fingerprint before enabling trust on a device. [Device setup guide](../../docs/DEVICE_KIOSK_SETUP.md)
+For browser kiosks on the LAN, start with `Start-Demo.ps1 -KioskHostLink lan`. Use **添加设备 · Add a device** in the signed-in console for the setup QR and the fingerprint. The QR opens the HTTP setup page on the LAN host name when Wi-Fi is available. With `-KioskHostLink switch`, the launcher uses the Default Switch address when available. Caddy serves the setup page, DER certificate and unsigned Apple profile with `Cache-Control: no-store` on the normal Service Desk HTTP and HTTPS listeners. Staff verify the downloaded certificate fingerprint before enabling trust. The direct-cable link provides kiosk and mock HTTPS access without device setup. [Device setup guide](../../docs/DEVICE_KIOSK_SETUP.md)
 
 Apply the scoped inbound firewall rules from an **elevated** PowerShell window. With a custom root or port block, supply the same `-DataRoot` and `-PortBase` used to start the demo. Run the rule command again if the adapter addresses change. Normal start and stop run from the operator’s regular shell.
 

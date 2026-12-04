@@ -4,7 +4,7 @@ Use a dedicated device on the approved demo Wi-Fi. On a trusted computer, sign i
 
 ## Check the certificate fingerprint
 
-1. Scan the setup QR on the visitor device. The link opens **设备设置 · Device setup**, which provides the certificate, the iOS profile and the HTTPS kiosk link.
+1. Scan the setup QR on the visitor device while it is on the same approved Wi-Fi as the host. The direct-cable kiosk connection exposes only the HTTPS kiosk and mock form. The QR opens **设备设置 · Device setup**, which provides the certificate, the iOS profile and the HTTPS kiosk link.
 2. Compare the SHA-256 fingerprint on the setup page with the fingerprint in the signed-in console. Plain HTTP lets someone on the network alter the setup page and its downloads. Check the fingerprint of the certificate you will install before granting trust.
 3. If the device's certificate details do not show a SHA-256 fingerprint, inspect the downloaded file on the trusted computer and transfer the verified file to the device through a trusted channel. For the DER `site-ca.crt`, run `Get-FileHash -Algorithm SHA256 -LiteralPath '<downloaded-certificate>'` in PowerShell. For the unsigned iOS profile, open the file as text and locate the single `com.apple.security.root` payload. Copy its `PayloadContent` base64 text into the command below. Check the resulting SHA-256 against the console, ignoring spaces and letter case. If the fingerprint differs, stop setup and contact the host operator.
 
@@ -32,6 +32,6 @@ These steps are unverified on physical Android hardware. Menu names vary by manu
 
 ## Check the kiosk
 
-Wait for the console to show the paired kiosk online. Use a fictional session to confirm that the visitor can tap through the prompts, open the document reader and draw on the signature pad. With the app already opened once, briefly interrupt its network. On navigation the kiosk shows **正在连接服务台… · Connecting to Service Desk…**. Restore the connection and confirm that the kiosk returns automatically.
+Wait for the console to show the paired kiosk online. Use a fictional session to confirm that the visitor can tap through the prompts, open the document reader and draw on the signature pad. Open the app online first so its service worker can install. Briefly interrupt its network and navigate or reopen the app. The kiosk shows **正在连接服务台… · Connecting to Service Desk…**. Restore the connection and confirm that the kiosk returns automatically.
 
 For a dedicated Linux kiosk, use the [physical installation and maintenance guide](KIOSK_PHYSICAL_SETUP.md). To move to a different Windows host using the same site CA, select the new host with `sudo tds-kiosk set-host --lan <name>` and issue a fresh pairing code.
