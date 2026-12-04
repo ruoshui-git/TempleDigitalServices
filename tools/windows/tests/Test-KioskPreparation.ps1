@@ -64,6 +64,9 @@ Assert-Condition ($settings -ceq (($expectedSettings -replace "`r`n", "`n") + "`
 $configFile = $config.write_files | Where-Object path -ceq '/etc/tds-kiosk/kiosk.conf'
 Assert-Condition ($configFile.owner -ceq 'root:root' -and $configFile.permissions -ceq '0644') 'The guest settings are owned by root with mode 0644'
 Assert-Condition (@($config.write_files.path | Where-Object { $_ -match '(browser\.env|chromium-policy\.json|host-ip)$' }).Count -eq 0) 'The seed leaves browser and host rendering to the guest'
+$guestCli = $config.write_files | Where-Object path -ceq '/usr/local/sbin/tds-kiosk'
+$renderer = $config.write_files | Where-Object path -ceq '/usr/local/libexec/tds_kiosk_config.py'
+Assert-Condition ($guestCli.permissions -ceq '0755' -and $renderer.permissions -ceq '0644') 'The seed includes the executable guest command and its renderer module'
 Assert-Condition ($config.users[0].name -ceq 'kiosk' -and $config.users[0].lock_passwd -and
     !$config.users[0].PSObject.Properties['groups'] -and $config.users[1].name -ceq 'tds-maint' -and
     $config.users[1].hashed_passwd -ceq $inputs.MaintenanceHash -and !$config.ssh_pwauth) 'The seed locks the unprivileged kiosk and keeps the hashed maintenance login'
@@ -82,6 +85,8 @@ foreach ($invalidSettings in @(
     @{ Platform = 'hardware'; HostLink = 'lan'; HostName = 'example-host'; HostAddress = '192.000.2.10' },
     @{ Platform = 'hardware'; HostLink = 'lan'; HostName = 'example-host'; KioskHostname = "kiosk`nTDS_HOST_LINK=cable" },
     @{ Platform = 'hardware'; HostLink = 'cable'; HostAddress = '192.0.2.10' },
+    @{ Platform = 'hyperv'; HostLink = 'lan'; HostName = 'example-host' },
+    @{ Platform = 'hardware'; HostLink = 'switch'; HostAddress = '192.0.2.10' },
     @{ Platform = 'hyperv'; HostLink = 'switch' }
 )) {
     $rejected = $false
@@ -155,5 +160,10 @@ if ($WithWslSchema) {
     $linuxTest = (& wsl.exe -d Ubuntu -- wslpath -a ((Join-Path $PSScriptRoot 'check-kiosk-session.sh').Replace('\', '/'))).Trim()
     & wsl.exe -d Ubuntu -- bash $linuxTest $linuxSession
     if ($LASTEXITCODE) { throw 'Kiosk session startup regression check failed.' }
+
+    $guestTests = Join-Path $PSScriptRoot '../../../infra/kiosk/tests'
+    $linuxGuestTests = (& wsl.exe -d Ubuntu -- wslpath -a ($guestTests.Replace('\', '/'))).Trim()
+    & wsl.exe -d Ubuntu -- /usr/bin/python3 -B -m unittest discover -s $linuxGuestTests
+    if ($LASTEXITCODE) { throw 'Kiosk guest unit tests failed.' }
 }
 Write-Host "Fictional seed fixture: $fixture"

@@ -84,6 +84,9 @@ function New-TdsKioskSettings {
         [switch]$AllowConsoleSwitch
     )
 
+    if (($Platform -ceq 'hyperv') -ne ($HostLink -ceq 'switch')) {
+        throw 'Hyper-V uses the switch host link. Hardware uses lan or cable.'
+    }
     $label = '\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z'
     if (($HostName -or $HostLink -ceq 'lan') -and $HostName -cnotmatch $label) {
         throw 'Supply a lowercase Windows host DNS label without the .local suffix.'
@@ -143,18 +146,30 @@ function Get-TdsKioskGuestFiles {
         '/usr/local/sbin/tds-kiosk-provision' = Get-Content -LiteralPath (Join-Path $script:Infra 'provision.sh') -Raw
         '/etc/systemd/system/tds-kiosk-provision.service' = Get-Content -LiteralPath (Join-Path $script:Infra 'tds-kiosk-provision.service') -Raw
     }
-    $guest = Join-Path $script:Infra 'guest'
-    if (Test-Path -LiteralPath $guest -PathType Container) {
-        foreach ($file in (Get-ChildItem -LiteralPath $guest -Recurse -File | Sort-Object FullName)) {
-            $path = '/' + [IO.Path]::GetRelativePath($guest, $file.FullName).Replace('\', '/')
-            $files.Add($path, (Get-Content -LiteralPath $file.FullName -Raw))
-        }
+    $paths = @(
+        '/etc/NetworkManager/dispatcher.d/90-tds-kiosk',
+        '/etc/grub.d/41_tds_maintenance',
+        '/etc/systemd/logind.conf.d/90-tds-kiosk.conf',
+        '/etc/systemd/system/tds-kiosk-hostwatch.service',
+        '/etc/systemd/system/tds-kiosk-hostwatch.timer',
+        '/etc/systemd/system/tds-kiosk-watchdog.service',
+        '/etc/systemd/system/tds-kiosk-watchdog.timer',
+        '/usr/local/libexec/tds_kiosk_config.py',
+        '/usr/local/libexec/tds_kiosk_main.py',
+        '/usr/local/libexec/tds_kiosk_network.py',
+        '/usr/local/libexec/tds_kiosk_wifi.py',
+        '/usr/local/sbin/tds-kiosk'
+    )
+    foreach ($path in $paths) {
+        $source = Join-Path $script:Infra ('guest' + $path)
+        $files.Add($path, (Get-Content -LiteralPath $source -Raw -ErrorAction Stop))
     }
     $files
 }
 
 function Get-TdsKioskGuestFileMode([string]$Path) {
-    if ($Path -cmatch '\A(?:/usr/local/(?:bin|sbin|libexec)/|/etc/(?:NetworkManager/dispatcher\.d|grub\.d)/)') {
+    if ($Path -cnotlike '*.py' -and
+        $Path -cmatch '\A(?:/usr/local/(?:bin|sbin|libexec)/|/etc/(?:NetworkManager/dispatcher\.d|grub\.d)/)') {
         '0755'
     } else {
         '0644'
