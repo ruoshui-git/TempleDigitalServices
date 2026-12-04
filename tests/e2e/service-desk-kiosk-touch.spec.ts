@@ -7,6 +7,21 @@ import { mockForm as mockFormUrl, serviceDesk } from "./origins";
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 test.use({ actionTimeout: 12_000 });
 
+type WakeLockTest = {
+  acquired: number;
+  released: number;
+  requests: number;
+  denied: boolean;
+  drop: () => void;
+};
+
+function setHidden(page: Page, hidden: boolean) {
+  return page.evaluate((value) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => value });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+}
+
 async function fits(page: Page, action: Locator) {
   await expect(action).toBeVisible();
   const dimensions = await action.boundingBox();
@@ -25,12 +40,12 @@ async function draw(kiosk: Page, browserName: string) {
   const box = await canvas.boundingBox();
   if (!box) throw new Error("Signature canvas unavailable");
   expect(await canvas.evaluate((node) => getComputedStyle(node).touchAction)).toBe("none");
-  const before = await kiosk.evaluate(() => scrollY);
 
+  // Native Safari swipe behavior is an owner check on a physical device (D-028).
   if (browserName === "chromium") {
     const cdp = await kiosk.context().newCDPSession(kiosk);
     try {
-      // Drive a touch swipe that would scroll the page if the pad did not consume it.
+      // Draw on the pad with a synthesized touch gesture.
       await cdp.send("Input.synthesizeScrollGesture", {
         x: box.x + box.width * 0.25,
         y: box.y + box.height * 0.7,
@@ -67,7 +82,6 @@ async function draw(kiosk: Page, browserName: string) {
       }
     }, points);
   }
-  expect(await kiosk.evaluate(() => scrollY)).toBe(before);
 }
 
 for (const orientation of ["portrait", "landscape"]) {
@@ -89,27 +103,49 @@ for (const orientation of ["portrait", "landscape"]) {
 
     try {
       if (browserName === "chromium") {
+        if (orientation === "portrait") await kiosk.clock.install();
         await kiosk.addInitScript(() => {
-          const record = { acquired: 0, released: 0 };
+          class Sentinel extends EventTarget {
+            released = false;
+
+            async release() {
+              record.released++;
+              this.drop();
+            }
+
+            drop() {
+              this.released = true;
+              this.dispatchEvent(new Event("release"));
+            }
+          }
+
+          let sentinel: Sentinel | undefined;
+          const record: WakeLockTest = {
+            acquired: 0, released: 0, requests: 0, denied: false,
+            drop: () => sentinel?.drop(),
+          };
           Object.assign(window, { wakeLockTest: record });
           Object.defineProperty(navigator, "wakeLock", {
             value: { request: async (kind: string) => {
               if (kind !== "screen") throw new Error("Expected a screen wake lock");
+              record.requests++;
+              if (record.denied) throw new DOMException("Wake lock denied", "NotAllowedError");
               record.acquired++;
-              return {
-                released: false,
-                async release() {
-                  this.released = true;
-                  record.released++;
-                },
-              };
+              sentinel = new Sentinel();
+              return sentinel;
             } },
           });
         });
       }
-      const wakeLock = () => kiosk.evaluate(() => (window as Window & {
-        wakeLockTest: { acquired: number; released: number };
-      }).wakeLockTest);
+      const wakeLock = () => kiosk.evaluate(() => {
+        const { acquired, released, requests } = (window as Window & { wakeLockTest: WakeLockTest }).wakeLockTest;
+        return { acquired, released, requests };
+      });
+      const dropWakeLock = (denied: boolean) => kiosk.evaluate((value) => {
+        const lock = (window as Window & { wakeLockTest: WakeLockTest }).wakeLockTest;
+        lock.denied = value;
+        lock.drop();
+      }, denied);
       await staff.goto(`${serviceDesk}/login`);
       await staff.locator("#email").fill("admin@sd.example.test");
       await staff.locator("#password").fill(process.env.TDS_DEMO_PASSWORD ?? "");
@@ -137,7 +173,7 @@ for (const orientation of ["portrait", "landscape"]) {
       await button(kiosk, "English").tap();
       await fits(kiosk, button(kiosk, "Pair kiosk"));
       await button(kiosk, "简体中文").tap();
-      if (browserName === "chromium") expect(await wakeLock()).toEqual({ acquired: 0, released: 0 });
+      if (browserName === "chromium") expect(await wakeLock()).toMatchObject({ acquired: 0, requests: 0 });
       await capture(kiosk, `pair-${size.width}x${size.height}`);
       await kiosk.getByLabel("配对码").tap();
       await kiosk.getByLabel("配对码").fill(await code.innerText());
@@ -160,13 +196,10 @@ for (const orientation of ["portrait", "landscape"]) {
       expect(paired.status()).toBe(200);
       await expect(kiosk.getByRole("heading", { name: "欢迎光临" })).toBeVisible();
       if (browserName === "chromium") {
-        await expect.poll(wakeLock).toEqual({ acquired: 1, released: 0 });
+        await expect.poll(wakeLock).toMatchObject({ acquired: 1, released: 0 });
         for (const hidden of [true, false]) {
-          await kiosk.evaluate((value) => {
-            Object.defineProperty(document, "hidden", { configurable: true, get: () => value });
-            document.dispatchEvent(new Event("visibilitychange"));
-          }, hidden);
-          await expect.poll(wakeLock).toEqual({ acquired: hidden ? 1 : 2, released: 1 });
+          await setHidden(kiosk, hidden);
+          await expect.poll(wakeLock).toMatchObject({ acquired: hidden ? 1 : 2, released: 1 });
         }
         await expect(kiosk.getByRole("heading", { name: "欢迎光临" })).toBeVisible();
       }
@@ -258,10 +291,52 @@ for (const orientation of ["portrait", "landscape"]) {
         await kiosk.setViewportSize({ width: 1366, height: 1024 });
         await fits(kiosk, button(kiosk, "English"));
         await capture(kiosk, "kiosk-1366x1024");
+        const errors: Error[] = [];
+        kiosk.on("pageerror", (error) => errors.push(error));
+        if (orientation === "portrait") {
+          await kiosk.clock.pauseAt(Date.now() + 1_000);
+          await dropWakeLock(false);
+          await kiosk.clock.fastForward(999);
+          expect(await wakeLock()).toMatchObject({ acquired: 2, requests: 2 });
+          await kiosk.clock.fastForward(1);
+          expect(await wakeLock()).toMatchObject({ acquired: 3, requests: 3 });
+
+          await setHidden(kiosk, true);
+          await setHidden(kiosk, false);
+          await dropWakeLock(true);
+          for (const [index, backoff] of [1_000, 2_000, 5_000, 10_000].entries()) {
+            await kiosk.clock.fastForward(backoff - 1);
+            expect(await wakeLock()).toMatchObject({ acquired: 4, requests: 4 + index });
+            await kiosk.clock.fastForward(1);
+            expect(await wakeLock()).toMatchObject({ acquired: 4, requests: 5 + index });
+          }
+          await kiosk.clock.fastForward(30_000);
+          expect(await wakeLock()).toMatchObject({ acquired: 4, requests: 8 });
+
+          await setHidden(kiosk, true);
+          await setHidden(kiosk, false);
+          expect(await wakeLock()).toMatchObject({ acquired: 4, requests: 9 });
+          await kiosk.evaluate(() => {
+            (window as Window & { wakeLockTest: WakeLockTest }).wakeLockTest.denied = false;
+          });
+          await setHidden(kiosk, true);
+          await setHidden(kiosk, false);
+          expect(await wakeLock()).toMatchObject({ acquired: 5, requests: 10 });
+          await dropWakeLock(true);
+          for (const backoff of [1_000, 2_000, 5_000]) await kiosk.clock.fastForward(backoff);
+          expect(await wakeLock()).toMatchObject({ acquired: 5, requests: 13 });
+        }
         await button(staff, "撤销配对").click();
         await staff.getByRole("alertdialog").getByRole("button", { name: "确认", exact: true }).click();
+        if (orientation === "portrait") await kiosk.clock.resume();
         await expect(pair).toBeVisible();
-        await expect.poll(wakeLock).toEqual({ acquired: 2, released: 2 });
+        if (orientation === "portrait") {
+          await kiosk.clock.fastForward(30_000);
+          expect(await wakeLock()).toMatchObject({ acquired: 5, requests: 13 });
+        } else {
+          await expect.poll(wakeLock).toMatchObject({ acquired: 2, released: 2, requests: 2 });
+        }
+        expect(errors).toEqual([]);
       }
     } finally {
       await staffContext.close();

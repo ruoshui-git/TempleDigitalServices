@@ -8,6 +8,7 @@ import type { DeviceSetupPage } from '../../../../../docs/project/contracts/cont
 const props = defineProps<DeviceSetupPage>();
 const { t } = useI18n();
 const fingerprint = computed(() => props.ca_sha256?.match(/.{2}/g)?.join(' '));
+const stepsByPlatform = { ios: 5, android: 3, linux: 3 };
 </script>
 
 <template>
@@ -21,6 +22,7 @@ const fingerprint = computed(() => props.ca_sha256?.match(/.{2}/g)?.join(' '));
         </header>
 
         <section class="space-y-4 rounded-lg border bg-card p-4 sm:p-6">
+            <p class="text-tds-warning">{{ t('devices.certificateNotice') }}</p>
             <p
                 v-if="!setup_url || !ca_sha256"
                 class="text-tds-warning"
@@ -68,13 +70,16 @@ const fingerprint = computed(() => props.ca_sha256?.match(/.{2}/g)?.join(' '));
         </section>
 
         <section
-            v-for="platform in ['ios', 'android', 'linux']"
+            v-for="(steps, platform) in stepsByPlatform"
             :key="platform"
             class="space-y-3 rounded-lg border bg-card p-4 sm:p-6"
         >
             <h2>{{ t(`devices.${platform}.title`) }}</h2>
+            <p v-if="platform === 'android'" class="text-tds-warning">
+                {{ t('devices.android.unverified') }}
+            </p>
             <ol class="list-decimal space-y-2 ps-6">
-                <li v-for="step in 3" :key="step">
+                <li v-for="step in steps" :key="step">
                     {{ t(`devices.${platform}.step${step}`) }}
                 </li>
             </ol>

@@ -16,6 +16,16 @@ test("shows device setup details and instructions in both languages", async ({ p
   for (const name of ["iPhone 和 iPad", "Android", "Linux 访客屏"]) {
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   }
+  await expect(page.getByText(/仅在专用访客屏设备上安装站点证书.*个人手机或平板电脑.*退役时移除证书/)).toBeVisible();
+  await expect(page.getByText("以下步骤尚未在 Android 实体设备上验证。")).toBeVisible();
+  const iosSteps = page.locator("section").filter({ has: page.getByRole("heading", { name: /iPhone/ }) }).getByRole("listitem");
+  await expect(iosSteps).toHaveText([
+    /打开设备设置链接.*下载站点证书/,
+    /安装系统根据证书创建的描述文件.*更多详细信息.*SHA-256 指纹/,
+    /指纹一致时.*通用 → 关于本机 → 证书信任设置.*完全信任/,
+    /添加到主屏幕/,
+    /引导式访问/,
+  ]);
 
   const notice = page.getByText(/此主机尚未配置设备设置/);
   const qr = page.getByRole("img", { name: "设备设置链接二维码" });
@@ -51,6 +61,15 @@ test("shows device setup details and instructions in both languages", async ({ p
   await localeToggle.click();
   await expect(localeToggle).toBeEnabled();
   await expect(page.getByRole("heading", { name: "Add a device" })).toBeVisible();
+  await expect(page.getByText(/only on dedicated visitor kiosks.*personal phones and tablets.*retired/)).toBeVisible();
+  await expect(page.getByText("These steps have yet to be verified on an Android device.")).toBeVisible();
+  await expect(iosSteps).toHaveText([
+    /Open the setup link.*download the site certificate/,
+    /install the profile that iOS created from the certificate.*More Details.*SHA-256 fingerprint/,
+    /If the fingerprints match.*General → About → Certificate Trust Settings.*full trust/,
+    /Add to Home Screen/,
+    /Guided Access/,
+  ]);
   if (unconfigured) await expect(page.getByText(/Device setup is not configured on this host/)).toBeVisible();
   await capture("en");
   await page.getByRole("link", { name: "Back to employee console", exact: true }).click();

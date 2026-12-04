@@ -23,7 +23,7 @@ final class SecurityHeaders
         $policy = $request->is('kiosk-offline.html')
             // Allow only the inline blocks in the fixed offline HTML file.
             ? "default-src 'none'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
-            . "script-src 'sha256-PGaoqMK8J6jc0NbDN2Q1OmRsjojB1lwXeJvd87hh8ZM='; "
+            . "script-src 'sha256-N7tlKBblLKQv78mezmpjs8zbMo4PEB2pkcCCH1q+tfs='; "
             . "style-src 'sha256-qXAH7g6xeDPTTR5wOhb9TR98Bs9Nm0b0fz1LhqTM/Sk='"
             : implode('; ', [
                 "default-src 'self'",

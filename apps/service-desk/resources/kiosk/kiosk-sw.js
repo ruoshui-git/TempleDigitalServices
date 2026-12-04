@@ -1,5 +1,5 @@
 const cachePrefix = 'tds-kiosk-offline-';
-const cacheName = `${cachePrefix}v1`;
+const cacheName = `${cachePrefix}v2`;
 const offlinePage = '/kiosk-offline.html';
 
 self.addEventListener('install', (event) => {
