@@ -27,9 +27,6 @@ final class DeskState
     /** @return array<string, mixed> */
     public static function workstation(Workstation $station, User $staff): array
     {
-        $age = $station->last_seen_at === null
-            ? INF
-            : Date::now()->getTimestamp() - Date::parse($station->last_seen_at, 'UTC')->getTimestamp();
         $session = $station->activeSession;
         $canRead = $session !== null && self::canRead($staff, $session);
 
@@ -38,12 +35,7 @@ final class DeskState
             'name' => $station->name,
             'generation' => $station->session_generation,
             'last_seen_at' => $station->last_seen_at,
-            'presence' => match (true) {
-                $age <= 5 => 'online',
-                $age <= 30 => 'stale',
-                default => 'offline',
-            },
-            'paired' => $station->device_expires_at !== null && $station->device_expires_at > self::now(),
+            ...$station->connectionStatus(Date::now()->utc()),
             'active_session' => $session === null
                 ? null
                 : [

@@ -60,6 +60,14 @@
         "console": "员工工作台",
         "workstation": "工作站",
         "lastSeen": "最后在线",
+        "battery": {
+            "level": "电量 {level}%",
+            "percent": "{level}%",
+            "label": "电池电量 {level}%",
+            "charging": "电池电量 {level}%，正在充电",
+            "lowLabel": "电池电量 {level}%，电量低",
+            "low": "电量低"
+        },
         "stale": "连接延迟",
         "session": "业务会话",
         "occupied": "此工作站正在办理业务。",

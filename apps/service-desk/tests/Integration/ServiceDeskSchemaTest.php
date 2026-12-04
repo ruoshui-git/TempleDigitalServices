@@ -87,6 +87,27 @@ final class ServiceDeskSchemaTest extends FileBackedSqliteTestCase
             'FOREIGN KEY constraint failed',
         );
         self::probe('UPDATE workstations SET session_generation=1,active_session_id=1 WHERE id=1');
+        self::probe('UPDATE workstations SET battery_level=0 WHERE id=1', [], 'CHECK constraint failed');
+        foreach (['-1,1', '101,1', '34,2', '34,NULL', 'NULL,1'] as $report) {
+            self::probe(
+                'UPDATE workstations SET (battery_level,battery_charging,battery_reported_at)=('
+                . $report
+                . ',?) WHERE id=1',
+                [self::TS],
+                'CHECK constraint failed',
+            );
+        }
+        self::probe(
+            'UPDATE workstations SET battery_level=34,battery_charging=1 WHERE id=1',
+            [],
+            'CHECK constraint failed',
+        );
+        self::probe('UPDATE workstations SET battery_level=0,battery_charging=0,battery_reported_at=? WHERE id=1', [
+            self::TS,
+        ]);
+        self::probe('UPDATE workstations SET battery_level=100,battery_charging=1,battery_reported_at=? WHERE id=1', [
+            self::TS,
+        ]);
 
         $registration = <<<'SQL'
             INSERT INTO registrations (public_id,session_id,state,revision,created_at)
@@ -127,7 +148,14 @@ final class ServiceDeskSchemaTest extends FileBackedSqliteTestCase
         $master->execute($tables);
         $schema = [];
         foreach ($master->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $row['sql'] = $row['sql'] === null ? null : preg_replace('/\s+/', ' ', trim($row['sql']));
+            $sql = $row['sql'];
+            if ($row['name'] === 'workstations' && is_string($sql)) {
+                // ALTER TABLE attaches the cross-column check to the new column.
+                // Compare the complete check expression whichever form SQLite stores.
+                $sql = preg_replace('/^[ \t]*--[^\r\n]*\R/m', '', $sql) ?? $sql;
+                $sql = preg_replace('/(battery_reported_at TEXT),\s*CHECK/', '$1 CHECK', $sql) ?? $sql;
+            }
+            $row['sql'] = $sql === null ? null : preg_replace('/\s+/', ' ', trim($sql));
             $schema['sqlite_master'][] = $row;
         }
         foreach ($tables as $table) {

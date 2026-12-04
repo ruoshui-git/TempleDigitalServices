@@ -63,6 +63,90 @@ async function kioskState(page: Page): Promise<KioskState> {
   return response.json();
 }
 
+test("reports real kiosk battery levels and shows the translated low-battery warning", async ({
+  browser,
+  page: consolePage,
+}) => {
+  const visitorContext = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    viewport: { width: 360, height: 640 },
+    hasTouch: true,
+  });
+  try {
+    const kiosk = await visitorContext.newPage();
+    await kiosk.addInitScript(() => {
+      const manager = Object.assign(new EventTarget(), {
+        level: 0.344,
+        charging: true,
+        chargingTime: 120,
+        dischargingTime: Infinity,
+      });
+      Object.defineProperty(navigator, "getBattery", { value: async () => manager });
+      Object.assign(window, {
+        setFixtureBattery: (level: number, charging: boolean, chargingTime: number) => {
+          Object.assign(manager, { level, charging, chargingTime });
+          manager.dispatchEvent(new Event("levelchange"));
+        },
+      });
+    });
+    const setBattery = (level: number, charging: boolean, chargingTime: number) =>
+      kiosk.evaluate(([nextLevel, nextCharging, nextChargingTime]) => {
+        (window as Window & {
+          setFixtureBattery: (level: number, charging: boolean, chargingTime: number) => void;
+        }).setFixtureBattery(nextLevel, nextCharging, nextChargingTime);
+      }, [level, charging, chargingTime] as const);
+    const poll = () => kiosk.waitForRequest((request) => request.url() === `${serviceDesk}/kiosk/state`);
+    const indicator = kiosk.getByTestId("battery-indicator");
+    const consoleBattery = consolePage.getByTestId("battery-indicator");
+
+    const initialPoll = poll();
+    await kiosk.goto(`${serviceDesk}/kiosk`);
+    expect((await initialPoll).headers()["tds-kiosk-battery"]).toBe("34;charging");
+    await expect(kiosk.getByRole("button", { name: "配对访客屏" })).toBeVisible();
+    await expect(indicator).toHaveAccessibleName("电池电量 34%，正在充电");
+    await kiosk.getByRole("button", { name: "English" }).click();
+    await expect(indicator).toHaveAccessibleName("Battery 34%, charging");
+    await kiosk.getByRole("button", { name: "简体中文" }).click();
+    await expect.poll(() => kiosk.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+
+    await logIn(consolePage, "admin");
+    const created = await consolePage.request.post(`${serviceDesk}/console/workstations`, {
+      headers: { Accept: "application/json", "X-CSRF-TOKEN": await csrf(consolePage) },
+      data: { name: "Sample battery kiosk" },
+    });
+    expect(created.status()).toBe(201);
+    const { public_id } = await created.json() as Workstation;
+    await consolePage.goto(`${serviceDesk}/console?workstation=${public_id}`);
+    await expect(consoleBattery).toHaveCount(0);
+    await consolePage.getByRole("button", { name: "生成配对码" }).click();
+    const code = consolePage.getByTestId("desk-pair-code");
+    await expect(code).toHaveText(/^[23456789A-HJ-NP-Z]{8}$/);
+    await kiosk.getByLabel("配对码").fill(await code.innerText());
+    await kiosk.getByRole("button", { name: "配对访客屏" }).click();
+    await expect(kiosk.getByRole("heading", { name: "欢迎光临" })).toBeVisible();
+    for (let index = 0; index < 2; index++) {
+      expect((await poll()).headers()["tds-kiosk-battery"]).toBe("34;charging");
+    }
+    await expect(consoleBattery).toHaveText("电量 34%", { timeout: 10_000 });
+    await expect(consoleBattery).toHaveAccessibleName("电池电量 34%，正在充电");
+
+    await setBattery(0.2, false, Infinity);
+    await expect(indicator).toContainText("电量低");
+    await expect(consoleBattery).toHaveText("电量 20% 电量低", { timeout: 10_000 });
+    await consolePage.getByTestId("locale-toggle").click();
+    await expect(consoleBattery).toHaveText("Battery 20% Battery low");
+    await kiosk.getByRole("button", { name: "English" }).click();
+    await expect(indicator).toHaveAccessibleName("Battery 20%, battery low");
+    await expect(indicator).toContainText("Battery low");
+
+    await setBattery(1, true, 0);
+    await expect(indicator).toHaveCount(0);
+    expect((await poll()).headers()["tds-kiosk-battery"]).toBeUndefined();
+  } finally {
+    await visitorContext.close();
+  }
+});
+
 test("pairs a visitor kiosk and isolates each live service session", async ({
   browser,
   page: consolePage,

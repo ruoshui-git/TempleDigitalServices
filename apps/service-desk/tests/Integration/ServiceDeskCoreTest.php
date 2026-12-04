@@ -11,6 +11,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use stdClass;
@@ -23,6 +24,11 @@ final class ServiceDeskCoreTest extends FileBackedSqliteTestCase
     private const string STATION = '01K00DE0000000000000000001';
     private const string OTHER = '01K00DE0000000000000000002';
     private const string ASSET = '01K00DE0000000000000000003';
+    private const array NO_BATTERY = [
+        'battery_level' => null,
+        'battery_charging' => null,
+        'battery_reported_at' => null,
+    ];
 
     protected function setUp(): void
     {
@@ -60,6 +66,7 @@ final class ServiceDeskCoreTest extends FileBackedSqliteTestCase
                 'last_seen_at' => null,
                 'presence' => 'offline',
                 'paired' => false,
+                'battery' => null,
                 'active_session' => null,
             ]);
 
@@ -103,6 +110,9 @@ final class ServiceDeskCoreTest extends FileBackedSqliteTestCase
             ->withCookie(Devices::COOKIE, $token)
             ->getJson(self::ORIGIN . '/kiosk/state')
             ->assertOk();
+        $this->travel(5)->seconds();
+        $this->getJson(self::ORIGIN . '/kiosk/state', ['TDS-Kiosk-Battery' => '34;charging'])->assertOk();
+        self::assertDatabaseHas('workstations', ['public_id' => self::STATION, 'battery_level' => 34]);
         $code = $this
             ->actingAs($admin)
             ->post($endpoint . '/pairings')
@@ -115,27 +125,40 @@ final class ServiceDeskCoreTest extends FileBackedSqliteTestCase
             ?->getValue();
         self::assertIsString($second);
         self::assertNotSame($token, $second);
+        self::assertDatabaseHas('workstations', ['public_id' => self::STATION, ...self::NO_BATTERY]);
         $this
-            ->getJson(self::ORIGIN . '/kiosk/state', ['If-None-Match' => 'W/"' . self::STATION . '.0.0"'])
+            ->getJson(self::ORIGIN . '/kiosk/state', [
+                'If-None-Match' => 'W/"' . self::STATION . '.0.0"',
+                'TDS-Kiosk-Battery' => '35;discharging',
+            ])
             ->assertUnauthorized()
             ->assertJsonPath('error.code', 'E-AUTH');
         $this
             ->withCookie(Devices::COOKIE, $second)
             ->getJson(self::ORIGIN . '/kiosk/state')
             ->assertOk();
+        $this->travel(5)->seconds();
+        $this->getJson(self::ORIGIN . '/kiosk/state', ['TDS-Kiosk-Battery' => '35;discharging'])->assertOk();
+        $this
+            ->actingAs($employee)
+            ->delete($endpoint . '/pairing')
+            ->assertForbidden();
+        self::assertDatabaseHas('workstations', ['public_id' => self::STATION, 'battery_level' => 35]);
 
         $unused = $this
+            ->actingAs($admin)
             ->post($endpoint . '/pairings')
             ->assertCreated()
             ->json('code');
         $this->delete($endpoint . '/pairing')->assertNoContent();
-        $this->getJson(self::ORIGIN . '/kiosk/state')->assertUnauthorized();
+        $this->getJson(self::ORIGIN . '/kiosk/state', ['TDS-Kiosk-Battery' => '36;charging'])->assertUnauthorized();
+        self::assertDatabaseHas('workstations', ['public_id' => self::STATION, ...self::NO_BATTERY]);
         $this->postJson(self::ORIGIN . '/kiosk/pair', ['code' => $unused])->assertUnprocessable();
         $this
             ->postJson(self::ORIGIN . '/kiosk/pair', ['code' => '22222222'])
             ->assertTooManyRequests()
             ->assertJsonPath('error.code', 'E-RATE')
-            ->assertHeader('Retry-After', '60');
+            ->assertHeader('Retry-After', '50');
 
         $aged = $this
             ->post($endpoint . '/pairings')
@@ -356,6 +379,102 @@ final class ServiceDeskCoreTest extends FileBackedSqliteTestCase
         $this->getJson(self::ORIGIN . '/console/workstations')->assertJsonPath('0.presence', 'offline');
         DB::table('workstations')->update(['device_expires_at' => '2026-12-02 14:20:48']);
         $this->getJson($endpoint, ['If-None-Match' => $tag])->assertUnauthorized();
+    }
+
+    public function test_battery_reports_share_the_heartbeat_throttle_and_do_not_change_state_or_log(): void
+    {
+        $endpoint = self::ORIGIN . '/kiosk/state';
+        $tag = 'W/"' . self::STATION . '.0.0"';
+        $log = tempnam(sys_get_temp_dir(), 'tds-battery-log-');
+        self::assertIsString($log);
+        config(['logging.channels.security.handler_with.stream' => $log]);
+        Log::forgetChannel('security');
+
+        try {
+            $token = $this->device(self::STATION);
+            $this->getJson($endpoint, ['TDS-Kiosk-Battery' => '100;charging'])->assertUnauthorized();
+            $this->withCookie(Devices::COOKIE, $token);
+            $this->travel(4)->seconds();
+            $this
+                ->getJson($endpoint, ['TDS-Kiosk-Battery' => '100;charging'])
+                ->assertOk()
+                ->assertExactJson($this->idle(0));
+            self::assertDatabaseHas('workstations', self::NO_BATTERY);
+
+            $this->travel(1)->seconds();
+            $this
+                ->getJson($endpoint, ['TDS-Kiosk-Battery' => '100;charging', 'If-None-Match' => $tag])
+                ->assertStatus(304)
+                ->assertHeader('ETag', $tag)
+                ->assertNoContent(304);
+            $report = [
+                'battery_level' => 100,
+                'battery_charging' => 1,
+                'battery_reported_at' => '2026-12-02 14:20:17',
+            ];
+            self::assertDatabaseHas('workstations', [...$report, 'last_seen_at' => '2026-12-02 14:20:17']);
+
+            foreach ([
+                '00;charging',
+                '101;charging',
+                '-1;charging',
+                ' 9;charging',
+                "9;charging\n",
+                '9;Charging',
+                '9;discharging, 34;charging',
+                ['9;charging', '34;charging'],
+                null,
+            ] as $invalid) {
+                $this->travel(5)->seconds();
+                $headers = $invalid === null ? [] : ['TDS-Kiosk-Battery' => $invalid];
+                $this->getJson($endpoint, $headers)->assertOk()->assertHeader('ETag', $tag);
+                self::assertDatabaseHas('workstations', $report);
+            }
+            self::assertDatabaseHas('workstations', [...$report, 'last_seen_at' => '2026-12-02 14:21:02']);
+
+            $this->travel(5)->seconds();
+            $this->getJson($endpoint, ['TDS-Kiosk-Battery' => '0;discharging'])->assertOk()->assertHeader('ETag', $tag);
+            self::assertDatabaseHas('workstations', ['battery_level' => 0, 'battery_charging' => 0]);
+            self::assertSame('', file_get_contents($log));
+            self::assertDatabaseCount('audit_events', 0);
+        } finally {
+            Log::forgetChannel('security');
+            unlink($log);
+        }
+    }
+
+    public function test_console_battery_requires_a_recent_report_and_current_pairing_and_presence(): void
+    {
+        $kiosk = self::ORIGIN . '/kiosk/state';
+        $console = self::ORIGIN . '/console/workstations';
+        $token = $this->device(self::STATION);
+        $this->getJson($console)->assertUnauthorized();
+        $this->withCookie(Devices::COOKIE, $token)->actingAs(User::factory()->create());
+        $this->getJson($console)->assertOk()->assertJsonPath('0.battery', null);
+        $this->travel(5)->seconds();
+        $this->getJson($kiosk, ['TDS-Kiosk-Battery' => '20;discharging'])->assertOk();
+        $battery = ['level' => 20, 'charging' => false];
+        $this->getJson($console)->assertJsonPath('0.presence', 'online')->assertJsonPath('0.battery', $battery);
+        $this->travel(6)->seconds();
+        $this->getJson($console)->assertJsonPath('0.presence', 'stale')->assertJsonPath('0.battery', $battery);
+        $this->travel(25)->seconds();
+        $this->getJson($console)->assertJsonPath('0.presence', 'offline')->assertJsonPath('0.battery', null);
+
+        $this->travel(29)->seconds();
+        $this->getJson($kiosk)->assertOk();
+        $this->getJson($console)->assertJsonPath('0.battery', $battery);
+        $this->travel(1)->seconds();
+        $this->getJson($console)->assertJsonPath('0.presence', 'online')->assertJsonPath('0.battery', null);
+
+        $this->travel(4)->seconds();
+        $this->getJson($kiosk, ['TDS-Kiosk-Battery' => '21;charging'])->assertOk();
+        $this->getJson($console)->assertJsonPath('0.battery', ['level' => 21, 'charging' => true]);
+        DB::table('workstations')->update(['device_expires_at' => '2026-12-02 14:21:22']);
+        $this
+            ->getJson($console)
+            ->assertJsonPath('0.presence', 'online')
+            ->assertJsonPath('0.paired', false)
+            ->assertJsonPath('0.battery', null);
     }
 
     public function test_device_revoked_during_snapshot_cannot_receive_an_authenticated_304(): void

@@ -51,6 +51,9 @@ final class Devices
                     'paired_at' => null,
                     'device_expires_at' => null,
                     'last_seen_at' => null,
+                    'battery_level' => null,
+                    'battery_charging' => null,
+                    'battery_reported_at' => null,
                 ]);
         });
     }
@@ -91,6 +94,9 @@ final class Devices
             $station->paired_at = $timestamp;
             $station->device_expires_at = $expires->format('Y-m-d H:i:s');
             $station->last_seen_at = $timestamp;
+            $station->battery_level = null;
+            $station->battery_charging = null;
+            $station->battery_reported_at = null;
             $station->save();
             DeskAudit::pairing($station, 'workstation.paired');
             if ($rotated) {
@@ -145,10 +151,27 @@ final class Devices
             $current = self::resolve($request->cookie(self::COOKIE), $station->id);
             if ($current->last_seen_at === null || $current->last_seen_at <= $cutoff) {
                 $current->last_seen_at = $now->format('Y-m-d H:i:s');
+                self::recordBattery($current, $request->headers->all('TDS-Kiosk-Battery'));
                 $current->save();
             }
 
             return $current;
         });
+    }
+
+    /** @param list<string|null> $headers */
+    private static function recordBattery(Workstation $station, #[SensitiveParameter] array $headers): void
+    {
+        if (
+            count($headers) !== 1
+            || $headers[0] === null
+            || preg_match('/\A(100|[1-9]?[0-9]);(charging|discharging)\z/', $headers[0], $matches) !== 1
+        ) {
+            return;
+        }
+
+        $station->battery_level = (int) $matches[1];
+        $station->battery_charging = $matches[2] === 'charging';
+        $station->battery_reported_at = $station->last_seen_at;
     }
 }
