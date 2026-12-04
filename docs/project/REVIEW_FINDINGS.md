@@ -245,3 +245,16 @@ Reviewer: `codex_ws3` / `gpt-6.2-sol`, task `delegate-task:6e1fbd94-1c36-41d4-9e
 | ID | Sev | Finding (short) | Disposition |
 | --- | --- | --- | --- |
 | M10R3-01 | Low | GRUB password rollback restores the script but not the generated menu | Fixed by root in the runbook: regenerate with `update-grub` and `chmod 0600`, then verify the previous password |
+
+## M11 retire Veyon review
+
+Reviewer: `codex_ws5` / `gpt-6.2-sol`, task `delegate-task:1af994d7-6776-4610-b382-de95de8d2ac9`, at `0beb524`. Verdict: merge with fixes. Root verified the reasoning for each finding. CONTRACTS v1.5 conformance, the migration and the publication scan were clean.
+
+| ID | Sev | Finding (short) | Disposition |
+| --- | --- | --- | --- |
+| M11R-01 | Medium | Outage-to-connecting-page can reach 18–20 s, over the approved 15 s bound | Accepted. Fix task 11.4: monotonic deadlines and fake-clock tests. |
+| M11R-02 | Medium | An interrupted `dpkg --purge` can leave Veyon enabled with its readiness marker | Accepted. Fix task 11.4: remove the marker and mask the unit before fallible steps. |
+| M11R-03 | Medium | The v1→v2 upgrade resets unrelated UFW policy | Accepted. Fix task 11.4: reset only on fresh installs. |
+| M11R-04 | Low | Loopback DNS stub contradicts "listens on no TCP port" | Accepted by root as a contract clarification: no network-reachable TCP listener; the loopback resolver stub is allowed (v1.3 §11.6). |
+| M11R-05 | Low | A `top_level` screen presented before the upgrade offers a launch that always fails | Accepted as a residual, not fixed. It needs a screen already presented during the upgrade; the visitor can request return and staff can present a new screen. End sessions before upgrading. |
+| M11R-06 | Low | A cleanup test could unlink a file in the checkout | Accepted. Fix task 11.4. |

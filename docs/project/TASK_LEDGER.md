@@ -149,3 +149,5 @@ Planned under D-026 against CONTRACTS v1.5 and [kiosk-install contract v1.3](con
 | 11.1 | Guest and offline installer, `codex_ws3` / `gpt-6.2-sol` | `delegate-task:5dc26f27-5aa4-4e83-8068-5a3ee1bd53b3` | Integrated `22948ba`. |
 | 11.2 | Windows tooling, `codex_ws4` / `gpt-6.2-sol` | `delegate-task:ad222b69-2069-4493-b4c1-5967b4215693` | Integrated `a614771`. |
 | 11.3 | Service Desk, `codex_ws2` / `gpt-6.2-sol` | `delegate-task:833dac9f-d5e2-4a8a-a02a-eb5babc906fe` | Integrated `954953d`. |
+| 11.R | Independent review, `codex_ws5` / `gpt-6.2-sol` | `delegate-task:1af994d7-6776-4610-b382-de95de8d2ac9` | Merge with fixes at `0beb524`. Three Medium and three Low findings (REVIEW_FINDINGS M11R). Root gate at `0beb524`: WSL check of both apps passed (180 Service Desk, 172 Check Collect); Windows 43 prep + 52 USB, 43 guest, 27 installer, 148 safety and 50 USB, 0 failed. |
+| 11.4 | Review fixes M11R-01, -02, -03, -06 and a fresh-media VM install, `codex_ws3` / `gpt-6.2-sol` | `delegate-task:29f10ff4-a808-47ca-b54c-2e9059e4b03e` | Running |
