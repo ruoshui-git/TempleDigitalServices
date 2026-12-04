@@ -162,4 +162,5 @@ Planned under D-027 against CONTRACTS v1.6 and [kiosk-install contract v1.4](con
 
 | Task | Assignment | Delegate task identifier | State |
 | --- | --- | --- | --- |
-| 12.0 | Orchestrator, `codex_ws2` / `gpt-6.2-sol` (high) | `delegate-task:1841fa14-4bd2-4a31-8507-da074186c54a` | Running |
+| 12.0 | Orchestrator, `codex_ws2` / `gpt-6.2-sol` (high) | `delegate-task:1841fa14-4bd2-4a31-8507-da074186c54a` | Failed: usage limit (workspace out of credits) before any commit. |
+| 12.0b | Orchestrator, `codex_ws3` / `gpt-6.2-sol` (high); workers on `codex_ws3` and `codex_ws4` | `delegate-task:8b6506cd-80fe-4970-8bc1-c66ceb7ed096` | Running |
