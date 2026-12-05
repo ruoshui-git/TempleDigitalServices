@@ -20,13 +20,15 @@ Add `-WhatIf` to validate the certificate and preview the changes. For a custom 
 
 Setup creates the passwordless standard account **tdskiosk** and configures automatic sign-in. That account starts Chrome instead of the Windows desktop. Its browser policy, trusted site CA, accessibility shortcut settings, and notification settings apply to that account. Setup stores the kiosk program in `%ProgramData%\TempleDigitalServices\kiosk` and keeps the original automatic sign-in and optional power settings in an administrators-only folder.
 
+Setup clears any existing `AutoLogonCount` so automatic sign-in does not expire. Removal restores the recorded value, including its original registry type. Windows manages other sign-in metadata such as `AutoLogonSID` and `AutoLogonChecked`.
+
 Restart Windows. The kiosk shows **正在连接服务台… · Connecting to Service Desk…** until the host answers. Issue a fresh [pairing code](KIOSK_SETUP.md#pairing-and-acceptance) and enter it at the kiosk. Chrome keeps pairing in the kiosk account's browser profile. If you change the kiosk origin and the screen asks to pair again, issue a new code.
 
 ## Switch to a staff account
 
 Press **Ctrl+Alt+Del**, choose **Switch user**, and sign in to your staff account. To return, use **Switch user** and select **tdskiosk**. Signing out of the kiosk normally signs it straight back in. Task Manager, Lock, and Change a password are disabled for the kiosk account.
 
-To update the kiosk settings, rerun the install command from the administrator session. Setup may sign out the running kiosk to update its profile and program files. Restart after setup finishes.
+To update the kiosk settings, rerun the install command from the administrator session. Setup stages the new files before it signs out the kiosk. If the update fails, setup restores the previous kiosk settings. If Windows also prevents restoration, setup reports the failure and keeps the recovery files in the administrators-only directory. Restart after setup finishes.
 
 ## Remove the kiosk
 

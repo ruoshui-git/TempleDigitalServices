@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Management;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.InteropServices;
@@ -226,23 +227,42 @@ namespace TempleDigitalServices
                 UseShellExecute = false
             };
             window.Hide();
+            var failures = new ChromeRestartDelay();
+            int session;
+            using (var current = Process.GetCurrentProcess()) session = current.SessionId;
             while (true)
             {
                 try
                 {
-                    using (var browser = Process.Start(start))
+                    // WMI discovery runs away from the UI thread that services the keyboard hook.
+                    int? owner = await Task.Run(() => ChromeProfile.FindOwner(session, profile));
+                    var lifetime = Stopwatch.StartNew();
+                    using (var browser = ChromeProfile.OpenOrLaunch(owner, GetRunningProcess, () => Process.Start(start)))
                     {
-                        window.Hide();
-                        while (!browser.HasExited)
-                            await Task.Delay(250);
+                        if (browser != null)
+                        {
+                            window.Hide();
+                            while (!browser.HasExited)
+                                await Task.Delay(250);
+                        }
                     }
+                    await Task.Delay(failures.AfterExit(lifetime.Elapsed));
                 }
-                catch (System.ComponentModel.Win32Exception)
+                catch (System.ComponentModel.Win32Exception) { window.Show(); }
+                catch (ManagementException) { window.Show(); }
+                catch (UnauthorizedAccessException) { window.Show(); }
+                catch (System.Runtime.InteropServices.COMException) { window.Show(); }
+                if (window.Visible)
                 {
-                    window.Show();
+                    await Task.Delay(failures.AfterExit(TimeSpan.Zero));
                 }
-                await Task.Delay(1000);
             }
+        }
+
+        private static Process GetRunningProcess(int id)
+        {
+            try { return Process.GetProcessById(id); }
+            catch (ArgumentException) { return null; } // The discovered process exited.
         }
 
         private static async Task<bool> IsUp(HttpClient client, Uri probe)
@@ -254,6 +274,80 @@ namespace TempleDigitalServices
             }
             catch (HttpRequestException) { return false; }
             catch (TaskCanceledException) { return false; }
+        }
+    }
+
+    public sealed class ChromeRestartDelay
+    {
+        private int seconds = 1;
+
+        public int AfterExit(TimeSpan lifetime)
+        {
+            if (lifetime >= TimeSpan.FromSeconds(5))
+            {
+                seconds = 1;
+                return 1000;
+            }
+            int delay = seconds * 1000;
+            seconds = Math.Min(seconds * 2, 16);
+            return delay;
+        }
+    }
+
+    public static class ChromeProfile
+    {
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern IntPtr CommandLineToArgvW(string commandLine, out int count);
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr LocalFree(IntPtr address);
+
+        public static Process OpenOrLaunch(int? owner, Func<int, Process> open, Func<Process> launch)
+        {
+            return owner.HasValue ? open(owner.Value) : launch();
+        }
+
+        public static bool OwnsProfile(string commandLine, string profile)
+        {
+            if (String.IsNullOrWhiteSpace(commandLine)) return false;
+            int count;
+            IntPtr arguments = CommandLineToArgvW(commandLine, out count);
+            if (arguments == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+            try
+            {
+                const string profileSwitch = "--user-data-dir=";
+                string suppliedProfile = null;
+                for (int index = 1; index < count; index++)
+                {
+                    string argument = Marshal.PtrToStringUni(Marshal.ReadIntPtr(arguments, index * IntPtr.Size));
+                    if (argument == "--") break;
+                    if (argument.StartsWith("--type=", StringComparison.Ordinal)) return false;
+                    if (argument.StartsWith(profileSwitch, StringComparison.Ordinal))
+                        suppliedProfile = argument.Substring(profileSwitch.Length);
+                }
+                return suppliedProfile != null &&
+                    String.Equals(suppliedProfile.Replace('/', '\\').TrimEnd('\\'), profile.TrimEnd('\\'),
+                        StringComparison.OrdinalIgnoreCase);
+            }
+            finally { LocalFree(arguments); }
+        }
+
+        internal static int? FindOwner(int session, string profile)
+        {
+            string query = "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name='chrome.exe' AND SessionId=" +
+                session.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            using (var search = new ManagementObjectSearcher(query))
+            using (var processes = search.Get())
+            {
+                foreach (ManagementObject process in processes)
+                {
+                    using (process)
+                    {
+                        if (OwnsProfile((string)process["CommandLine"], profile))
+                            return Convert.ToInt32(process["ProcessId"]);
+                    }
+                }
+            }
+            return null;
         }
     }
 }

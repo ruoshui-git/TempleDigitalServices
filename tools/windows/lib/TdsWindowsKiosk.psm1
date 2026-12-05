@@ -144,11 +144,13 @@ function Get-TdsWindowsCertificateBytes([string]$Path, [string]$SetupUrl) {
 
 function New-TdsWindowsKioskPlan {
     param($Endpoint, [string]$Fingerprint, [string]$Root, [string]$ChromePath, [string]$ComputerName,
-        [switch]$NoChMeetings, [switch]$NeverSleep, [switch]$Remove, [bool]$ManagedInstall = $false)
+        [switch]$NoChMeetings, [switch]$NeverSleep, [switch]$Remove, [bool]$ManagedInstall = $false,
+        [bool]$HasAutoLogonCount = $false)
 
     $shell = Join-Path $Root 'TdsKioskShell.exe'
     $config = Join-Path $Root 'kiosk.json'
     $winlogon = [ordered]@{
+        AutoLogonCount = $null
         DefaultUserName = $script:AccountName
         DefaultDomainName = $ComputerName
         DefaultPassword = ''
@@ -160,7 +162,7 @@ function New-TdsWindowsKioskPlan {
         if ($ManagedInstall) {
             $steps.Add('Pause automatic sign-in while removing the kiosk.')
             $steps.Add('Sign out only the recorded tdskiosk SID and delete its local account and profile.')
-            $steps.Add('Restore the five saved HKLM Winlogon values and saved AC timeouts, if any.')
+            $steps.Add('Restore the saved HKLM Winlogon values, including the previous AutoLogonCount if recorded, and saved AC timeouts.')
             $steps.Add('Remove the kiosk program files and saved state.')
         } else {
             $steps.Add('No recorded Windows kiosk installation. Leave local accounts and settings untouched.')
@@ -201,11 +203,13 @@ function New-TdsWindowsKioskPlan {
         $script:ChromeKey = $policy
     }
     $steps.Add("Prepare $Root (Administrators and SYSTEM full control; Users read and execute). Keep restoration data administrator-only.")
-    $steps.Add('Create or verify the passwordless standard account tdskiosk (Service Desk Kiosk); sign out an existing managed kiosk session if needed.')
+    if ($HasAutoLogonCount) { $steps.Add('Found a Winlogon AutoLogonCount. Save it for removal and clear it during setup.') }
     if ($ChromePath) { $steps.Add("Use machine-wide Google Chrome at $ChromePath.") }
     else { $steps.Add('Install machine-wide Google Chrome with winget (Google.Chrome).') }
     $steps.Add("Compile $shell with Windows PowerShell 5.1.")
     $steps.Add("Write $config with $($Endpoint.KioskUrl) and the machine-wide Chrome path.")
+    $steps.Add('Stage both program files and capture live settings before pausing an existing kiosk.')
+    $steps.Add('Create or verify the passwordless standard account tdskiosk (Service Desk Kiosk); sign out an existing managed kiosk session if needed.')
     $steps.Add('Create the profile offline if missing and load only the tdskiosk hive.')
     foreach ($key in $userSettings.Keys) {
         foreach ($name in $userSettings[$key].Keys) {
@@ -220,6 +224,7 @@ function New-TdsWindowsKioskPlan {
     $steps.Add('Save the original HKLM Winlogon values before enabling automatic sign-in.')
     foreach ($name in $winlogon.Keys) {
         $value = $winlogon[$name]
+        if ($name -eq 'AutoLogonCount') { $value = '<delete if present>' }
         if ($name -eq 'DefaultDomainName') { $value = '<this PC>' }
         if ($name -eq 'DefaultPassword') { $value = '<empty string>' }
         $steps.Add("HKLM\$script:Winlogon\$name = $value")
@@ -239,7 +244,7 @@ try {
     $paths = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('__PATHS__')) -split "\x00"
     Add-Type -Path $paths[0] -OutputAssembly $paths[1] -OutputType WindowsApplication -ReferencedAssemblies @(
         'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll',
-        'System.Net.Http.dll', 'System.Web.Extensions.dll'
+        'System.Net.Http.dll', 'System.Web.Extensions.dll', 'System.Management.dll'
     )
 } catch { Write-Error $_; exit 1 }
 '@
@@ -508,9 +513,7 @@ function Assert-TdsKioskNoReparse([string]$Path) {
     }
 }
 
-function Assert-TdsKioskDirectory([string]$Path, [bool]$Private) {
-    Assert-TdsKioskNoReparse $Path
-    $acl = Get-Acl -LiteralPath $Path
+function Assert-TdsKioskAcl($Acl, [bool]$Private, [bool]$Directory) {
     $trusted = @('S-1-5-18', 'S-1-5-32-544')
     if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted -or
         ($Private -and !$acl.AreAccessRulesProtected)) {
@@ -520,13 +523,38 @@ function Assert-TdsKioskDirectory([string]$Path, [bool]$Private) {
         [Security.AccessControl.FileSystemRights]::Delete -bor
         [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
         [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
-        [Security.AccessControl.FileSystemRights]::TakeOwnership
+        [Security.AccessControl.FileSystemRights]::TakeOwnership -bor 0x50000000 # GENERIC_ALL and GENERIC_WRITE
+    $userCanReadAndExecute = $false
+    $readAndExecute = [Security.AccessControl.FileSystemRights]::ReadAndExecute
     foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
-        if ($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -in $trusted) { continue }
-        if ($Private -or (($rule.FileSystemRights -band $mask) -and $rule.PropagationFlags -notmatch 'InheritOnly')) {
-            throw 'The kiosk directory grants unsafe permissions.'
+        $inheritOnly = ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -ne 0
+        $sid = $rule.IdentityReference.Value
+        if ($rule.AccessControlType -eq 'Deny') {
+            if (!$Private -and !$Directory -and !$inheritOnly -and
+                $sid -in 'S-1-5-32-545', 'S-1-5-11', 'S-1-5-4', 'S-1-1-0' -and
+                ($rule.FileSystemRights -band $readAndExecute)) {
+                throw 'The kiosk file denies access needed by the local kiosk account.'
+            }
+            continue
+        }
+        if ($sid -in $trusted) { continue }
+        $reachesChildren = $Directory -and $rule.InheritanceFlags -ne 'None'
+        if ((!$inheritOnly -or $reachesChildren) -and ($Private -or ($rule.FileSystemRights -band $mask))) {
+            throw 'The kiosk path grants unsafe permissions.'
+        }
+        if (!$inheritOnly -and $sid -eq 'S-1-5-32-545' -and
+            ($rule.FileSystemRights -band $readAndExecute) -eq $readAndExecute) {
+            $userCanReadAndExecute = $true
         }
     }
+    if (!$Private -and !$Directory -and !$userCanReadAndExecute) {
+        throw 'The kiosk file does not grant the local Users group read and execute access.'
+    }
+}
+
+function Assert-TdsKioskPathAcl([string]$Path, [bool]$Private, [bool]$Directory) {
+    Assert-TdsKioskNoReparse $Path
+    Assert-TdsKioskAcl (Get-Acl -LiteralPath $Path) $Private $Directory
 }
 
 function Save-TdsKioskState([string]$Path, $State) {
@@ -554,31 +582,58 @@ function Get-TdsKioskWinlogonSnapshot($Names) {
     $snapshot
 }
 
+function Test-TdsKioskAutoLogonCount {
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($script:Winlogon)
+    try { 'AutoLogonCount' -in $key.GetValueNames() }
+    finally { $key.Dispose() }
+}
+
+function Save-TdsKioskOriginalWinlogon($State, $Names, $LiveWinlogon) {
+    if (!$State.WinlogonNames) {
+        # The first installer recorded the five existing values, even when some were absent.
+        $State.WinlogonNames = @($Names | Where-Object { $_ -ne 'AutoLogonCount' })
+    }
+    foreach ($name in $Names) {
+        if ($name -notin $State.WinlogonNames) {
+            if ($LiveWinlogon.ContainsKey($name)) { $State.Winlogon[$name] = $LiveWinlogon[$name] }
+            $State.WinlogonNames += $name
+        }
+    }
+}
+
 function Restore-TdsKioskWinlogon($Names, $Snapshot) {
     $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($script:Winlogon, $true)
-    try {
-        foreach ($name in $Names) {
-            $original = $Snapshot[$name]
-            if (!$original) { $key.DeleteValue($name, $false) }
-            else {
-                $value = $original.Value
-                switch ($original.Kind) {
-                    'MultiString' { $value = [string[]]$value }
-                    'Binary' { $value = [byte[]]$value }
-                }
-                $key.SetValue($name, $value, [Microsoft.Win32.RegistryValueKind]$original.Kind)
+    try { Restore-TdsKioskRegistryValues $key $Names $Snapshot }
+    finally { $key.Dispose() }
+}
+
+function Restore-TdsKioskRegistryValues($Key, $Names, $Snapshot) {
+    foreach ($name in $Names) {
+        $original = $Snapshot[$name]
+        if (!$original) { $Key.DeleteValue($name, $false) }
+        else {
+            $value = $original.Value
+            switch ($original.Kind) {
+                'MultiString' { $value = [string[]]$value }
+                'Binary' { $value = [byte[]]$value }
             }
+            $Key.SetValue($name, $value, [Microsoft.Win32.RegistryValueKind]$original.Kind)
         }
-    } finally { $key.Dispose() }
+    }
 }
 
 function Set-TdsKioskWinlogon($Values) {
     $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($script:Winlogon, $true)
     try {
-        foreach ($name in $Values.Keys) {
-            $key.SetValue($name, $Values[$name], [Microsoft.Win32.RegistryValueKind]::String)
-        }
+        Write-TdsKioskRegistryValues $key $Values
     } finally { $key.Dispose() }
+}
+
+function Write-TdsKioskRegistryValues($Key, $Values) {
+    foreach ($name in $Values.Keys) {
+        if ($null -eq $Values[$name]) { $Key.DeleteValue($name, $false) }
+        else { $Key.SetValue($name, $Values[$name], [Microsoft.Win32.RegistryValueKind]::String) }
+    }
 }
 
 function Get-TdsKioskProfilePath([string]$Sid) {
@@ -633,7 +688,7 @@ function Set-TdsKioskUserRoot([string]$Sid, $Certificate, [string[]]$ManagedThum
     }
 }
 
-function Set-TdsKioskUserSettings($Plan, [string]$Sid, $Certificate, [string[]]$ManagedThumbprints) {
+function Set-TdsKioskUserSettings($Plan, [string]$Sid, $Certificate, [string[]]$ManagedThumbprints, $Live, [switch]$Restore) {
     if (Test-TdsKioskHiveLoaded $Sid) { throw 'The kiosk profile must be unloaded before setup.' }
     $profile = Get-TdsKioskProfilePath $Sid
     if (!$profile) {
@@ -650,6 +705,16 @@ function Set-TdsKioskUserSettings($Plan, [string]$Sid, $Certificate, [string[]]$
     & $reg load "HKU\$Sid" $hivePath 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not load the offline tdskiosk registry hive.' }
     try {
+        if ($Restore) {
+            & $reg restore "HKU\$Sid" $Live.HiveBackup 2>$null | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Could not restore the tdskiosk profile hive.' }
+            return
+        }
+        if ($Live.ProfileExisted) {
+            & $reg save "HKU\$Sid" $Live.HiveBackup /y 2>$null | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Could not save the tdskiosk profile hive before updating it.' }
+            $Live.HiveSaved = $true
+        }
         $hive = [Microsoft.Win32.Registry]::Users.OpenSubKey($Sid, $true)
         try {
             foreach ($path in $Plan.UserSettings.Keys) {
@@ -705,22 +770,17 @@ function Set-TdsKioskAcPower($Values, [guid]$Scheme) {
     [TempleDigitalServices.KioskNative]::RefreshPower($Scheme)
 }
 
-function Set-TdsKioskNeverSleep($State, [string]$StatePath) {
+function Get-TdsKioskAcPower {
     $scheme = [TempleDigitalServices.KioskNative]::ActiveScheme()
-    $id = $scheme.ToString()
-    if (!$State.Power.ContainsKey($id)) {
-        $values = @{}
-        foreach ($name in $script:PowerSettings.Keys) {
-            $setting = $script:PowerSettings[$name]
-            $values[$name] = [TempleDigitalServices.KioskNative]::ReadPower($scheme, $setting.Group, $setting.Setting)
-        }
-        $State.Power[$id] = $values
-        Save-TdsKioskState $StatePath $State
+    $values = @{}
+    foreach ($name in $script:PowerSettings.Keys) {
+        $setting = $script:PowerSettings[$name]
+        $values[$name] = [TempleDigitalServices.KioskNative]::ReadPower($scheme, $setting.Group, $setting.Setting)
     }
-    Set-TdsKioskAcPower @{ Sleep = 0; Display = 0 } $scheme
+    @{ Scheme = $scheme; Values = $values }
 }
 
-function Set-TdsKioskProgramFiles($Plan, [string]$Source, [string]$PrivatePath) {
+function Stage-TdsKioskProgramFiles($Plan, [string]$Source, [string]$StagePath) {
     $chrome = Get-TdsWindowsChromePath
     if (!$chrome) {
         $winget = Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue
@@ -733,25 +793,23 @@ function Set-TdsKioskProgramFiles($Plan, [string]$Source, [string]$PrivatePath) 
         $chrome = Get-TdsWindowsChromePath
         if (!$chrome) { throw 'winget did not install machine-wide Google Chrome.' }
     }
-    $pendingShell = Join-Path $PrivatePath 'pending-shell.exe'
-    $pendingConfig = Join-Path $PrivatePath 'pending-config.json'
-    foreach ($path in $pendingShell, $pendingConfig, $Plan.Shell, $Plan.Config) {
-        if ([IO.File]::Exists($path)) { Assert-TdsKioskNoReparse $path }
+    Build-TdsWindowsKioskShell $Source (Join-Path $StagePath 'pending-shell.exe')
+    [IO.File]::WriteAllText((Join-Path $StagePath 'pending-config.json'), (@{
+        KioskUrl = $Plan.Endpoint.KioskUrl
+        ChromePath = $chrome
+    } | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+}
+
+function Copy-TdsKioskProgramFile([string]$Source, [string]$Destination, [string]$RestoreAcl) {
+    # New files inherit the public directory's ACL. An existing destination
+    # was checked before capturing it and is checked again after the copy.
+    [IO.File]::Copy($Source, $Destination, $true)
+    if ($RestoreAcl) {
+        $security = [Security.AccessControl.FileSecurity]::new()
+        $security.SetSecurityDescriptorSddlForm($RestoreAcl)
+        Set-Acl -LiteralPath $Destination -AclObject $security
     }
-    try {
-        [IO.File]::Delete($pendingShell)
-        Build-TdsWindowsKioskShell $Source $pendingShell
-        [IO.File]::WriteAllText($pendingConfig, (@{
-            KioskUrl = $Plan.Endpoint.KioskUrl
-            ChromePath = $chrome
-        } | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
-        # Copy to the public kiosk directory so new files inherit its read/execute ACL.
-        [IO.File]::Copy($pendingShell, $Plan.Shell, $true)
-        [IO.File]::Copy($pendingConfig, $Plan.Config, $true)
-    } finally {
-        [IO.File]::Delete($pendingShell)
-        [IO.File]::Delete($pendingConfig)
-    }
+    Assert-TdsKioskPathAcl $Destination $false $false
 }
 
 function Get-TdsWindowsKioskPaths([string]$Root) {
@@ -759,79 +817,196 @@ function Get-TdsWindowsKioskPaths([string]$Root) {
     [pscustomobject]@{ Private = $private; State = (Join-Path $private 'restore.clixml') }
 }
 
+function Invoke-TdsKioskUpdate($Live, [scriptblock]$Stage, [scriptblock]$Capture, [scriptblock]$Apply, [scriptblock]$Rollback) {
+    & $Stage $Live
+    & $Capture $Live
+    try { & $Apply $Live }
+    catch {
+        $applyError = $_
+        $Live.KeepRollback = $true
+        try { & $Rollback $Live }
+        catch { throw "$($applyError.Exception.Message) $($_.Exception.Message)" }
+        $Live.KeepRollback = $false
+        throw $applyError
+    }
+}
+
+function Restore-TdsKioskUpdate($Plan, $Live, $Paths, [string]$StagePath) {
+    $failures = [Collections.Generic.List[string]]::new()
+    if ($Live.ProfileTouched) {
+        try {
+            if ($Live.HiveSaved) { Set-TdsKioskUserSettings $Plan $Live.Sid $null @() $Live -Restore }
+            elseif (!$Live.ProfileExisted -and (Get-TdsKioskProfilePath $Live.Sid)) {
+                [TempleDigitalServices.KioskNative]::DeleteLocalProfile($Live.Sid)
+            }
+        } catch { $failures.Add('profile hive') }
+    }
+    if ($Live.FilesTouched) {
+        foreach ($file in $Live.ProgramFiles) {
+            try {
+                if ($file.Existed) { Copy-TdsKioskProgramFile $file.Backup $file.Target $file.Sddl }
+                else { [IO.File]::Delete($file.Target) }
+            } catch { $failures.Add('program file') }
+        }
+    }
+    if ($Live.PowerTouched) {
+        try { Set-TdsKioskAcPower $Live.Power['Values'] $Live.Power.Scheme }
+        catch { $failures.Add('AC timeouts') }
+    }
+    if ($Live.StateTouched) {
+        try {
+            if ($Live.StateExisted) { [IO.File]::Copy((Join-Path $StagePath 'previous.clixml'), $Paths.State, $true) }
+            else { [IO.File]::Delete($Paths.State) }
+            [IO.File]::Delete("$($Paths.State).pending")
+        } catch { $failures.Add('restoration record') }
+    }
+    if ($Live.AccountTouched) {
+        try {
+            if (!$Live.AccountExisted) { Remove-LocalUser -SID $Live.Sid -Confirm:$false }
+            elseif ($Live.AccountEnabled -and !$failures.Count) { Enable-LocalUser -SID $Live.Sid -Confirm:$false }
+            else { Disable-LocalUser -SID $Live.Sid -Confirm:$false }
+        } catch { $failures.Add('account state') }
+    }
+    if ($Live.WinlogonTouched) {
+        try { Restore-TdsKioskWinlogon $Plan.Winlogon.Keys $Live.Winlogon }
+        catch { $failures.Add('Winlogon') }
+    }
+    if ($failures.Count) {
+        throw "Kiosk rollback could not restore $($failures -join ', '). Recovery files remain in $StagePath."
+    }
+}
+
 function Invoke-TdsWindowsKioskInstall($Plan, $Certificate, [string]$Source) {
     $paths = Get-TdsWindowsKioskPaths $Plan.Root
     $parent = Split-Path -Parent $Plan.Root
     Assert-TdsKioskNoReparse (Split-Path -Parent $parent)
     $createdParent = [TempleDigitalServices.KioskNative]::CreateKioskDirectory($parent, $true)
-    Assert-TdsKioskDirectory $parent $false
+    Assert-TdsKioskPathAcl $parent $false $true
     [void][TempleDigitalServices.KioskNative]::CreateKioskDirectory($Plan.Root, $true)
-    Assert-TdsKioskDirectory $Plan.Root $false
+    Assert-TdsKioskPathAcl $Plan.Root $false $true
     [void][TempleDigitalServices.KioskNative]::CreateKioskDirectory($paths.Private, $false)
-    Assert-TdsKioskDirectory $paths.Private $true
-
-    $hasState = [IO.File]::Exists($paths.State)
-    if ($hasState) {
-        Assert-TdsKioskNoReparse $paths.State
-        $state = Import-Clixml -LiteralPath $paths.State
-        if ($state.Version -ne 1) { throw 'The kiosk restoration record has an unsupported version.' }
-    } else {
-        $state = @{
-            Version = 1; Sid = ''; Power = @{}; Thumbprints = @(); CreatedParent = $createdParent
-            Winlogon = (Get-TdsKioskWinlogonSnapshot $Plan.Winlogon.Keys)
-        }
-        Save-TdsKioskState $paths.State $state
+    Assert-TdsKioskPathAcl $paths.Private $true $true
+    $stagePath = Join-Path $paths.Private 'update'
+    if (![TempleDigitalServices.KioskNative]::CreateKioskDirectory($stagePath, $false)) {
+        throw 'A previous setup left recovery files in the kiosk administrator directory.'
     }
-
-    $account = Get-TdsWindowsKioskAccount
-    $recordedSid = $state.Sid
-    Assert-TdsWindowsKioskAccount $account $recordedSid
-    if ($account) {
-        $sessions = [TempleDigitalServices.KioskNative]::KioskSessions([Environment]::MachineName, $script:AccountName)
-        if (($sessions.Count -and !$recordedSid) -or [Diagnostics.Process]::GetCurrentProcess().SessionId -in $sessions) {
-            throw 'Run setup from the administrator session after signing out the existing tdskiosk.'
-        }
-        $state.Sid = $account.SID.Value
-        Save-TdsKioskState $paths.State $state
-        if ($recordedSid) { Set-TdsKioskWinlogon ([ordered]@{ AutoAdminLogon = '0'; ForceAutoLogon = '0' }) }
-        Disable-LocalUser -SID $account.SID -Confirm:$false
-        Stop-TdsKioskSessions $account.SID.Value $sessions
-        [TempleDigitalServices.KioskNative]::SetBlankPassword($script:AccountName)
-    } else {
-        if ($recordedSid -and (Get-TdsKioskProfilePath $recordedSid)) {
-            throw 'The recorded kiosk account is missing. Run -Remove to retire its old profile, then run setup.'
-        }
-        $newAccount = @{
-            Name = $script:AccountName; FullName = 'Service Desk Kiosk'; Description = $script:AccountDescription
-            Disabled = $true; NoPassword = $true; UserMayNotChangePassword = $true; Confirm = $false
-        }
-        $account = New-LocalUser @newAccount
+    Assert-TdsKioskPathAcl $stagePath $true $true
+    $live = @{
+        HiveBackup = (Join-Path $stagePath 'profile.hiv')
+        ProgramFiles = @(
+            @{ Target = $Plan.Shell; Backup = (Join-Path $stagePath 'previous.exe'); Pending = (Join-Path $stagePath 'pending-shell.exe') }
+            @{ Target = $Plan.Config; Backup = (Join-Path $stagePath 'previous.json'); Pending = (Join-Path $stagePath 'pending-config.json') }
+        )
     }
-    $sid = $account.SID.Value
-    $state.Sid = $sid
-    $state.Thumbprints = @($state.Thumbprints + $Certificate.Thumbprint | Select-Object -Unique)
-    Save-TdsKioskState $paths.State $state
-    $accountSettings = @{
-        SID = $account.SID; FullName = 'Service Desk Kiosk'; AccountNeverExpires = $true
-        PasswordNeverExpires = $true; UserMayChangePassword = $false; Confirm = $false
-    }
-    Set-LocalUser @accountSettings
-    $users = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
-    if (!(Get-LocalGroupMember -SID $users | Where-Object SID -eq $account.SID)) {
-        Add-LocalGroupMember -SID $users -Member $account -Confirm:$false
-    }
-
-    Set-TdsKioskProgramFiles $Plan $Source $paths.Private
-    Set-TdsKioskUserSettings $Plan $sid $Certificate $state.Thumbprints
-    $state.Thumbprints = @($Certificate.Thumbprint)
-    Save-TdsKioskState $paths.State $state
-    if ($Plan.NeverSleep) { Set-TdsKioskNeverSleep $state $paths.State }
-    Enable-LocalUser -SID $account.SID -Confirm:$false
-    $before = Get-TdsKioskWinlogonSnapshot $Plan.Winlogon.Keys
-    try { Set-TdsKioskWinlogon $Plan.Winlogon }
-    catch {
-        Restore-TdsKioskWinlogon $Plan.Winlogon.Keys $before
-        throw
+    try {
+        Invoke-TdsKioskUpdate $live -Stage {
+            Stage-TdsKioskProgramFiles $Plan $Source $stagePath
+        } -Capture {
+            param($snapshot)
+            $snapshot.Winlogon = Get-TdsKioskWinlogonSnapshot $Plan.Winlogon.Keys
+            $snapshot.StateExisted = [IO.File]::Exists($paths.State)
+            if ($snapshot.StateExisted) {
+                Assert-TdsKioskNoReparse $paths.State
+                [IO.File]::Copy($paths.State, (Join-Path $stagePath 'previous.clixml'))
+            }
+            foreach ($file in $snapshot.ProgramFiles) {
+                $file.Existed = [IO.File]::Exists($file.Target)
+                if ($file.Existed) {
+                    Assert-TdsKioskNoReparse $file.Target
+                    $acl = Get-Acl -LiteralPath $file.Target
+                    Assert-TdsKioskAcl $acl $false $false
+                    $file.Sddl = $acl.Sddl
+                    [IO.File]::Copy($file.Target, $file.Backup)
+                }
+            }
+            if ($Plan.NeverSleep) { $snapshot.Power = Get-TdsKioskAcPower }
+            $snapshot.Account = Get-TdsWindowsKioskAccount
+            $snapshot.AccountExisted = [bool]$snapshot.Account
+            if ($snapshot.AccountExisted) {
+                $snapshot.AccountEnabled = $snapshot.Account.Enabled
+                $snapshot.Sid = $snapshot.Account.SID.Value
+                $snapshot.ProfileExisted = [bool](Get-TdsKioskProfilePath $snapshot.Sid)
+            }
+            Save-TdsKioskState (Join-Path $stagePath 'live.clixml') @{
+                Sid = $snapshot.Sid; AccountEnabled = $snapshot.AccountEnabled
+                Winlogon = $snapshot.Winlogon; Power = $snapshot.Power; ProgramFiles = $snapshot.ProgramFiles
+            }
+        } -Apply {
+            param($snapshot)
+            $state = @{
+                Version = 1; Sid = ''; Power = @{}; Thumbprints = @(); CreatedParent = $createdParent
+                Winlogon = $snapshot.Winlogon.Clone(); WinlogonNames = @($Plan.Winlogon.Keys)
+            }
+            if ($snapshot.StateExisted) {
+                $state = Import-Clixml -LiteralPath (Join-Path $stagePath 'previous.clixml')
+                if ($state.Version -ne 1) { throw 'The kiosk restoration record has an unsupported version.' }
+                Save-TdsKioskOriginalWinlogon $state $Plan.Winlogon.Keys $snapshot.Winlogon
+            }
+            $account = $snapshot.Account
+            $recordedSid = $state.Sid
+            Assert-TdsWindowsKioskAccount $account $recordedSid
+            if ($account) {
+                $sessions = [TempleDigitalServices.KioskNative]::KioskSessions([Environment]::MachineName, $script:AccountName)
+                if (($sessions.Count -and !$recordedSid) -or [Diagnostics.Process]::GetCurrentProcess().SessionId -in $sessions) {
+                    throw 'Run setup from the administrator session after signing out the existing tdskiosk.'
+                }
+                if ($recordedSid) {
+                    $snapshot.WinlogonTouched = $true
+                    Set-TdsKioskWinlogon ([ordered]@{ AutoAdminLogon = '0'; ForceAutoLogon = '0' })
+                }
+                $snapshot.AccountTouched = $true
+                Disable-LocalUser -SID $account.SID -Confirm:$false
+                Stop-TdsKioskSessions $snapshot.Sid $sessions
+            } else {
+                if ($recordedSid -and (Get-TdsKioskProfilePath $recordedSid)) {
+                    throw 'The recorded kiosk account is missing. Run -Remove to retire its old profile, then run setup.'
+                }
+                $newAccount = @{
+                    Name = $script:AccountName; FullName = 'Service Desk Kiosk'; Description = $script:AccountDescription
+                    Disabled = $true; NoPassword = $true; UserMayNotChangePassword = $true; Confirm = $false
+                }
+                $account = New-LocalUser @newAccount
+                $snapshot.Sid = $account.SID.Value
+                $snapshot.AccountTouched = $true
+            }
+            $snapshot.ProfileTouched = $true
+            Set-TdsKioskUserSettings $Plan $snapshot.Sid $Certificate $state.Thumbprints $snapshot
+            $snapshot.FilesTouched = $true
+            foreach ($file in $snapshot.ProgramFiles) { Copy-TdsKioskProgramFile $file.Pending $file.Target }
+            $state.Sid = $snapshot.Sid
+            $state.Thumbprints = @($Certificate.Thumbprint)
+            if ($snapshot.Power) {
+                $scheme = $snapshot.Power.Scheme.ToString()
+                if (!$state.Power.ContainsKey($scheme)) { $state.Power[$scheme] = $snapshot.Power['Values'] }
+                $snapshot.PowerTouched = $true
+                Set-TdsKioskAcPower @{ Sleep = 0; Display = 0 } $snapshot.Power.Scheme
+            }
+            $snapshot.StateTouched = $true
+            Save-TdsKioskState $paths.State $state
+            if (!$recordedSid -or !$snapshot.AccountExisted) {
+                $settings = @{
+                    SID = $account.SID; FullName = 'Service Desk Kiosk'; AccountNeverExpires = $true
+                    PasswordNeverExpires = $true; UserMayChangePassword = $false; Confirm = $false
+                }
+                Set-LocalUser @settings
+                $users = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+                if (!(Get-LocalGroupMember -SID $users | Where-Object SID -eq $account.SID)) {
+                    Add-LocalGroupMember -SID $users -Member $account -Confirm:$false
+                }
+                if ($snapshot.AccountExisted) { [TempleDigitalServices.KioskNative]::SetBlankPassword($script:AccountName) }
+            }
+            $snapshot.WinlogonTouched = $true
+            Set-TdsKioskWinlogon $Plan.Winlogon
+            Enable-LocalUser -SID $account.SID -Confirm:$false
+        } -Rollback {
+            param($snapshot)
+            Restore-TdsKioskUpdate $Plan $snapshot $paths $stagePath
+        }
+    } finally {
+        if (!$live.KeepRollback) {
+            foreach ($file in Get-ChildItem -LiteralPath $stagePath -File -Force) { [IO.File]::Delete($file.FullName) }
+            [IO.Directory]::Delete($stagePath)
+        }
     }
     Write-Host 'Windows kiosk configured. Restart Windows when ready to sign in as tdskiosk.'
 }
@@ -840,9 +1015,9 @@ function Remove-TdsWindowsKiosk($Plan) {
     $paths = Get-TdsWindowsKioskPaths $Plan.Root
     if (![IO.File]::Exists($paths.State)) { return }
     $parent = Split-Path -Parent $Plan.Root
-    Assert-TdsKioskDirectory $parent $false
-    Assert-TdsKioskDirectory $Plan.Root $false
-    Assert-TdsKioskDirectory $paths.Private $true
+    Assert-TdsKioskPathAcl $parent $false $true
+    Assert-TdsKioskPathAcl $Plan.Root $false $true
+    Assert-TdsKioskPathAcl $paths.Private $true $true
     Assert-TdsKioskNoReparse $paths.State
     $publicNames = @('TdsKioskShell.exe', 'kiosk.json', 'admin')
     $privateNames = @('pending-shell.exe', 'pending-config.json', 'restore.clixml.pending', 'restore.clixml')
@@ -881,7 +1056,9 @@ function Remove-TdsWindowsKiosk($Plan) {
     foreach ($scheme in $state.Power.Keys) {
         Set-TdsKioskAcPower $state.Power[$scheme] ([guid]$scheme)
     }
-    Restore-TdsKioskWinlogon $Plan.Winlogon.Keys $state.Winlogon
+    $recordedNames = $state.WinlogonNames
+    if (!$recordedNames) { $recordedNames = @($Plan.Winlogon.Keys | Where-Object { $_ -ne 'AutoLogonCount' }) }
+    Restore-TdsKioskWinlogon $recordedNames $state.Winlogon
 
     foreach ($file in 'TdsKioskShell.exe', 'kiosk.json') {
         [IO.File]::Delete((Join-Path $Plan.Root $file))
@@ -917,5 +1094,5 @@ Export-ModuleMember -Function @(
     'ConvertTo-TdsKioskFingerprint', 'Get-TdsKioskSha256', 'Get-TdsManagedOnlyChromePolicies',
     'Get-TdsWindowsCertificateBytes', 'Get-TdsWindowsChromePath', 'Get-TdsWindowsKioskAccount',
     'Get-TdsWindowsKioskPaths', 'Invoke-TdsWindowsKioskPlan', 'New-TdsWindowsKioskPlan',
-    'Read-TdsWindowsSiteCA', 'Resolve-TdsWindowsKioskEndpoint', 'Test-TdsWindowsSiteCA'
+    'Read-TdsWindowsSiteCA', 'Resolve-TdsWindowsKioskEndpoint', 'Test-TdsKioskAutoLogonCount', 'Test-TdsWindowsSiteCA'
 )

@@ -110,10 +110,94 @@ try {
     $plan = New-TdsWindowsKioskPlan @inputs -NeverSleep
     Assert-Check ($plan.Shell -ceq (Join-Path $root 'TdsKioskShell.exe') -and
         $plan.Config -ceq (Join-Path $root 'kiosk.json')) 'Plan names the expected shell and config files'
-    Assert-Check (($plan.Winlogon.Keys -join ',') -ceq 'DefaultUserName,DefaultDomainName,DefaultPassword,ForceAutoLogon,AutoAdminLogon' -and
+    Assert-Check (($plan.Winlogon.Keys -join ',') -ceq 'AutoLogonCount,DefaultUserName,DefaultDomainName,DefaultPassword,ForceAutoLogon,AutoAdminLogon' -and
         $plan.Winlogon.DefaultUserName -ceq 'tdskiosk' -and $plan.Winlogon.DefaultPassword -ceq '' -and
         $plan.Winlogon.DefaultDomainName -ceq 'fixture-kiosk' -and $plan.Winlogon.AutoAdminLogon -eq 1 -and
-        $plan.Winlogon.ForceAutoLogon -eq 1) 'Plan sets exactly the five machine sign-in values'
+        $plan.Winlogon.ForceAutoLogon -eq 1 -and $null -eq $plan.Winlogon.AutoLogonCount) 'Plan sets the five machine sign-in values and deletes the count'
+    $countPlan = New-TdsWindowsKioskPlan @inputs -HasAutoLogonCount $true
+    Assert-Check (@($countPlan.Steps | Where-Object { $_ -like 'Found a Winlogon AutoLogonCount*' }).Count -eq 1) 'Plan reports a detected existing countdown'
+    & $module {
+        $registry = [pscustomobject]@{ Data = @{ AutoLogonCount = @{ Value = 3; Kind = 'DWord' }; AutoLogonSID = 'fixture-sid'; AutoLogonChecked = 1 } }
+        $registry | Add-Member ScriptMethod DeleteValue { param($Name, $Unused) $this.Data.Remove($Name) }
+        $registry | Add-Member ScriptMethod SetValue { param($Name, $Value, $Kind) $this.Data[$Name] = @{ Value = $Value; Kind = $Kind.ToString() } }
+        $live = @{ AutoLogonCount = $registry.Data.AutoLogonCount; AutoAdminLogon = @{ Value = '1'; Kind = 'String' } }
+        $state = @{ Winlogon = @{ AutoAdminLogon = @{ Value = '0'; Kind = 'String' } } }
+        $names = @('AutoLogonCount', 'AutoAdminLogon')
+        Save-TdsKioskOriginalWinlogon $state $names $live
+        Save-TdsKioskOriginalWinlogon $state $names @{ AutoLogonCount = @{ Value = 1; Kind = 'DWord' } }
+        Write-TdsKioskRegistryValues $registry ([ordered]@{ AutoLogonCount = $null; AutoAdminLogon = '1' })
+        Assert-Check (!$registry.Data.ContainsKey('AutoLogonCount') -and $registry.Data.AutoLogonSID -eq 'fixture-sid' -and
+            $registry.Data.AutoLogonChecked -eq 1) 'Setup deletes the count and preserves Windows sign-in metadata'
+        Restore-TdsKioskRegistryValues $registry $state.WinlogonNames $state.Winlogon
+        Assert-Check ($registry.Data.AutoLogonCount.Value -eq 3 -and $registry.Data.AutoLogonCount.Kind -eq 'DWord' -and
+            $registry.Data.AutoAdminLogon.Value -eq '0') 'Legacy state upgrade captures the count once and restores its original value and type'
+        Restore-TdsKioskRegistryValues $registry $names @{ AutoAdminLogon = @{ Value = '0'; Kind = 'String' } }
+        Assert-Check (!$registry.Data.ContainsKey('AutoLogonCount')) 'Removal leaves an originally absent count absent'
+    }
+
+    & $module {
+        $admin = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+        $users = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+        $directoryAcl = [Security.AccessControl.DirectorySecurity]::new()
+        $directoryAcl.SetOwner($admin)
+        $read = [Security.AccessControl.FileSystemAccessRule]::new($users, 'ReadAndExecute', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
+        $directoryAcl.AddAccessRule($read)
+        Assert-TdsKioskAcl $directoryAcl $false $true
+        Assert-Check $true 'Accept an administrators-owned read-only public directory ACL'
+        foreach ($inheritance in 'ContainerInherit', 'ObjectInherit') {
+            $rule = [Security.AccessControl.FileSystemAccessRule]::new($users, 'Modify', $inheritance, 'InheritOnly', 'Allow')
+            $directoryAcl.AddAccessRule($rule)
+            Assert-Rejected { Assert-TdsKioskAcl $directoryAcl $false $true } '*unsafe permissions*' "Reject InheritOnly Modify reaching $inheritance descendants"
+            $directoryAcl.RemoveAccessRuleSpecific($rule)
+        }
+        $fileAcl = [Security.AccessControl.FileSecurity]::new()
+        $fileAcl.SetOwner($admin)
+        $fileAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($users, 'ReadAndExecute', 'Allow'))
+        Assert-TdsKioskAcl $fileAcl $false $false
+        Assert-Check $true 'Accept an administrators-owned file with Users read and execute'
+        $fileAcl.SetOwner($users)
+        Assert-Rejected { Assert-TdsKioskAcl $fileAcl $false $false } '*unexpected owner*' 'Reject a kiosk file owned by Users'
+        $fileAcl.SetOwner($admin)
+        $fileAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($users, 'TakeOwnership', 'Allow'))
+        Assert-Rejected { Assert-TdsKioskAcl $fileAcl $false $false } '*unsafe permissions*' 'Reject an installed file granting Users ownership rights'
+    }
+
+    & $module {
+        $live = @{ Enabled = $true; AutoAdminLogon = '1'; Profile = 'old'; Files = 'old'; Power = 1800 }
+        $stageFailure = {
+            Invoke-TdsKioskUpdate $live -Stage { throw 'compiler failed' } -Capture { throw 'capture must not run' } -Apply {
+                throw 'apply must not run'
+            } -Rollback { throw 'rollback must not run' }
+        }
+        Assert-Rejected $stageFailure 'compiler failed' 'Compilation failure stops before changing a live kiosk'
+        Assert-Check ($live.Enabled -and $live.AutoAdminLogon -eq '1') 'Compiler failure leaves the working kiosk enabled'
+        $capture = { param($data) $data.Before = $data.Clone() }
+        $rollback = {
+            param($data)
+            foreach ($key in $data.Before.Keys) { $data[$key] = $data.Before[$key] }
+        }
+        foreach ($failure in 'certificate store', 'file ACL') {
+            $exercise = {
+                Invoke-TdsKioskUpdate $live -Stage {} -Capture $capture -Apply {
+                    param($data)
+                    $data.Enabled = $false
+                    $data.AutoAdminLogon = '0'
+                    $data.Profile = 'new'
+                    $data.Files = 'new'
+                    $data.Power = 0
+                    throw $failure
+                } -Rollback $rollback
+            }
+            Assert-Rejected $exercise $failure "Return $failure failure after rolling back"
+            Assert-Check ($live.Enabled -and $live.AutoAdminLogon -eq '1' -and $live.Profile -eq 'old' -and
+                $live.Files -eq 'old' -and $live.Power -eq 1800 -and !$live.KeepRollback) "Restore the captured kiosk after $failure failure"
+        }
+        $failedRestore = {
+            Invoke-TdsKioskUpdate $live -Stage {} -Capture $capture -Apply { throw 'apply failed' } -Rollback { throw 'restore failed' }
+        }
+        Assert-Rejected $failedRestore '*apply failed*restore failed*' 'Report both apply and rollback failures'
+        Assert-Check ($live.KeepRollback) 'Retain recovery records when rollback fails'
+    }
     $policies = $plan.UserSettings['Software\Microsoft\Windows\CurrentVersion\Policies\System']
     Assert-Check ($policies.DisableTaskMgr -eq 1 -and $policies.DisableLockWorkstation -eq 1 -and
         $policies.DisableChangePassword -eq 1 -and $policies.Count -eq 3) 'Task Manager, locking and password change settings target the user hive'
@@ -184,6 +268,37 @@ foreach ($shortcut in $denied + $allowed) {
     if ($block.Invoke($null, $argsForKey) -ne ($shortcut -in $denied)) { throw "Wrong key disposition: $shortcut" }
     "Pass: Key $shortcut"
 }
+$ownerType = $assembly.GetType('TempleDigitalServices.ChromeProfile')
+$owns = $ownerType.GetMethod('OwnsProfile')
+$profile = 'C:\Fictional Profile\kiosk'
+foreach ($case in @(
+    @{ Text = 'chrome.exe --user-data-dir="C:\Fictional Profile\kiosk" --kiosk'; Expected = $true; Detail = 'browser profile owner' },
+    @{ Text = 'chrome.exe --user-data-dir="c:\fictional profile\KIOSK"'; Expected = $true; Detail = 'case-insensitive Windows path' },
+    @{ Text = 'chrome.exe --user-data-dir="C:\Fictional Profile\kiosk" --type=renderer'; Expected = $false; Detail = 'renderer with the same profile' },
+    @{ Text = 'chrome.exe --user-data-dir="C:\Fictional Profile\kiosk-other"'; Expected = $false; Detail = 'other similarly named profile' },
+    @{ Text = 'chrome.exe -- --user-data-dir="C:\Fictional Profile\kiosk"'; Expected = $false; Detail = 'argument after switch terminator' }
+)) {
+    if ($owns.Invoke($null, @($case.Text, $profile)) -ne $case.Expected) { throw "Incorrect profile match: $($case.Detail)" }
+    "Pass: Supervisor $($case.Detail)"
+}
+$script:opened = 0
+$script:launches = 0
+$open = [Func[int, Diagnostics.Process]]{ param($procId) $script:opened = $procId; return $null }
+$launch = [Func[Diagnostics.Process]]{ $script:launches++; return $null }
+$select = $ownerType.GetMethod('OpenOrLaunch')
+$null = $select.Invoke($null, @(42, $open, $launch))
+if ($script:opened -ne 42 -or $script:launches) { throw 'Existing owner should be adopted without launching Chrome' }
+"Pass: Supervisor adopts an existing owner without launch"
+$null = $select.Invoke($null, @($null, $open, $launch))
+if ($script:launches -ne 1) { throw 'An absent owner should launch Chrome once' }
+"Pass: Supervisor launches only when the owner is absent"
+$restart = [Activator]::CreateInstance($assembly.GetType('TempleDigitalServices.ChromeRestartDelay'))
+$delays = @(1..7 | ForEach-Object { $restart.AfterExit([TimeSpan]::Zero) }) -join ','
+if ($delays -ne '1000,2000,4000,8000,16000,16000,16000' -or
+    $restart.AfterExit([TimeSpan]::FromSeconds(30)) -ne 1000 -or $restart.AfterExit([TimeSpan]::Zero) -ne 1000) {
+    throw 'Incorrect Chrome restart backoff'
+}
+"Pass: Supervisor bounds the backoff and resets it after a stable run"
 '@
     $legacy = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
     $path64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($compiled))
@@ -193,6 +308,9 @@ foreach ($shortcut in $denied + $allowed) {
     $keyResults = @($keyOutput | Where-Object { $_ -like 'Pass: Key *' })
     foreach ($result in $keyResults) { Assert-Check $true $result.Substring(6) }
     Assert-Check ($keyResults.Count -eq 80) 'All blocked and kept key combinations were checked without installing a hook'
+    $supervisorResults = @($keyOutput | Where-Object { $_ -like 'Pass: Supervisor *' })
+    foreach ($result in $supervisorResults) { Assert-Check $true $result.Substring(6) }
+    Assert-Check ($supervisorResults.Count -eq 8) 'All supervisor cases ran without starting a browser or the shell'
 
     $installer = Join-Path $windows 'Install-TdsWindowsKiosk.ps1'
     $liveRoot = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'TempleDigitalServices/kiosk'
