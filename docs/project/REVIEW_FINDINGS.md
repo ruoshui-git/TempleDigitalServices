@@ -395,11 +395,21 @@ Reviewer: `codex_ws1` / `gpt-6.2-sol`, task `delegate-task:4412613b-068f-46ec-a4
 
 | ID | Sev | Finding (short) | Disposition |
 | --- | --- | --- | --- |
-| M14R-20 | Major | A kill inside `New-LocalUser` leaves `tdskiosk` without its description, and install and `-Remove` then both refuse it | Fix delegated (14.B4). |
-| M14R-21 | Major | A kill while the offline hive is mounted blocks recovery until the hive is unloaded or the PC reboots | Fix delegated (14.B4). |
-| M14R-22 | Major | Rollback can restore autologon credentials that setup has invalidated by blanking the password | Fix delegated (14.B4). |
-| M14R-23 | Major | The journal commit doesn't flush program files or registry keys, so a power cut can lose the final sign-in writes | Fix delegated (14.B4). |
+| M14R-20 | Major | A kill inside `New-LocalUser` leaves `tdskiosk` without its description, and install and `-Remove` then both refuse it | Fixed at `7de2b28`. |
+| M14R-21 | Major | A kill while the offline hive is mounted blocks recovery until the hive is unloaded or the PC reboots | Fixed at `7de2b28`: a recorded setup mount is unloaded first. |
+| M14R-22 | Major | Rollback can restore autologon credentials that setup has invalidated by blanking the password | Fixed at `7de2b28`: a recorded password change keeps autologon off and the account disabled. |
+| M14R-23 | Major | The journal commit doesn't flush program files or registry keys, so a power cut can lose the final sign-in writes | Fixed at `7de2b28`: files, backups and registry keys are flushed before the commit. |
 | M14R-24 | Minor | Chrome adoption depends on the wall clock and on lexical path equality, so junction paths don't match | Accepted: needs a backward clock change or a junctioned profile path, neither of which setup creates. |
 | — | Contract | Recovery runs before certificate validation | Root ruling: kiosk-install §15 point 12 makes recovery the exception. |
+
+### M14R4 check of the final Windows round, `05a506f..7de2b28`
+
+Reviewer: `codex_ws2` / `gpt-6.2-sol`, task `delegate-task:dd1ba539-e8da-48f4-a043-90d1316c8dce`, limited to blockers and majors. Verdict: merge after fixes. It confirmed that Microsoft documents non-SID user-store prefixes and that the named mount loads the kiosk's own hive. Root accepted the three remaining items and closed the review loop. Live checks on a new Windows 11 Home VM stay open.
+
+| ID | Sev | Finding (short) | Disposition |
+| --- | --- | --- | --- |
+| M14R-25 | Major (reviewer) | A journal from the `05a506f` installer has no `HiveMount`, so a hive it left mounted at `HKU\<SID>` still blocks recovery | Accepted: `05a506f` was never on main or run on any PC, so no such journal exists. |
+| M14R-26 | Major (reviewer) | A journal from the `05a506f` installer has no `PasswordChangePending`, so its replay can restore stale credentials | Accepted for the same reason. |
+| M14R-27 | Major (reviewer) | No durability barrier after the journal rename: a power cut can keep the password reset but lose the journal entry that recorded it | Accepted (residual): needs a pre-existing `tdskiosk` that used a password, which setup never creates, plus a power cut in that window. The outcome is a failed autologon at the sign-in screen. Staff accounts still sign in. |
 
 Root note: the guest suite's import-settings rollback tests failed once again under host load (two failures and one error) and passed three reruns, as in M13. Treat as a known load-sensitive flake.
