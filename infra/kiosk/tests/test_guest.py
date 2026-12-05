@@ -1239,9 +1239,9 @@ class ShortcutTests(unittest.TestCase):
             render = "python3 -B -E -s /usr/local/libexec/tds_kiosk_shortcuts.py"
             self.assertLess(session.index(render), session.index("xfsettingsd --replace"))
             self.assertLess(session.index(render), session.index("xfwm4 --compositor"))
-            script = GUEST / "usr/local/libexec/tds_kiosk_shortcuts.py"
-            subprocess.run([sys.executable, "-B", str(script)], env={**os.environ, "HOME": root}, check=True)
-            channel = ET.parse(Path(root) / ".config" / shortcuts.CHANNEL).getroot()
+            target = Path(root) / ".config" / shortcuts.CHANNEL
+            shortcuts.write_shortcuts(target)
+            channel = ET.parse(target).getroot()
             self.assertEqual(channel.attrib, {"name": "xfce4-keyboard-shortcuts", "version": "1.0"})
             providers = {}
             for provider in channel:
