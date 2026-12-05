@@ -72,7 +72,7 @@ class ImportSettings(unittest.TestCase):
         self.public = {
             "demo-root.crt": self.new_ca,
             "kiosk.conf": self.serialized(lan(TDS_HOST_NAME="replacement",
-                                            TDS_CHMEETINGS_ORIGIN="https://tenant-fixture.chmeetings.com",
+                                            TDS_ALLOW_CHMEETINGS="0",
                                             TDS_PERSIST_PAIRING="1",
                                             TDS_KIOSK_HOSTNAME="stick-name")),
         }
@@ -221,14 +221,29 @@ class ImportSettings(unittest.TestCase):
                     main.import_settings()
                 self.assert_unmounted(runner)
 
-    def test_invalid_origin_unmounts_before_refusal(self):
-        self.public["kiosk.conf"] = self.serialized(lan(TDS_CHMEETINGS_ORIGIN="https://example.invalid/form"))
+    def test_invalid_chmeetings_switch_unmounts_before_refusal(self):
+        self.public["kiosk.conf"] = self.serialized(lan(TDS_ALLOW_CHMEETINGS="2"))
         self.make_seed()
         runner = Mock(return_value=result())
         self.mock_reader(runner)
-        with self.assertRaisesRegex(config.KioskError, "exact ChMeetings HTTPS origin"):
+        with self.assertRaisesRegex(config.KioskError, "Kiosk switches must be 0 or 1"):
             main.import_settings()
         self.assert_unmounted(runner)
+
+    def test_import_legacy_stick_defaults_to_allowed(self):
+        config.save_settings(self.settings_file, self.previous | {"TDS_ALLOW_CHMEETINGS": "0"})
+        legacy = {key: value for key, value in lan().items() if key != "TDS_ALLOW_CHMEETINGS"}
+        self.public["kiosk.conf"] = self.serialized(legacy | {"TDS_CHMEETINGS_ORIGIN": "ignored-fixture"})
+        self.make_seed()
+        self.mock_reader(Mock(return_value=result()))
+        with (patch.object(main.sys.stdin, "isatty", return_value=True),
+              patch("builtins.input", return_value="y"),
+              patch.object(main, "apply_import") as apply):
+            main.import_settings()
+        self.assertEqual(apply.call_args.args[1]["TDS_ALLOW_CHMEETINGS"], "1")
+        self.assertNotIn("TDS_CHMEETINGS_ORIGIN", apply.call_args.args[1])
+        self.assertIn("ChMeetings: allowed", self.output.getvalue())
+        self.assertNotIn("ignored-fixture", self.output.getvalue())
 
     def test_declining_or_losing_console_unmounts_before_confirmation(self):
         self.make_seed()
@@ -281,9 +296,11 @@ class ImportSettings(unittest.TestCase):
         self.assertFalse(self.pin.exists())
         imported = config.read_settings(self.settings_file)
         self.assertEqual(imported, self.previous | {"TDS_HOST_NAME": "replacement", "TDS_HOST_ADDRESS": "192.0.2.25",
-                         "TDS_CHMEETINGS_ORIGIN": "https://tenant-fixture.chmeetings.com", "TDS_PERSIST_PAIRING": "1"})
+                         "TDS_ALLOW_CHMEETINGS": "0", "TDS_PERSIST_PAIRING": "1"})
         self.assertIn("192.0.2.25\treplacement.local", self.hosts.read_text())
         self.assertIn("Pair the kiosk again", self.output.getvalue())
+        self.assertIn("ChMeetings: blocked", self.output.getvalue())
+        self.assertNotIn("https://chmeetings.com", config.policy(imported)["URLAllowlist"])
         event = runner.call_args.args[-1]
         self.assertRegex(event, main.IMPORT_EVENT)
         self.assertNotRegex(event, r"fixture|replacement|chmeetings")

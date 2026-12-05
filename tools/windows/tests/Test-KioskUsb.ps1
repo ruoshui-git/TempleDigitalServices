@@ -219,6 +219,11 @@ try {
         $different.Dispose()
     }
     $settings = New-TdsKioskSettings -Platform hardware -HostLink lan -HostName 'fixture-host'
+    Assert-Condition ($settings -cmatch '(?m)^TDS_ALLOW_CHMEETINGS=1$' -and
+        $settings -cnotmatch '(?m)^TDS_CHMEETINGS_ORIGIN=') 'The stick settings default to allowing ChMeetings'
+    $disabled = New-TdsKioskSettings -Platform hardware -HostLink lan -HostName 'fixture-host' -NoChMeetings
+    Assert-Condition ($disabled -ceq ($settings.Replace('TDS_ALLOW_CHMEETINGS=1', 'TDS_ALLOW_CHMEETINGS=0'))) `
+        'The stick opt-out changes only the ChMeetings switch'
     $caPath = Join-Path $fixture 'fixture-root.crt'
     $privatePath = Join-Path $fixture 'fixture-private.pem'
     $certificate = New-TdsSiteCertificate
@@ -234,7 +239,12 @@ try {
         '*SHA-512 crypt hash*' 'Reject a plaintext maintenance password as stick input'
 
     $whatIfTarget = Join-Path $fixture 'm10/usb/fixture.vhdx'
-    & (Join-Path $PSScriptRoot '../New-KioskUsb.ps1') -VhdPath $whatIfTarget -DataRoot $fixture -HostName fixture-host -WhatIf
+    $messages = @(& (Join-Path $PSScriptRoot '../New-KioskUsb.ps1') -VhdPath $whatIfTarget -DataRoot $fixture `
+        -HostName fixture-host -NoChMeetings -ChMeetingsOrigin 'ignored-fixture' -WhatIf 3>&1)
+    $warnings = @($messages | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
+    Assert-Condition ($warnings.Count -eq 1 -and $warnings[0].Message -clike '*allows every ChMeetings page*' -and
+        $warnings[0].Message -clike '*-NoChMeetings blocks ChMeetings*') `
+        'The stick builder accepts the deprecated origin with the opt-out and emits one notice'
     Assert-Condition (!(Test-Path -LiteralPath (Split-Path -Parent $whatIfTarget))) 'WhatIf creates neither a VHDX nor staging'
     & (Join-Path $PSScriptRoot '../New-KioskUsb.ps1') -CreateGrubKey -DataRoot $fixture -WhatIf
     Assert-Condition (!(Test-Path -LiteralPath (Join-Path $fixture 'kiosk'))) 'GRUB key WhatIf creates no private files or directories'

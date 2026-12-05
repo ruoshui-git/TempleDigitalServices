@@ -39,7 +39,7 @@ $inputs = @{
     MaintenanceHash = '$6$fixture$' + ('a' * 86)
     CertificatePath = $caPath
 }
-$userData = New-TdsKioskUserData @inputs -ChMeetingsOrigin 'https://example-temple.chmeetings.com:443/' -PersistPairing
+$userData = New-TdsKioskUserData @inputs -PersistPairing
 $config = ($userData -split "`n", 2)[1] | ConvertFrom-Json
 $settings = Read-EmbeddedFile $config '/etc/tds-kiosk/kiosk.conf'
 $expectedSettings = @'
@@ -50,11 +50,24 @@ TDS_HOST_ADDRESS=192.0.2.10
 TDS_SD_PORT=8111
 TDS_MOCK_PORT=8112
 TDS_PERSIST_PAIRING=1
-TDS_CHMEETINGS_ORIGIN=https://example-temple.chmeetings.com:443/
+TDS_ALLOW_CHMEETINGS=1
 TDS_ALLOW_CONSOLE_SWITCH=0
 TDS_KIOSK_HOSTNAME=tds-kiosk
 '@
 Assert-Condition ($settings -ceq (($expectedSettings -replace "`r`n", "`n") + "`n")) 'Hyper-V seed carries the exact switch settings with LF line endings'
+$legacy = @(New-TdsKioskUserData @inputs -ChMeetingsOrigin 'ignored-fixture' -PersistPairing 3>&1)
+Assert-Condition ($legacy.Count -eq 2 -and $legacy[0] -is [System.Management.Automation.WarningRecord] -and
+    $legacy[0].Message -clike '*Every ChMeetings page is now allowed*') 'The deprecated VM origin emits one warning'
+$legacyConfig = ($legacy[1] -split "`n", 2)[1] | ConvertFrom-Json
+Assert-Condition ((Read-EmbeddedFile $legacyConfig '/etc/tds-kiosk/kiosk.conf') -ceq $settings) `
+    'The deprecated origin leaves the default VM settings identical'
+$disabled = ((New-TdsKioskUserData @inputs -NoChMeetings) -split "`n", 2)[1] | ConvertFrom-Json
+$disabledSettings = Read-EmbeddedFile $disabled '/etc/tds-kiosk/kiosk.conf'
+Assert-Condition ($disabledSettings -cmatch '(?m)^TDS_ALLOW_CHMEETINGS=0$' -and
+    $disabledSettings -cnotmatch '(?m)^TDS_CHMEETINGS_ORIGIN=') 'The VM opt-out disables ChMeetings in the seed'
+$shortcuts = $config.write_files | Where-Object path -ceq '/usr/local/libexec/tds_kiosk_shortcuts.py'
+Assert-Condition ($shortcuts.owner -ceq 'root:root' -and $shortcuts.permissions -ceq '0644') `
+    'The Hyper-V seed includes the Xfce shortcut renderer'
 $configFile = $config.write_files | Where-Object path -ceq '/etc/tds-kiosk/kiosk.conf'
 Assert-Condition ($configFile.owner -ceq 'root:root' -and $configFile.permissions -ceq '0644') 'The guest settings are owned by root with mode 0644'
 Assert-Condition (@($config.write_files.path | Where-Object { $_ -match '(browser\.env|chromium-policy\.json|host-ip)$' }).Count -eq 0) 'The seed leaves browser and host rendering to the guest'
@@ -99,19 +112,6 @@ foreach ($invalidSettings in @(
 foreach ($case in @(
     @{ Key = 'HostAddress'; Value = '127.0.0.1'; Message = '*IPv4 unicast address*' },
     @{ Key = 'MaintenanceHash'; Value = 'sample-plaintext'; Message = '*SHA-512 crypt hash*' },
-    @{ Key = 'ChMeetingsOrigin'; Value = 'https://app.chmeetings.com/example-form'; Message = '*HTTPS origin*' },
-    @{ Key = 'ChMeetingsOrigin'; Value = 'https://chmeetings.com.example.test'; Message = '*HTTPS origin*' },
-    @{ Key = 'ChMeetingsOrigin'; Value = 'http://example-temple.chmeetings.com'; Message = '*HTTPS origin*' },
-    @{ Key = 'ChMeetingsOrigin'; Value = 'https://user@example-temple.chmeetings.com'; Message = '*HTTPS origin*' },
-    @{ Key = 'ChMeetingsOrigin'; Value = 'https://a.b.chmeetings.com'; Message = '*HTTPS origin*' },
-    @{ Key = 'ChMeetingsOrigin'; Value = 'https://www.chmeetings.com'; Message = '*HTTPS origin*' },
-    @{ Key = 'ChMeetingsOrigin'; Value = 'https://chmeetings.com'; Message = '*HTTPS origin*' },
-    @{ Key = 'ChMeetingsOrigin'; Value = 'https://Example-temple.chmeetings.com'; Message = '*HTTPS origin*' },
-    @{ Key = 'ChMeetingsOrigin'; Value = 'https://-temple.chmeetings.com'; Message = '*HTTPS origin*' },
-    @{ Key = 'ChMeetingsOrigin'; Value = 'https://example-temple.chmeetings.com?test=1'; Message = '*HTTPS origin*' },
-    @{ Key = 'ChMeetingsOrigin'; Value = 'https://example-temple.chmeetings.com#test'; Message = '*HTTPS origin*' },
-    @{ Key = 'ChMeetingsOrigin'; Value = 'https://example-temple.chmeetings.com/forms/fixture'; Message = '*HTTPS origin*' },
-    @{ Key = 'ChMeetingsOrigin'; Value = 'https://app.chmeetings.com:8443'; Message = '*HTTPS origin*' },
     @{ Key = 'CertificatePath'; Value = $invalidCaPath; Message = '*' }
 )) {
     $invalidInputs = $inputs.Clone()

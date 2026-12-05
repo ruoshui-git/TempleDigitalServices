@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, call, patch
+import xml.etree.ElementTree as ET
 
 GUEST = Path(__file__).resolve().parents[1] / "guest"
 sys.path.insert(0, str(GUEST / "usr/local/libexec"))
@@ -19,6 +20,7 @@ import tds_kiosk_browser as browser
 import tds_kiosk_config as config
 import tds_kiosk_main as main
 import tds_kiosk_network as network
+import tds_kiosk_shortcuts as shortcuts
 import tds_kiosk_wifi as wifi
 
 
@@ -309,9 +311,21 @@ class ConfigTests(unittest.TestCase):
             path = Path(root) / "kiosk.conf"
             path.write_text("# fixture\nTDS_PLATFORM=hyperv\nTDS_HOST_LINK=switch\nTDS_HOST_ADDRESS=192.0.2.10\n")
             self.assertEqual(config.read_settings(path), settings())
-            config.save_settings(path, lan(TDS_CHMEETINGS_ORIGIN="https://app.chmeetings.com:443/"))
-            self.assertEqual(config.read_settings(path), lan(TDS_CHMEETINGS_ORIGIN="https://app.chmeetings.com:443/"))
+            config.save_settings(path, lan(TDS_ALLOW_CHMEETINGS="0"))
+            self.assertEqual(config.read_settings(path), lan(TDS_ALLOW_CHMEETINGS="0"))
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o644)
+
+    def test_legacy_origin_is_ignored_and_dropped_on_save(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "kiosk.conf"
+            path.write_text("TDS_PLATFORM=hyperv\nTDS_HOST_LINK=switch\nTDS_HOST_ADDRESS=192.0.2.10\n"
+                            "TDS_CHMEETINGS_ORIGIN=https://example.invalid/form?ignored=1\n")
+            self.assertEqual(config.read_settings(path), settings())
+            with path.open("a") as stream:
+                stream.write("TDS_ALLOW_CHMEETINGS=0\n")
+            self.assertEqual(config.read_settings(path), settings(TDS_ALLOW_CHMEETINGS="0"))
+            config.save_settings(path, config.read_settings(path))
+            self.assertNotIn("TDS_CHMEETINGS_ORIGIN", path.read_text())
 
     def test_input_cannot_execute_and_unknown_or_duplicate_keys_fail(self):
         with tempfile.TemporaryDirectory() as root:
@@ -330,7 +344,7 @@ class ConfigTests(unittest.TestCase):
                 config.read_settings(path)
             self.assertFalse(target.exists())
 
-    def test_invalid_platform_link_names_addresses_ports_flags_and_origins(self):
+    def test_invalid_platform_link_names_addresses_ports_and_switches(self):
         cases = (
             {"TDS_PLATFORM": "hardware"}, {"TDS_HOST_LINK": "lan"}, {"TDS_HOST_NAME": "Upper"},
             {"TDS_HOST_ADDRESS": ""}, {"TDS_HOST_ADDRESS": "192.000.2.10"},
@@ -339,12 +353,7 @@ class ConfigTests(unittest.TestCase):
             {"TDS_HOST_ADDRESS": "256.0.0.1"}, {"TDS_KIOSK_HOSTNAME": "two.labels"},
             {"TDS_SD_PORT": "8112"}, {"TDS_SD_PORT": "65536"}, {"TDS_SD_PORT": "08111"},
             {"TDS_ALLOW_CONSOLE_SWITCH": "true"}, {"TDS_PERSIST_PAIRING": "2"},
-            *({"TDS_CHMEETINGS_ORIGIN": origin} for origin in (
-                "http://app.chmeetings.com", "https://www.chmeetings.com", "https://a.b.chmeetings.com",
-                "https://App.chmeetings.com", "https://app.chmeetings.com/?q=x",
-                "https://app.chmeetings.com:444", "https://app.chmeetings.com.evil.test",
-                "https://app.chmeetings.com/path", "https://app.chmeetings.com@other.test",
-            )),
+            {"TDS_ALLOW_CHMEETINGS": ""}, {"TDS_ALLOW_CHMEETINGS": "yes"}, {"TDS_ALLOW_CHMEETINGS": "2"},
         )
         for case in cases:
             with self.subTest(case=case), self.assertRaises(config.KioskError):
@@ -352,11 +361,14 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(config.KioskError):
             config.validate(cable() | {"TDS_HOST_ADDRESS": "192.0.2.10"})
 
-    def test_exact_legacy_switch_policy(self):
+    def test_exact_switch_policy_with_chmeetings_enabled_and_disabled(self):
         expected = {
             "URLBlocklist": ["*"],
             "URLAllowlist": ["https://.192.0.2.10:8111", "https://.192.0.2.10:8112",
-                             config.CONNECTING_PAGE.as_uri()],
+                             "https://chmeetings.com", config.CONNECTING_PAGE.as_uri()],
+            "CookiesSessionOnlyForUrls": ["https://[*.]chmeetings.com"],
+            "DefaultPopupsSetting": 2,
+            "RestoreOnStartup": 5,
             "DeveloperToolsAvailability": 2,
             "DownloadRestrictions": 3,
             "AllowFileSelectionDialogs": False,
@@ -371,18 +383,19 @@ class ConfigTests(unittest.TestCase):
             "ExtensionInstallBlocklist": ["*"],
         }
         self.assertEqual(config.policy(settings()), expected)
-        self.assertEqual(config.policy(settings(TDS_CHMEETINGS_ORIGIN="https://example-temple.chmeetings.com:443/",
-                                                TDS_PERSIST_PAIRING="1")),
-                         expected | {"URLAllowlist": expected["URLAllowlist"][:2] +
-                                     ["https://.example-temple.chmeetings.com:443", config.CONNECTING_PAGE.as_uri()],
+        self.assertEqual(config.policy(settings(TDS_ALLOW_CHMEETINGS="0", TDS_PERSIST_PAIRING="1")),
+                         expected | {"URLAllowlist": [url for url in expected["URLAllowlist"]
+                                                      if url != "https://chmeetings.com"],
+                                     "CookiesSessionOnlyForUrls": [],
                                      "IncognitoModeAvailability": 1})
 
     def test_lan_and_cable_use_exact_origins(self):
         self.assertEqual(config.policy(lan(TDS_HOST_ADDRESS="192.0.2.10"))["URLAllowlist"],
-                         ["https://.fixture.local:8111", "https://.fixture.local:8112", config.CONNECTING_PAGE.as_uri()])
+                         ["https://.fixture.local:8111", "https://.fixture.local:8112",
+                          "https://chmeetings.com", config.CONNECTING_PAGE.as_uri()])
         self.assertEqual(config.policy(cable())["URLAllowlist"],
                          ["https://.192.168.137.1:8111", "https://.192.168.137.1:8112",
-                          config.CONNECTING_PAGE.as_uri()])
+                          "https://chmeetings.com", config.CONNECTING_PAGE.as_uri()])
 
     def test_render_idempotent_and_tty_switch_opt_in(self):
         with tempfile.TemporaryDirectory() as root:
@@ -1200,6 +1213,50 @@ class WifiAndSnapTests(unittest.TestCase):
                 main.install_snaps()
                 cmd.assert_called_once_with("snap", "install", "chromium", "--channel=latest/stable", timeout=1800)
 
+
+
+class ShortcutTests(unittest.TestCase):
+    def test_provisioned_xfce_grabs_only_the_swallowed_shortcuts(self):
+        blocked = """
+            Ctrl+t Ctrl+n Ctrl+Shift+n Ctrl+Shift+t Ctrl+h Ctrl+j Ctrl+d Ctrl+Shift+d
+            Ctrl+u Ctrl+o Ctrl+s Ctrl+p Ctrl+Shift+p Ctrl+Shift+a Ctrl+Shift+b
+            Ctrl+Shift+m Ctrl+Shift+o Ctrl+Shift+Delete Ctrl+Shift+i Ctrl+Shift+j
+            Ctrl+Shift+c F1 F10 F12 Shift+F10 Menu Alt+Left Alt+Right Alt+Home Alt+f Alt+e
+        """.split()
+        kept = [f"Ctrl+{i}" for i in range(1, 10)] + """
+            Ctrl+Tab Ctrl+Shift+Tab Ctrl+Page_Up Ctrl+Page_Down Ctrl+w Ctrl+Shift+w
+            Ctrl+F4 F5 Ctrl+r Ctrl+Shift+r Ctrl+plus Ctrl+equal Ctrl+minus Ctrl+0
+            Ctrl+Wheel_Up Ctrl+Wheel_Down Ctrl+f Ctrl+g Ctrl+a Ctrl+c Ctrl+v Ctrl+x Ctrl+z Ctrl+y Ctrl+Shift+z
+        """.split()
+
+        def accelerator(combo):
+            *modifiers, key = combo.split("+")
+            return "".join(f"<{'Primary' if mod == 'Ctrl' else mod}>" for mod in modifiers) + key
+
+        with tempfile.TemporaryDirectory() as root:
+            session = (GUEST.parent / "provision.sh").read_text().split(
+                "cat >/usr/local/libexec/tds-kiosk-session <<'EOF'\n", 1)[1].split("\nEOF", 1)[0]
+            render = "/usr/bin/python3 -B -E -s /usr/local/libexec/tds_kiosk_shortcuts.py"
+            self.assertLess(session.index(render), session.index("xfsettingsd --replace"))
+            self.assertLess(session.index(render), session.index("xfwm4 --compositor"))
+            script = GUEST / "usr/local/libexec/tds_kiosk_shortcuts.py"
+            subprocess.run([sys.executable, "-B", str(script)], env={**os.environ, "HOME": root}, check=True)
+            channel = ET.parse(Path(root) / ".config" / shortcuts.CHANNEL).getroot()
+            self.assertEqual(channel.attrib, {"name": "xfce4-keyboard-shortcuts", "version": "1.0"})
+            providers = {}
+            for provider in channel:
+                self.assertEqual([child.get("name") for child in provider], ["custom"])
+                custom = provider.find("./property[@name='custom']")
+                override = custom.find("./property[@name='override']")
+                self.assertEqual(override.attrib, {"name": "override", "type": "bool", "value": "true"})
+                bindings = [child for child in custom if child is not override]
+                self.assertTrue(all(binding.get("type") == "string" for binding in bindings))
+                providers[provider.get("name")] = [(binding.get("name"), binding.get("value")) for binding in bindings]
+            self.assertCountEqual(providers.pop("commands"),
+                                  [(accelerator(combo), "/usr/bin/true") for combo in blocked])
+            self.assertEqual(providers, {"xfwm4": []})
+            grabbed = {binding.get("name") for binding in channel.findall("./property/property/property")}
+            self.assertTrue(grabbed.isdisjoint(map(accelerator, kept)))
 
 if __name__ == "__main__":
     unittest.main()

@@ -35,7 +35,7 @@ PRINTK = Path("/proc/sys/kernel/printk")
 CONSOLE = Path("/dev/console")
 PROCESS_STAT = Path("/proc/self/stat")
 PYTHON = ("/usr/bin/python3", "-B", "-E", "-s")
-IMPORT_FIELDS = {"TDS_HOST_NAME": "Host name", "TDS_CHMEETINGS_ORIGIN": "Form origin",
+IMPORT_FIELDS = {"TDS_HOST_NAME": "Host name",
                  "TDS_PERSIST_PAIRING": "Persist pairing", "TDS_ALLOW_CONSOLE_SWITCH": "Allow console switching"}
 IMPORT_LOG = "tds-kiosk-import"
 INTERRUPT_SIGNALS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
@@ -537,7 +537,8 @@ def import_settings():
                     current = "(unavailable)"
                 else:
                     fingerprints.insert(0, f"Current SHA-256 {current}")
-                candidate = {**previous, **{key: imported[key] for key in IMPORT_FIELDS}}
+                candidate = {**previous, **{key: imported[key] for key in IMPORT_FIELDS},
+                             "TDS_ALLOW_CHMEETINGS": imported["TDS_ALLOW_CHMEETINGS"]}
                 host_changed = previous["TDS_HOST_NAME"] != candidate["TDS_HOST_NAME"]
                 if host_changed and candidate["TDS_HOST_LINK"] == "lan":
                     candidate["TDS_HOST_ADDRESS"] = ""
@@ -545,6 +546,7 @@ def import_settings():
                 print(f"Trusted root SHA-256\n  {current}\n  → {proposed}")
                 for key, label in IMPORT_FIELDS.items():
                     print(f"{label}\n  {previous[key] or '(empty)'} → {candidate[key] or '(empty)'}")
+                print("ChMeetings: allowed" if candidate["TDS_ALLOW_CHMEETINGS"] == "1" else "ChMeetings: blocked")
                 if not sys.stdin.isatty():
                     raise KioskError("Run import-settings from a console to confirm the change.")
                 if input("Apply these settings? Type y to confirm. [y/N] ") != "y":

@@ -28,6 +28,7 @@ param(
     [string]$HostName,
     [string]$KioskHostname = 'tds-kiosk',
     [string]$ChMeetingsOrigin,
+    [switch]$NoChMeetings,
     [switch]$PersistPairing,
     [switch]$AllowConsoleSwitch,
     [string]$SnapBundle,
@@ -77,8 +78,9 @@ if ($PSCmdlet.ParameterSetName -eq 'GrubKey') {
 $usbPaths = Get-TdsPaths (Join-Path $paths.Home 'm10/usb')
 if (!$MaintenanceHashFile) { $MaintenanceHashFile = Join-Path $kioskRoot 'maintenance.key' }
 if (!$PSBoundParameters.ContainsKey('HostName')) { $HostName = $env:COMPUTERNAME.ToLowerInvariant() }
+if ($PSBoundParameters.ContainsKey('ChMeetingsOrigin')) { Write-TdsKioskChMeetingsNotice -NoChMeetings:$NoChMeetings }
 $settings = New-TdsKioskSettings -Platform hardware -HostLink $HostLink -HostName $HostName `
-    -KioskHostname $KioskHostname -ChMeetingsOrigin $ChMeetingsOrigin -PersistPairing:$PersistPairing `
+    -KioskHostname $KioskHostname -NoChMeetings:$NoChMeetings -PersistPairing:$PersistPairing `
     -AllowConsoleSwitch:$AllowConsoleSwitch
 
 $fileBacked = $PSCmdlet.ParameterSetName -eq 'Vhd'

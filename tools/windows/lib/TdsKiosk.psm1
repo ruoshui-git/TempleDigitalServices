@@ -62,14 +62,12 @@ function Get-TdsKioskHostAddress {
     ConvertTo-TdsKioskIPv4 $addresses[0]
 }
 
-function Get-TdsChMeetingsFilter([string]$Origin) {
-    if (!$Origin) { return }
-    # The seed takes an origin. Service Desk validates the corresponding form path.
-    $label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
-    if ($Origin -cnotmatch "\Ahttps://(?<hostname>(?!www\.)$label\.chmeetings\.com)(?::443)?/?\z") {
-        throw 'Supply the exact ChMeetings HTTPS origin with the default port and no form path.'
+function Write-TdsKioskChMeetingsNotice([switch]$NoChMeetings) {
+    if ($NoChMeetings) {
+        Write-Warning '-ChMeetingsOrigin is deprecated. The default now allows every ChMeetings page. -NoChMeetings blocks ChMeetings for this kiosk.'
+    } else {
+        Write-Warning '-ChMeetingsOrigin is deprecated. Every ChMeetings page is now allowed.'
     }
-    "https://.$($Matches.hostname):443"
 }
 
 function New-TdsKioskSettings {
@@ -80,6 +78,7 @@ function New-TdsKioskSettings {
         [string]$HostAddress,
         [string]$KioskHostname = 'tds-kiosk',
         [string]$ChMeetingsOrigin,
+        [switch]$NoChMeetings,
         [switch]$PersistPairing,
         [switch]$AllowConsoleSwitch
     )
@@ -101,7 +100,7 @@ function New-TdsKioskSettings {
     if ($HostAddress -or $HostLink -ceq 'switch') {
         $HostAddress = ConvertTo-TdsKioskIPv4 $HostAddress
     }
-    $null = Get-TdsChMeetingsFilter $ChMeetingsOrigin
+    if ($PSBoundParameters.ContainsKey('ChMeetingsOrigin')) { Write-TdsKioskChMeetingsNotice -NoChMeetings:$NoChMeetings }
     $values = [ordered]@{
         TDS_PLATFORM = $Platform
         TDS_HOST_LINK = $HostLink
@@ -110,7 +109,7 @@ function New-TdsKioskSettings {
         TDS_SD_PORT = 8111
         TDS_MOCK_PORT = 8112
         TDS_PERSIST_PAIRING = [int][bool]$PersistPairing
-        TDS_CHMEETINGS_ORIGIN = $ChMeetingsOrigin
+        TDS_ALLOW_CHMEETINGS = [int](!$NoChMeetings)
         TDS_ALLOW_CONSOLE_SWITCH = [int][bool]$AllowConsoleSwitch
         TDS_KIOSK_HOSTNAME = $KioskHostname
     }
@@ -152,6 +151,7 @@ function Get-TdsKioskGuestFiles {
         '/usr/local/libexec/tds_kiosk_config.py',
         '/usr/local/libexec/tds_kiosk_main.py',
         '/usr/local/libexec/tds_kiosk_network.py',
+        '/usr/local/libexec/tds_kiosk_shortcuts.py',
         '/usr/local/libexec/tds_kiosk_wifi.py',
         '/usr/local/sbin/tds-kiosk'
     )
@@ -177,12 +177,14 @@ function New-TdsKioskUserData {
         [Parameter(Mandatory)][string]$MaintenanceHash,
         [Parameter(Mandatory)][string]$CertificatePath,
         [string]$ChMeetingsOrigin,
+        [switch]$NoChMeetings,
         [switch]$PersistPairing,
         [switch]$AllowConsoleSwitch
     )
 
+    if ($PSBoundParameters.ContainsKey('ChMeetingsOrigin')) { Write-TdsKioskChMeetingsNotice -NoChMeetings:$NoChMeetings }
     $settings = New-TdsKioskSettings -Platform hyperv -HostLink switch -HostAddress $HostAddress `
-        -ChMeetingsOrigin $ChMeetingsOrigin -PersistPairing:$PersistPairing -AllowConsoleSwitch:$AllowConsoleSwitch
+        -NoChMeetings:$NoChMeetings -PersistPairing:$PersistPairing -AllowConsoleSwitch:$AllowConsoleSwitch
     $material = Get-TdsKioskPublicMaterial -MaintenanceHash $MaintenanceHash -CertificatePath $CertificatePath
     $files = Get-TdsKioskGuestFiles
     $files['/etc/tds-kiosk/kiosk.conf'] = $settings

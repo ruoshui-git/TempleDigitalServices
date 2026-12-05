@@ -257,14 +257,18 @@ class RenderedSchema(unittest.TestCase):
         self.assertLessEqual({"upower", "libupower-glib3", "libgudev-1.0-0", "libimobiledevice6",
                               "libplist-2.0-4", "libusbmuxd6"}, locked)
 
-    def test_install_accepts_missing_lan_name_for_first_boot_and_denies_invalid_origin(self):
+    def test_install_accepts_legacy_settings_and_validates_new_switch(self):
         with TemporaryDirectory() as temp:
             path = Path(temp) / "kiosk.conf"
             settings = "TDS_PLATFORM=hardware\nTDS_HOST_LINK=lan\nTDS_KIOSK_HOSTNAME=fixture\n"
             path.write_text(settings, encoding="ascii")
             self.assertEqual(install.settings_hostname(path), "fixture")
             path.write_text(settings + "TDS_CHMEETINGS_ORIGIN=https://example.invalid/form\n", encoding="ascii")
-            with self.assertRaisesRegex(ValueError, "exact ChMeetings HTTPS origin"):
+            self.assertEqual(install.settings_hostname(path), "fixture")
+            path.write_text(settings + "TDS_ALLOW_CHMEETINGS=0\n", encoding="ascii")
+            self.assertEqual(install.settings_hostname(path), "fixture")
+            path.write_text(settings + "TDS_ALLOW_CHMEETINGS=2\n", encoding="ascii")
+            with self.assertRaisesRegex(ValueError, "Kiosk switches must be 0 or 1"):
                 install.settings_hostname(path)
 
     def test_failed_package_simulation_keeps_storage_disarmed(self):
