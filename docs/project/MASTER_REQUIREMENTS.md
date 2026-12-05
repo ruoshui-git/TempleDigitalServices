@@ -30,6 +30,8 @@ _Authoritative synthesis of the owner's mission brief (received 2026-11-30). IDs
 - **SD-11** The visitor can scroll, enter information, confirm and sign only where the current screen permits. The kiosk never shows the employee desktop or unrelated records.
 - **SD-12** Server-persisted authoritative session state. A reload or reconnect recovers the current screen without replaying messages.
 - **SD-13** Session isolation: once a session ends, the kiosk (and any new visitor) cannot retrieve the previous visitor's data or documents.
+- **SD-31** The kiosk shows smaller and larger text buttons on every screen. The size resets for each new session, and browser zoom stays available (M14, D-030).
+- **SD-32** Native form validation messages in both apps appear in the page's current language (zh-CN or en), never the browser's (M14, D-030).
 
 ### Guided registration workflow (MUST)
 - **SD-14** Fictional registration as a server-enforced state machine, with invalid transitions rejected:
@@ -50,6 +52,7 @@ _Authoritative synthesis of the owner's mission brief (received 2026-11-30). IDs
 - **SD-17** The employee launches the configured ChMeetings form and can supervise in person. The visitor can view the owner-approved public form and request return. The employee can restore the kiosk to Service Desk. D-011 governs view-only operation, and D-021 records the supported form URLs.
 - **SD-18** Embedding: external apps open in the sandboxed iframe only. Top-level launch is retired by D-026.
 - **SD-19** No inspection or modification of third-party content; no private APIs; no DOM automation; **no submissions to the real form without explicit owner authorization**. Manual "external form completed" indication is acceptable. ChMeetings API integration is out of scope (mock member data MAY be shown).
+- **SD-30** An administrator pastes any ChMeetings link on the External forms page and it works on every kiosk without editing files or restarting. The page explains why an entry cannot be shown. A demo data reset keeps ChMeetings entries (M14, D-030).
 
 ### Signatures (MUST)
 - **SD-20** Browser-canvas signature (mouse, touch, pen), with clear/redraw and explicit signing intent.
@@ -82,6 +85,8 @@ _Authoritative synthesis of the owner's mission brief (received 2026-11-30). IDs
 - **KI-12** One site certificate authority, imported by every Windows host, so a kiosk built from any host trusts every host. Moving a kiosk to another host needs only `set-host` and a fresh pairing code (D-027).
 - **KI-13** `tds-kiosk import-settings` replaces the trusted authority and the browser settings from a settings-only stick without reinstalling (D-027).
 - **KI-14** System messages never print over the first-boot screens or the maintenance menus, and the normal kiosk boot is quiet. `tds-kiosk status` shows the battery (D-029).
+- **KI-15** The Linux kiosk swallows browser shortcuts that open tabs, windows, browser pages or back and forward navigation, and blocks script pop-ups. Tab switching, Ctrl+W, reload, zoom and typing shortcuts keep working (M14, D-030).
+- **KI-16** One elevated script turns an existing Windows 11 Home or Pro PC into a Chrome kiosk for a dedicated account, with persistent pairing, swallowed shortcuts, per-account browser policy and CA trust, and a full `-Remove` (M14, D-030).
 
 ## CC — Check Collect
 

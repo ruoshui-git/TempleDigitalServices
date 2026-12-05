@@ -477,9 +477,15 @@ export type ExternalApp = {
   note: string | null;
   view_only: boolean;
 };
-export type ExternalAppCreate = Omit<ExternalApp, "view_only"> & { url: string; origin: string };
+// v1.8 (D-030): origin is derived from url; when sent it must match the derived origin.
+export type ExternalAppCreate = Omit<ExternalApp, "view_only"> & { url: string; origin?: string };
 export type ExternalAppEdit = Partial<Omit<ExternalAppCreate, "key">>;
-export type ExternalAppSetting = ExternalApp & { url: string | null; origin: string | null };
+export type ExternalAvailability = "ready" | "off" | "no_link" | "not_allowed";
+export type ExternalAppSetting = ExternalApp & {
+  url: string | null;
+  origin: string | null;
+  availability: ExternalAvailability;
+};
 export type ExternalPhase = "ready" | "return_pending";
 export type ExternalLaunch =
   | { result: "launch"; url: string; mode: ExternalApp["mode"]; state: KioskActive }

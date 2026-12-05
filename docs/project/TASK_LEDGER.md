@@ -206,3 +206,10 @@ Planned under D-029 against CONTRACTS v1.7 and [kiosk-install contract v1.5](con
 | 13.7 | Root fixes for M13R4-01 to -04 | root | Done: `7a3a97b` |
 | 13.R5 | Final re-check of `f7fc8d4..7a3a97b`, `codex_ws4` / `gpt-6.2-sol` | `remote-delegate:62013701-6a67-4491-ba95-176b51d3ca2f` | Done: M13R5-01, -02 |
 | 13.8 | Root fixes for M13R5-01 and -02 (the reviewer's exact ordering), then merge | root | Done: `01dd535` |
+
+## M14 pasted ChMeetings links, Windows kiosk and kiosk keyboard
+
+Planned under D-030 against CONTRACTS v1.8 and [kiosk-install contract v1.6](contracts/kiosk-install.md#14-amendments-v16-d-030-chmeetings-allowlist-and-linux-kiosk-shortcuts). Requirements: SD-30 to SD-32, KI-15 and KI-16. The orchestrator integrates on `integration/m14-kiosk-forms`, which starts with the root plan commit and the owner-requested host bootstrap `tools/windows/Install-TdsHost.ps1`. Baseline at `99a7d28`: 204 Service Desk and 172 Check Collect tests; Playwright 34 passed and 4 skipped; Windows 43 prep + 63 USB, 90 guest, 30 installer, 148 safety and 114 site CA.
+
+| Task | Assignment | Delegate task identifier | State |
+| --- | --- | --- | --- |
