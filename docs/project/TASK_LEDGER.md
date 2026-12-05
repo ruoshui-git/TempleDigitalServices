@@ -213,3 +213,5 @@ Planned under D-030 against CONTRACTS v1.8 and [kiosk-install contract v1.6](con
 
 | Task | Assignment | Delegate task identifier | State |
 | --- | --- | --- | --- |
+| 14.0 | Orchestrator for SD-30, SD-31, SD-32 and KI-15, `codex_ws2` / `gpt-6.2-sol` (priority, high); workers on `codex_ws1`, `ws3`, `ws5` or `codex` | `remote-delegate:ec335ce6-890f-41a8-88ea-f2c0d03b1ea7` | Running |
+| 14.B | Windows browser kiosk (KI-16), Windows worker, `codex_ws4` / `gpt-6.2-sol` (priority, high) | `delegate-task:e9bc9ee6-3aa2-4bfc-8136-2cb7c63257a6` | Running |
