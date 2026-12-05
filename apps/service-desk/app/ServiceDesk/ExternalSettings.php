@@ -17,22 +17,22 @@ final class ExternalSettings
     public static function list(bool $admin): array
     {
         return ExternalApp::query()
+            ->where('key', '<>', ExternalPresentation::RETIRED_KEY)
             ->orderBy('key')
             ->get()
             ->map(static function (ExternalApp $app) use ($admin): array {
+                $availability = ExternalPresentation::availability($app);
                 $dto = [
                     'key' => $app->key,
                     'names' => ['zh' => $app->name_zh, 'en' => $app->name_en],
                     'mode' => 'iframe',
-                    'status' => $app->key === ExternalPresentation::LIVE_KEY && !ExternalPresentation::liveAvailable()
-                        ? 'blocked'
-                        : $app->status,
+                    'status' => $admin || $availability === 'ready' ? $app->status : 'blocked',
                     'note' => $app->note,
-                    'view_only' => $app->key === ExternalPresentation::LIVE_KEY,
+                    'view_only' => ExternalPresentation::viewOnly($app),
                 ];
                 if ($admin) {
-                    $dto['url'] = $app->url;
-                    $dto['origin'] = $app->origin;
+                    [$dto['url'], $dto['origin']] = ExternalPresentation::address($app);
+                    $dto['availability'] = $availability;
                 }
 
                 return $dto;
@@ -42,9 +42,13 @@ final class ExternalSettings
 
     public static function create(User $actor, stdClass $input): void
     {
-        DeskInput::object($input, ['key', ...self::FIELDS]);
+        DeskInput::object($input, [
+            'key',
+            ...array_values(array_diff(self::FIELDS, ['origin'])),
+            ...(property_exists($input, 'origin') ? ['origin'] : []),
+        ]);
         $key = DeskInput::text($input->key, 'key', 40);
-        if (!self::validKey($key) || $key === ExternalPresentation::LIVE_KEY) {
+        if (!self::validKey($key)) {
             DeskInput::invalid('key');
         }
         $changes = (array) $input;
@@ -89,13 +93,23 @@ final class ExternalSettings
         ]);
     }
 
-    private static function validKey(string $key): bool
+    public static function validKey(string $key): bool
     {
-        return preg_match('/\A[a-z][a-z0-9-]{0,39}\z/', $key) === 1;
+        return $key !== ExternalPresentation::RETIRED_KEY && preg_match('/\A[a-z][a-z0-9-]{0,39}\z/', $key) === 1;
     }
 
     /** @param array<string, mixed> $changes */
-    private static function save(ExternalApp $app, array $changes): void
+    private static function save(ExternalApp $app, #[\SensitiveParameter] array $changes): void
+    {
+        self::apply($app, $changes);
+        if ($app->status === 'active') {
+            ExternalPresentation::destination($app);
+        }
+        $app->save();
+    }
+
+    /** @param array<string, mixed> $changes */
+    public static function apply(ExternalApp $app, #[\SensitiveParameter] array $changes): void
     {
         foreach ($changes as $field => $value) {
             match ($field) {
@@ -103,22 +117,24 @@ final class ExternalSettings
                 'note' => $app->note = DeskInput::nullableText($value, $field, 500),
                 'mode' => $app->mode = self::option($value, $field, ['iframe']),
                 'status' => $app->status = self::option($value, $field, ['active', 'blocked']),
-                'origin', 'url' => self::address($app, $field, $value),
+                'url' => self::link($app, $value),
+                'origin' => null,
                 default => DeskInput::invalid('body'),
             };
         }
 
-        $copy = implode("\n", [$app->name_zh, $app->name_en, $app->note ?? '']);
         if (
-            preg_match('~(?:https?://)?(?:[a-z0-9-]+\.)+chmeetings\.com\.?(?::[0-9]+)?/(?:[^/\s]+/)?forms/~i', $copy)
-            === 1
+            array_key_exists('origin', $changes)
+            && (!is_string($changes['origin']) || $changes['origin'] !== $app->origin)
         ) {
+            DeskInput::invalid('origin');
+        }
+
+        $copy = implode("\n", [$app->name_zh, $app->name_en, $app->note ?? '']);
+        $host = '(?:[a-z0-9-]+\.)*chmeetings\.com\.?(?::[0-9]+)?';
+        if (preg_match("~https?://{$host}(?![a-z0-9.-])|(?<![a-z0-9.-]){$host}[/?#]~i", $copy) === 1) {
             throw new DeskError('E-EXTERNAL-BLOCKED');
         }
-        if ($app->status === 'active' || $app->key !== ExternalPresentation::LIVE_KEY) {
-            ExternalPresentation::destination($app);
-        }
-        $app->save();
     }
 
     private static function names(ExternalApp $app, mixed $value): void
@@ -138,16 +154,18 @@ final class ExternalSettings
         return $value;
     }
 
-    private static function address(ExternalApp $app, string $field, #[\SensitiveParameter] mixed $value): void
+    private static function link(ExternalApp $app, #[\SensitiveParameter] mixed $value): void
     {
-        if ($app->key === ExternalPresentation::LIVE_KEY) {
-            throw new DeskError('E-EXTERNAL-BLOCKED');
+        if (!is_string($value)) {
+            DeskInput::invalid('url');
         }
-        $address = DeskInput::text($value, $field, 2048);
-        if ($field === 'url') {
-            $app->url = $address;
-            return;
+        $url = DeskInput::nullableText($value, 'url', 2048);
+        $origin = $url === null ? null : ExternalOrigins::origin($url);
+        if ($url !== null && $origin === null) {
+            DeskInput::invalid('url');
         }
-        $app->origin = $address;
+
+        $app->url = $url;
+        $app->origin = $origin;
     }
 }

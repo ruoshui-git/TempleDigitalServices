@@ -63,12 +63,12 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
             ->assertConflict()
             ->assertJsonPath('error.code', 'E-STALE-REVISION');
 
-        config(['tds.frame_origins' => 'https://other.example.test']);
+        config(['tds.frame_origins' => 'https://other.example.test', 'tds.mock_form_origin' => null]);
         $this
             ->postJson($kiosk . '/external-launch', ['expected_revision' => 2])
             ->assertConflict()
             ->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED');
-        config(['tds.frame_origins' => self::MOCK_ORIGIN]);
+        config(['tds.frame_origins' => '', 'tds.mock_form_origin' => self::MOCK_ORIGIN]);
         $this
             ->postJson($kiosk . '/external-launch', ['expected_revision' => 2])
             ->assertOk()
@@ -212,7 +212,7 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
         self::assertDatabaseMissing('session_events', ['type' => 'external.launched']);
     }
 
-    public function test_external_settings_and_live_launch_enforce_independent_allowlists_and_never_store_the_live_address(): void
+    public function test_external_settings_validate_roles_addresses_and_sanitized_audit(): void
     {
         $path = self::ROOT . '/console/external-apps';
         $this->installMock();
@@ -244,9 +244,16 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
             ->assertUnprocessable()
             ->assertJsonValidationErrors('mode');
         foreach ([
-            ['origin' => 'https://other.example.test'],
             ['url' => 'https://user@mock.example.test/sample'],
             ['url' => self::MOCK_ORIGIN . '/sample#test'],
+        ] as $address) {
+            $this->postJson($path, [...$create, ...$address])->assertUnprocessable()->assertJsonValidationErrors('url');
+        }
+        $this
+            ->postJson($path, [...$create, 'origin' => 'https://other.example.test'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('origin');
+        foreach ([
             ['url' => 'http://mock.example.test/sample', 'origin' => 'http://mock.example.test'],
             ['url' => self::ROOT . '/kiosk', 'origin' => self::ROOT],
         ] as $address) {
@@ -255,7 +262,7 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
                 ->assertConflict()
                 ->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED');
         }
-        config(['tds.frame_origins' => self::ROOT . ',https://other.example.test']);
+        config(['tds.frame_origins' => self::ROOT . ',https://other.example.test', 'tds.mock_form_origin' => null]);
         $this->postJson($path, $create)->assertConflict()->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED');
         config(['tds.frame_origins' => self::MOCK_ORIGIN . ',' . self::ROOT]);
         $this->get(self::ROOT . '/kiosk')->assertHeaderMissing('Content-Security-Policy-Report-Only')->assertHeader(
@@ -289,51 +296,61 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
             self::assertSame('{}', $event->changes);
             self::assertNull($event->reason);
         }
+    }
 
-        $this->appRow('chmeetings-test', null, null, 'blocked');
-        $live = $path . '/chmeetings-test';
-        $this->patchJson($live, ['status' => 'active'])->assertConflict();
-        $this->patchJson($live, ['url' => $create['url']])->assertConflict();
-        $this->patchJson($live, ['mode' => 'top_level'])->assertUnprocessable()->assertJsonValidationErrors('mode');
-        $fixedOrigin = 'https://app.chmeetings.com';
-        // These deliberately fictional path segments only exercise URL parsing in PHP.
-        $fixturePath = '/TDS_FIXTURE_NOT_A_TENANT/forms/TDS_FIXTURE_NOT_A_FORM';
-        config(['tds.chmeetings_url' => self::MOCK_ORIGIN . $fixturePath]);
-        $this->patchJson($live, ['status' => 'active'])->assertConflict();
-        config(['tds.chmeetings_url' => $fixedOrigin . $fixturePath]);
-        $this->patchJson($live, ['status' => 'active'])->assertConflict();
-        config(['tds.frame_origins' => self::MOCK_ORIGIN . ',' . $fixedOrigin]);
-        $this->patchJson($live, ['note' => $fixedOrigin . $fixturePath])->assertConflict();
-        $this->patchJson($live, ['status' => 'active'])->assertStatus(303);
+    #[TestWith(['chmeetings', 'https://chmeetings.com'])]
+    #[TestWith(['another-form', self::TENANT_ORIGIN])]
+    #[TestWith(['mock-form', 'https://deep.example-temple.chmeetings.com'])]
+    public function test_chmeetings_entries_launch_view_only_without_an_exact_allowlist(
+        string $key,
+        string $origin,
+    ): void {
+        $url = $origin . ':443/fixture/deep/link?fictional=1';
+        config(['tds.frame_origins' => '']);
+        $this->actingAs(User::factory()->create(['role' => StaffRole::Admin]));
+        $this->appRow('chmeetings-test', null, null, 'active');
+        $settings = self::ROOT . '/console/external-apps';
+        if ($key === 'chmeetings') {
+            $this->patchJson($settings . '/' . $key, ['url' => $url, 'status' => 'active'])->assertStatus(303);
+        } else {
+            $this->postJson($settings, [
+                'key' => $key,
+                'names' => ['zh' => '示例', 'en' => 'Fixture'],
+                'url' => $url,
+                'mode' => 'iframe',
+                'status' => 'active',
+                'note' => null,
+            ])->assertStatus(303);
+        }
+        $this->patchJson($settings . '/chmeetings-test', ['status' => 'active'])->assertNotFound();
+        self::assertDatabaseHas('external_apps', ['key' => $key, 'url' => $url, 'origin' => $origin]);
+
+        $path = self::ROOT . '/console/sessions/' . $this->start(self::STATION, pair: true);
         $this
-            ->get($path)
-            ->assertDontSee($fixturePath)
-            ->assertInertia(
-                static fn(Assert $page) => $page
-                    ->where('apps.0.key', 'chmeetings-test')
-                    ->where('apps.0.url', null)
-                    ->where('apps.0.origin', null)
-                    ->where('apps.0.mode', 'iframe')
-                    ->where('apps.0.view_only', true),
-            );
-        self::assertDatabaseHas('external_apps', ['key' => 'chmeetings-test', 'url' => null, 'origin' => null]);
-
-        $session = $this->start(self::STATION, pair: true);
-        $path = self::ROOT . '/console/sessions/' . $session;
-        $screen = $this
             ->postJson($path . '/screen', self::presentation('chmeetings-test'))
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED');
+        $screen = $this
+            ->postJson($path . '/screen', self::presentation($key))
             ->assertOk()
-            ->assertDontSee($fixturePath)
+            ->assertDontSee('fictional=1')
             ->assertJsonPath('kiosk.screen.payload.banner.zh', '演示用途：请勿提交')
+            ->assertJsonPath('kiosk.screen.payload.banner.en', 'Demo only. Do not submit.')
             ->json('kiosk.screen.screen_id');
+
+        $launch = self::ROOT . '/kiosk/screens/' . $screen . '/external-launch';
+        $this->withCredentials();
+        DB::table('external_apps')->where('key', $key)->update(['origin' => 'https://other.example.test']);
         $this
-            ->withCredentials()
-            ->postJson(self::ROOT . '/kiosk/screens/' . $screen . '/external-launch', [
-                'expected_revision' => 2,
-            ])
+            ->postJson($launch, ['expected_revision' => 2])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED');
+        DB::table('external_apps')->where('key', $key)->update(['origin' => $origin]);
+        $this
+            ->postJson($launch, ['expected_revision' => 2])
             ->assertOk()
             ->assertJsonPath('mode', 'iframe')
-            ->assertJsonPath('url', $fixedOrigin . $fixturePath);
+            ->assertJsonPath('url', $url);
         $this
             ->postJson($path . '/external-completion', [
                 'expected_revision' => 3,
@@ -342,58 +359,6 @@ final class ExternalHistoryTest extends FileBackedSqliteTestCase
             ])
             ->assertConflict()
             ->assertJsonPath('error.code', 'E-TRANSITION');
-    }
-
-    public function test_public_chmeetings_requires_the_exact_allowlisted_origin_at_presentation_and_launch(): void
-    {
-        $url = self::TENANT_ORIGIN . ':443/forms/TDS_FIXTURE_NOT_A_FORM/';
-        config(['tds.chmeetings_url' => $url, 'tds.frame_origins' => 'https://app.chmeetings.com']);
-        $this->actingAs(User::factory()->create(['role' => StaffRole::Admin]));
-        $this->appRow('chmeetings-test', null, null, 'active');
-        $path = self::ROOT . '/console/sessions/' . $this->start(self::STATION, pair: true);
-        $presentation = self::presentation('chmeetings-test');
-        $this
-            ->postJson($path . '/screen', $presentation)
-            ->assertConflict()
-            ->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED');
-
-        config(['tds.frame_origins' => self::TENANT_ORIGIN]);
-        $settings = self::ROOT . '/console/external-apps';
-        $this
-            ->patchJson($settings . '/chmeetings-test', ['note' => $url])
-            ->assertConflict()
-            ->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED');
-        $this
-            ->get($settings)
-            ->assertDontSee('TDS_FIXTURE_NOT_A_FORM')
-            ->assertInertia(
-                static fn(Assert $page) => $page
-                    ->where('apps.0.key', 'chmeetings-test')
-                    ->where('apps.0.url', null)
-                    ->where('apps.0.origin', null)
-                    ->where('apps.0.status', 'active')
-                    ->where('apps.0.view_only', true),
-            );
-        $screen = $this
-            ->postJson($path . '/screen', $presentation)
-            ->assertOk()
-            ->assertDontSee('TDS_FIXTURE_NOT_A_FORM')
-            ->assertJsonPath('kiosk.screen.payload.banner.zh', '演示用途：请勿提交')
-            ->json('kiosk.screen.screen_id');
-        $launch = self::ROOT . '/kiosk/screens/' . $screen . '/external-launch';
-        $this->withCredentials();
-        config(['tds.frame_origins' => 'https://other-temple.chmeetings.com']);
-        $this
-            ->postJson($launch, ['expected_revision' => 2])
-            ->assertConflict()
-            ->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED');
-        config(['tds.frame_origins' => self::TENANT_ORIGIN]);
-        $this
-            ->postJson($launch, ['expected_revision' => 2])
-            ->assertOk()
-            ->assertJsonPath('mode', 'iframe')
-            ->assertJsonPath('url', $url);
-        self::assertDatabaseHas('external_apps', ['key' => 'chmeetings-test', 'url' => null, 'origin' => null]);
     }
 
     public function test_history_scope_and_filters_preserve_typed_timeline_and_superseded_documents(): void

@@ -21,3 +21,20 @@ Artisan::command('tds:purge-agreement-artifacts', function (): int {
 
     return 0;
 })->purpose(__('guided.artifact_purge.description'));
+
+Artisan::command('tds:external-links {operation} {file}', function (): int {
+    $file = (string) $this->argument('file');
+    try {
+        match ($this->argument('operation')) {
+            'export' => \App\ServiceDesk\ExternalLinkTransfer::export($file),
+            'import' => \App\ServiceDesk\ExternalLinkTransfer::import($file),
+            default => throw new InvalidArgumentException(),
+        };
+    } catch (Throwable) {
+        $this->error(__('desk.external_transfer_failed'));
+
+        return 1;
+    }
+
+    return 0;
+})->purpose(__('desk.external_transfer_description'));

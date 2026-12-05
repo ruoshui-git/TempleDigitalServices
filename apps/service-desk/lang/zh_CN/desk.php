@@ -6,6 +6,8 @@ return [
     'demo_workstation' => '演示工作站',
     'demo_cancel_reason' => '演示访客要求停止登记。',
     'external_settings_saved' => '外部表单设置已保存。',
+    'external_transfer_failed' => '外部表单链接传输失败。',
+    'external_transfer_description' => '导出或导入 ChMeetings 链接。',
     'external_demo' => '演示用途：请勿提交',
     'invalid' => '请输入有效值后重试。',
     'errors' => [

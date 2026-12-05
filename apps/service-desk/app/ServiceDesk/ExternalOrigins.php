@@ -15,13 +15,29 @@ final class ExternalOrigins
             self::origin(request()->getSchemeAndHttpHost()),
         ];
 
+        $mock = config('tds.mock_form_origin');
+        $configured = self::configured('tds.frame_origins');
+        if (is_string($mock) && self::origin($mock) === $mock) {
+            $configured[] = $mock;
+        }
+
         return array_values(array_filter(
-            array_diff(self::configured('tds.frame_origins'), $kioskOrigins),
+            array_diff(array_unique($configured), $kioskOrigins),
             static fn(string $origin): bool => (
                 str_starts_with($origin, 'https://')
                 || $origin === config('tds.mock_form_origin')
             ),
         ));
+    }
+
+    public static function isChMeetings(?string $origin): bool
+    {
+        return $origin !== null && preg_match('~\Ahttps://(?:[a-z0-9-]+\.)*chmeetings\.com\z~', $origin) === 1;
+    }
+
+    public static function frameable(string $origin): bool
+    {
+        return self::isChMeetings($origin) || in_array($origin, self::frameOrigins(), true);
     }
 
     /** @return list<string> */

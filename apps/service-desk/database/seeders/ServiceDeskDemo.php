@@ -90,18 +90,13 @@ final class ServiceDeskDemo
     {
         $apps = [
             ExternalPresentation::MOCK_KEY => ['外部表单演示', 'Mock external form', true],
-            ExternalPresentation::LIVE_KEY => [
-                'ChMeetings 表单',
-                'ChMeetings form',
-                ExternalPresentation::liveConfigured(),
-            ],
+            'chmeetings' => ['ChMeetings 表单', 'ChMeetings form', false],
         ];
         foreach ($apps as $key => [$zh, $en, $enabled]) {
             if (ExternalApp::query()->whereKey($key)->exists()) {
                 continue;
             }
 
-            // The mock follows the demo listener and the view-only URL stays in local configuration.
             $app = new ExternalApp();
             $app->key = $key;
             $app->name_zh = $zh;

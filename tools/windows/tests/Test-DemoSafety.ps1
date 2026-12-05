@@ -93,6 +93,23 @@ try {
     Assert-Denied { Assert-TdsDataDirectory $paths 'check-collect' } 'marker belongs' 'copied runtime marker rejected'
     Write-TdsAtomicText $ccMarker $original
     $envFile = Join-Path $sd '.env'
+    $externalLinks = Join-Path $sd 'external-links-reset.json'
+    Write-TdsAtomicText $externalLinks '[]'
+    Assert-Denied {
+        & "$scripts/Reset-DemoData.ps1" -DataRoot $root -App service-desk
+    } 'external links backup.*still present' 'reset refuses to overwrite a retained external-links backup'
+    Assert-True ((Get-Content -LiteralPath $externalLinks -Raw).Trim() -ceq '[]') 'retained external-links backup is intact'
+    Remove-Item -LiteralPath $externalLinks
+    foreach ($case in @(
+        @{ Text = 'TDS_DEMO_PASSWORD=fictional'; Present = $false },
+        @{ Text = '# TDS_CHMEETINGS_URL=fictional'; Present = $false },
+        @{ Text = 'TDS_CHMEETINGS_URL="" # empty'; Present = $false },
+        @{ Text = 'TDS_CHMEETINGS_URL=fictional'; Present = $true },
+        @{ Text = 'export TDS_CHMEETINGS_URL = "fictional"'; Present = $true }
+    )) {
+        Write-TdsAtomicText $envFile $case.Text
+        Assert-True ((Test-TdsRetiredExternalLinkSetting $envFile) -eq $case.Present) 'retired-link detection returns only whether a setting is present'
+    }
     Write-TdsAtomicText $envFile 'TDS_DEMO_PASSWORD="fictional"'
     Assert-TdsPrivateAcl $envFile
     $acl = Get-Acl -LiteralPath $envFile

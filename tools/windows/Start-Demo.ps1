@@ -122,6 +122,9 @@ try {
             }
         }
         Assert-TdsPrivateAcl (Join-Path $data '.env')
+        if ($app -eq 'service-desk' -and (Test-TdsRetiredExternalLinkSetting (Join-Path $data '.env'))) {
+            Write-Host 'TDS_CHMEETINGS_URL is no longer used. Manage links on 外部表单 (External forms).'
+        }
         $seeded = Join-Path $data '.demo-seeded'
         Assert-TdsNoReparsePoints $seeded
         if (!(Test-Path -LiteralPath $seeded -PathType Leaf)) {
@@ -181,8 +184,8 @@ try {
                 if ($hostName) { $httpsHosts += $hostName }
                 $environment.TDS_MOCK_FORM_ORIGIN = $mockFormOrigin
                 $environment.TDS_KIOSK_ORIGINS = (Get-TdsOrigins $httpsHosts 'https' $appPorts.Https) -join ','
-                $environment.TDS_KIOSK_FRAME_ORIGINS = (@($environment.TDS_MOCK_FORM_ORIGIN) +
-                    @($env:TDS_KIOSK_FRAME_ORIGINS -split ',' | Where-Object { $_ })) -join ','
+                Invoke-TdsNative $paths.Php @('artisan', 'migrate', '--force', '--quiet', '--no-ansi') $environment (
+                    Get-TdsAppPath $paths $app)
             }
             $environment.LARAVEL_PDF_CHROME_BINARY = $chrome.Replace('\', '/')
             # Compile before starting any app. Concurrent Blade cache replacement

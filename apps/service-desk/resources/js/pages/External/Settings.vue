@@ -7,7 +7,10 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { ExternalApp, ExternalAppSetting } from '@/lib/desk';
 
-const props = defineProps<{ apps: ExternalApp[] | ExternalAppSetting[] }>();
+const props = defineProps<{
+    apps: ExternalApp[] | ExternalAppSetting[];
+    usesDemoMockLink: boolean;
+}>();
 const { t, locale } = useI18n();
 const page = usePage();
 const admin = computed(() => page.props.auth.user?.role === 'admin');
@@ -47,14 +50,36 @@ const selected = computed(() => {
                             </h2>
                             <Badge
                                 :variant="
-                                    app.status === 'active'
+                                    (
+                                        'availability' in app
+                                            ? app.availability === 'ready'
+                                            : app.status === 'active'
+                                    )
                                         ? 'secondary'
                                         : 'outline'
                                 "
                             >
-                                {{ t('external.status.' + app.status) }}
+                                {{
+                                    'availability' in app
+                                        ? t(
+                                              'external.availability.' +
+                                                  app.availability,
+                                          )
+                                        : t('external.status.' + app.status)
+                                }}
                             </Badge>
                         </div>
+                        <p
+                            v-if="'availability' in app"
+                            class="text-sm text-muted-foreground"
+                        >
+                            {{
+                                t(
+                                    'external.availabilityHelp.' +
+                                        app.availability,
+                                )
+                            }}
+                        </p>
                         <p
                             v-if="app.view_only"
                             class="text-sm text-muted-foreground"
@@ -94,6 +119,9 @@ const selected = computed(() => {
                 v-if="admin"
                 :key="selected?.key ?? 'new-app'"
                 :app="selected"
+                :configured-mock="
+                    usesDemoMockLink && selected?.key === 'mock-form'
+                "
             />
         </div>
     </section>

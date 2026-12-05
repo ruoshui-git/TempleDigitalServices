@@ -4,116 +4,159 @@ namespace Tests\Feature;
 
 use App\Enums\StaffRole;
 use App\Models\User;
+use App\ServiceDesk\ExternalSettings;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Integration\FileBackedSqliteTestCase;
 
 final class ChMeetingsConfigurationTest extends FileBackedSqliteTestCase
 {
-    private const string ROOT = 'https://localhost';
-    private const string TENANT_ORIGIN = 'https://example-temple.chmeetings.com';
+    private const string SETTINGS = 'https://localhost/console/external-apps';
+    private const string URL = 'https://example-temple.chmeetings.com/fixture/deep/link?test=1';
 
-    #[TestWith(['http://example-temple.chmeetings.com/forms/fixture', self::TENANT_ORIGIN])]
-    #[TestWith(['https://example-temple.chmeetings.com:8443/forms/fixture', self::TENANT_ORIGIN . ':8443'])]
-    #[TestWith(['https://user@example-temple.chmeetings.com/forms/fixture', self::TENANT_ORIGIN])]
-    #[TestWith(['https://a.b.chmeetings.com/forms/fixture', 'https://a.b.chmeetings.com'])]
-    #[TestWith(['https://x.chmeetings.com.example/forms/fixture', 'https://x.chmeetings.com.example'])]
-    #[TestWith(['https://example-temple.chmeetings.com/fictional-org/forms/fixture', self::TENANT_ORIGIN])]
-    #[TestWith(['https://app.chmeetings.com/forms/fixture', 'https://app.chmeetings.com'])]
-    #[TestWith(['https://www.chmeetings.com/forms/fixture', 'https://www.chmeetings.com'])]
-    #[TestWith(['https://Example-temple.chmeetings.com/forms/fixture', self::TENANT_ORIGIN])]
-    #[TestWith(['https://-temple.chmeetings.com/forms/fixture', 'https://-temple.chmeetings.com'])]
-    #[TestWith(['https://example-temple.chmeetings.com/forms/fixture?test=1', self::TENANT_ORIGIN])]
-    #[TestWith(['https://example-temple.chmeetings.com/forms/fixture#test', self::TENANT_ORIGIN])]
-    #[TestWith(['https://example-temple.chmeetings.com/forms/..', self::TENANT_ORIGIN])]
-    #[TestWith(['https://example-temple.chmeetings.com/forms/%2e%2e', self::TENANT_ORIGIN])]
-    #[TestWith(['https://example-temple.chmeetings.com/forms/a%2Fb', self::TENANT_ORIGIN])]
-    #[TestWith(['https://example-temple.chmeetings.com/forms/a\b', self::TENANT_ORIGIN])]
-    #[TestWith(['https://example-temple.chmeetings.com/forms/fixture.json', self::TENANT_ORIGIN])]
-    #[TestWith(['https://app.chmeetings.com/../forms/fixture', 'https://app.chmeetings.com'])]
-    #[TestWith(['https://app.chmeetings.com/%2e%2e/forms/fixture', 'https://app.chmeetings.com'])]
-    #[TestWith(['https://example-temple.chmeetings.com./forms/fixture', self::TENANT_ORIGIN])]
-    #[TestWith(['https://example-temple.chmeetings.com:0443/forms/fixture', self::TENANT_ORIGIN])]
-    #[TestWith(['https://example-temple.chmeetings.com/forms/fixture ', self::TENANT_ORIGIN])]
-    #[TestWith(["https://example-temple.chmeetings.com/forms/fixture\n", self::TENANT_ORIGIN])]
-    public function test_invalid_chmeetings_urls_cannot_be_activated(string $url, string $origin): void
+    #[TestWith(['http://example-temple.chmeetings.com/fixture', 409])]
+    #[TestWith(['https://example-temple.chmeetings.com:8443/fixture', 409])]
+    #[TestWith(['https://example-temple.chmeetings.com.example.test/fixture', 409])]
+    #[TestWith(['https://example-temple.chmeetings.com./fixture', 422])]
+    #[TestWith(['https://user@example-temple.chmeetings.com/fixture', 422])]
+    #[TestWith(['https://example-temple.chmeetings.com/fixture#test', 422])]
+    #[TestWith(['https://example-temple.chmeetings.com/space here', 422])]
+    #[TestWith(['https://example-temple.chmeetings.com/a\b', 422])]
+    public function test_disallowed_links_cannot_be_activated(string $url, int $status): void
     {
-        config(['tds.chmeetings_url' => $url, 'tds.frame_origins' => $origin]);
-        $this->actingAs(User::factory()->create(['role' => StaffRole::Admin]));
-        DB::table('external_apps')->insert([
-            'key' => 'chmeetings-test',
-            'public_id' => (string) Str::ulid(),
-            'name_zh' => '虚构表单',
-            'name_en' => 'Fictional form',
-            'mode' => 'iframe',
-            'status' => 'blocked',
-        ]);
-        $this
-            ->patchJson(self::ROOT . '/console/external-apps/chmeetings-test', ['status' => 'active'])
-            ->assertConflict()
-            ->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED');
+        $this->admin();
+        $response = $this->patchJson(self::SETTINGS . '/chmeetings', [
+            'url' => $url,
+            'status' => 'active',
+        ])->assertStatus($status);
+        match ($status) {
+            422 => $response->assertJsonValidationErrors('url'),
+            default => $response->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED'),
+        };
+        self::assertDatabaseHas('external_apps', ['key' => 'chmeetings', 'url' => null, 'status' => 'blocked']);
     }
 
-    #[TestWith(['https://chmeetings.com'])]
-    #[TestWith([self::TENANT_ORIGIN])]
-    #[TestWith(['https://a.b.chmeetings.com'])]
-    public function test_chmeetings_hosts_are_reserved_for_the_live_entry(string $origin): void
+    #[TestWith(['note', 'example-temple.chmeetings.com/forms/fixture'])]
+    #[TestWith(['note', 'see https://chmeetings.com/fixture?test=1'])]
+    #[TestWith(['names', 'https://example-temple.chmeetings.com./fixture'])]
+    #[TestWith(['names', 'deep.example-temple.chmeetings.com/fixture'])]
+    #[TestWith(['note', 'https://chmeetings.com'])]
+    public function test_labels_and_notes_reject_chmeetings_references(string $field, string $copy): void
     {
-        config(['tds.frame_origins' => $origin]);
-        $this->actingAs(User::factory()->create(['role' => StaffRole::Admin]));
+        $this->admin();
         $this
-            ->postJson(self::ROOT . '/console/external-apps', [
-                'key' => 'sample-app',
-                'names' => ['zh' => '示例', 'en' => 'Sample'],
-                'url' => $origin . '/forms/fixture',
-                'origin' => $origin,
-                'mode' => 'iframe',
-                'status' => 'active',
-                'note' => null,
+            ->patchJson(self::SETTINGS . '/chmeetings', [
+                $field => $field === 'note' ? $copy : ['zh' => $copy, 'en' => 'Fixture'],
             ])
             ->assertConflict()
             ->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED');
     }
 
-    #[TestWith(['example-temple.chmeetings.com/forms/fixture'])]
-    #[TestWith(['see a.b.chmeetings.com/forms/fixture'])]
-    #[TestWith(['APP.CHMEETINGS.COM/fictional-org/forms/fixture'])]
-    #[TestWith(['https://example-temple.chmeetings.com./forms/fixture'])]
-    public function test_labels_and_notes_cannot_carry_live_form_references(string $note): void
+    public function test_availability_tracks_link_allowlist_and_status_in_order(): void
     {
-        $this->actingAs(User::factory()->create(['role' => StaffRole::Admin]));
-        DB::table('external_apps')->insert([
-            'key' => 'chmeetings-test',
-            'public_id' => (string) Str::ulid(),
-            'name_zh' => '虚构表单',
-            'name_en' => 'Fictional form',
-            'mode' => 'iframe',
-            'status' => 'blocked',
-        ]);
+        $this->admin();
+        self::assertSame('no_link', ExternalSettings::list(admin: true)[0]['availability']);
         $this
-            ->patchJson(self::ROOT . '/console/external-apps/chmeetings-test', ['note' => $note])
-            ->assertConflict()
-            ->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED');
+            ->patchJson(self::SETTINGS . '/chmeetings', ['url' => null])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('url');
+        $this
+            ->patchJson(self::SETTINGS . '/chmeetings', ['origin' => null])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('origin');
+        $this->patchJson(self::SETTINGS . '/chmeetings', ['status' => 'active'])->assertConflict();
+        $other = 'https://form.example.test/fixture';
+        $this->patchJson(self::SETTINGS . '/chmeetings', ['url' => $other])->assertStatus(303);
+        self::assertSame('not_allowed', ExternalSettings::list(admin: true)[0]['availability']);
+        $this->patchJson(self::SETTINGS . '/chmeetings', ['status' => 'active'])->assertConflict();
+
+        config(['tds.frame_origins' => 'https://form.example.test']);
+        self::assertSame('off', ExternalSettings::list(admin: true)[0]['availability']);
+        $this->patchJson(self::SETTINGS . '/chmeetings', ['status' => 'active'])->assertStatus(303);
+        self::assertSame('ready', ExternalSettings::list(admin: true)[0]['availability']);
+        config(['tds.frame_origins' => '']);
+        self::assertSame('not_allowed', ExternalSettings::list(admin: true)[0]['availability']);
+        self::assertSame('blocked', ExternalSettings::list(admin: false)[0]['status']);
+        self::assertArrayNotHasKey('availability', ExternalSettings::list(admin: false)[0]);
+
+        $this->patchJson(self::SETTINGS . '/chmeetings', [
+            'url' => self::URL,
+            'note' => 'Read about ChMeetings at chmeetings.com.',
+        ])->assertStatus(303);
+        self::assertSame('ready', ExternalSettings::list(admin: true)[0]['availability']);
+        self::assertTrue(ExternalSettings::list(admin: false)[0]['view_only']);
+        $this->patchJson(self::SETTINGS . '/chmeetings', ['url' => '', 'status' => 'blocked'])->assertStatus(303);
+        self::assertDatabaseHas('external_apps', ['key' => 'chmeetings', 'url' => null, 'origin' => null]);
     }
 
-    public function test_notes_may_mention_chmeetings_without_a_form_reference(): void
+    public function test_demo_mock_uses_the_configured_listener_as_its_effective_link(): void
     {
-        $this->actingAs(User::factory()->create(['role' => StaffRole::Admin]));
-        DB::table('external_apps')->insert([
-            'key' => 'chmeetings-test',
-            'public_id' => (string) Str::ulid(),
-            'name_zh' => '虚构表单',
-            'name_en' => 'Fictional form',
+        $this->admin();
+        config(['tds.demo' => true, 'tds.mock_form_origin' => null, 'tds.frame_origins' => '']);
+        $this->postJson(self::SETTINGS, [
+            'key' => 'mock-form',
+            'names' => ['zh' => '示例', 'en' => 'Fixture'],
+            'url' => '',
             'mode' => 'iframe',
             'status' => 'blocked',
-        ]);
-        $this->patchJson(self::ROOT . '/console/external-apps/chmeetings-test', [
-            'note' => 'View-only ChMeetings form; see chmeetings.com help.',
-        ])->assertRedirect();
-        $this->assertDatabaseHas('external_apps', [
+            'note' => null,
+        ])->assertStatus(303);
+        self::assertSame('no_link', ExternalSettings::list(admin: true)[1]['availability']);
+        config(['tds.mock_form_origin' => '']);
+        self::assertSame('no_link', ExternalSettings::list(admin: true)[1]['availability']);
+        $this->patchJson(self::SETTINGS . '/mock-form', ['status' => 'active'])->assertConflict();
+
+        $origin = 'http://mock.example.test';
+        config(['tds.mock_form_origin' => $origin]);
+        $this->patchJson(self::SETTINGS . '/mock-form', ['status' => 'active'])->assertStatus(303);
+        $mock = ExternalSettings::list(admin: true)[1];
+        self::assertSame('ready', $mock['availability']);
+        self::assertSame($origin, $mock['origin']);
+        self::assertSame($origin . '/mock-form', $mock['url']);
+        self::assertFalse($mock['view_only']);
+        config(['tds.demo' => false]);
+        self::assertSame('no_link', ExternalSettings::list(admin: true)[1]['availability']);
+        self::assertSame('blocked', ExternalSettings::list(admin: false)[1]['status']);
+    }
+
+    #[TestWith([self::URL, 'active', 'active'])]
+    #[TestWith([self::URL, 'blocked', 'blocked'])]
+    #[TestWith(['https://example-temple.chmeetings.com:8443/fixture', 'active', 'blocked'])]
+    public function test_migration_carries_only_valid_links_and_retires_legacy_row(
+        string $url,
+        string $oldStatus,
+        string $newStatus,
+    ): void {
+        $table = DB::table('external_apps');
+        $table->where('key', 'chmeetings')->delete();
+        $table->insert([
             'key' => 'chmeetings-test',
-            'note' => 'View-only ChMeetings form; see chmeetings.com help.',
+            'public_id' => '01K00DE0000000000000000001',
+            'name_zh' => '测试',
+            'name_en' => 'Fixture',
+            'mode' => 'iframe',
+            'status' => $oldStatus,
         ]);
+        $migration = require database_path('migrations/2026_12_05_000001_retire_live_chmeetings_entry.php');
+        $_ENV['TDS_CHMEETINGS_URL'] = $url;
+        try {
+            $migration->up();
+        } finally {
+            unset($_ENV['TDS_CHMEETINGS_URL']);
+        }
+        self::assertDatabaseHas('external_apps', ['key' => 'chmeetings-test', 'status' => 'blocked']);
+        self::assertDatabaseHas('external_apps', [
+            'key' => 'chmeetings',
+            'status' => $newStatus,
+            'url' => $url === self::URL ? self::URL : null,
+            'origin' => $url === self::URL ? 'https://example-temple.chmeetings.com' : null,
+        ]);
+        self::assertSame(['chmeetings'], array_column(ExternalSettings::list(admin: true), 'key'));
+        self::assertDatabaseCount('audit_events', 0);
+    }
+
+    private function admin(): void
+    {
+        $this->actingAs(User::factory()->create(['role' => StaffRole::Admin]));
     }
 }

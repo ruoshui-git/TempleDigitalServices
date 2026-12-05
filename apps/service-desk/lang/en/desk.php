@@ -6,6 +6,8 @@ return [
     'demo_workstation' => 'Demo counter',
     'demo_cancel_reason' => 'Demo visitor asked to stop the registration.',
     'external_settings_saved' => 'External form settings saved.',
+    'external_transfer_failed' => 'External links transfer failed.',
+    'external_transfer_description' => 'Export or import ChMeetings links.',
     'external_demo' => 'Demo only. Do not submit.',
     'invalid' => 'Enter a valid value and try again.',
     'errors' => [
