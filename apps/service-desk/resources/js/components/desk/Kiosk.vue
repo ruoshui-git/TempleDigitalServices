@@ -7,6 +7,7 @@ import {
     shallowRef,
     watch,
 } from 'vue';
+import { AArrowDown, AArrowUp } from '@lucide/vue';
 import { useI18n } from 'vue-i18n';
 import { AppShell } from '@tds/design';
 import BatteryIndicator from '@/components/desk/BatteryIndicator.vue';
@@ -39,6 +40,11 @@ const state = shallowRef<KioskState | null>(null);
 const workstation = ref<string | null>(null);
 const status = ref<'checking' | 'unpaired' | 'ready' | 'blank'>('checking');
 const paired = ref(false);
+const textSizes = [100, 115, 130, 150] as const;
+const textStep = ref(0);
+const textSize = computed(() => textSizes[textStep.value]!);
+// Keep the size when the same pairing and generation are revalidated.
+let textSizeContext: string | null = null;
 const { battery, report: batteryReport } = useKioskBattery();
 useKioskWakeLock(paired);
 const pairingCode = ref('');
@@ -126,6 +132,11 @@ function accept(next: KioskState, identity = workstation.value): boolean {
     if (changedWorkstation || changedGeneration) clearState();
     else if (changedScreen) resetInput();
 
+    const context = `${identity}:${next.generation}`;
+    if (context !== textSizeContext) {
+        textStep.value = 0;
+        textSizeContext = context;
+    }
     workstation.value = identity;
     if ('answered' in next && next.answered) {
         if (!saved.value) resetInput();
@@ -147,6 +158,8 @@ function accept(next: KioskState, identity = workstation.value): boolean {
 }
 
 function unpaired() {
+    if (textSizeContext !== null) textStep.value = 0;
+    textSizeContext = null;
     clearState();
     paired.value = false;
     status.value = 'unpaired';
@@ -481,56 +494,66 @@ onBeforeUnmount(() => {
         audience="kiosk"
         product-chinese="服务台"
         product-english="Service Desk"
-        :class="{
-            '[&>header>div>p:last-child]:ms-auto [&>header>div>p:last-child]:text-end':
-                battery,
-        }"
+        :data-text-size="textSize"
     >
         <template #status>
-            <span v-if="status === 'unpaired' || status === 'checking'">{{
-                t('desk.connection.' + status)
-            }}</span>
-            <Button
-                v-if="status !== 'blank'"
-                variant="ghost"
-                class="ms-2"
-                @click="toggleLocale"
-            >
-                <span :lang="locale === 'en' ? 'zh-CN' : 'en'">{{
-                    locale === 'en' ? '简体中文' : 'English'
-                }}</span>
-            </Button>
-            <BatteryIndicator
-                v-if="battery && status !== 'blank'"
-                :battery="battery"
-                class="ms-2"
-                kiosk
-            />
+            <span class="flex flex-wrap items-center gap-1">
+                <span v-if="status === 'unpaired' || status === 'checking'">
+                    {{ t('desk.connection.' + status) }}
+                </span>
+                <Button
+                    v-if="status !== 'blank'"
+                    variant="ghost"
+                    class="kiosk-toolbar-button"
+                    @click="toggleLocale"
+                >
+                    <span :lang="locale === 'en' ? 'zh-CN' : 'en'">{{
+                        locale === 'en' ? '简体中文' : 'English'
+                    }}</span>
+                </Button>
+                <span class="inline-flex flex-wrap items-center gap-1">
+                    <BatteryIndicator v-if="battery" :battery="battery" kiosk />
+                    <Button
+                        variant="outline"
+                        class="kiosk-toolbar-button"
+                        :aria-label="t('kioskTextSize.smaller')"
+                        :disabled="textStep === 0"
+                        @click="textStep--"
+                    >
+                        <AArrowDown aria-hidden="true" />
+                    </Button>
+                    <Button
+                        variant="outline"
+                        class="kiosk-toolbar-button"
+                        :aria-label="t('kioskTextSize.larger')"
+                        :disabled="textStep === textSizes.length - 1"
+                        @click="textStep++"
+                    >
+                        <AArrowUp aria-hidden="true" />
+                    </Button>
+                </span>
+            </span>
         </template>
 
+        <span class="sr-only" aria-live="polite" data-testid="kiosk-text-size">
+            {{ t('kioskTextSize.current', { size: textSize }) }}
+        </span>
         <div
-            v-if="status === 'blank'"
-            class="fixed inset-0 z-50 grid place-items-center bg-background p-6 text-center"
-            :class="{ 'grid-rows-[auto_1fr]': battery }"
-            data-testid="heartbeat-blank"
-            role="status"
-        >
-            <BatteryIndicator
-                v-if="battery"
-                :battery="battery"
-                class="justify-self-end"
-                kiosk
-            />
-            <p>{{ t('desk.connection.blank') }}</p>
-        </div>
-        <div
-            v-else
-            class="grid min-h-[65dvh] grid-cols-[minmax(0,1fr)] place-items-center"
+            class="grid min-h-full grid-cols-[minmax(0,1fr)] place-items-center"
+            :class="{ 'kiosk-frame-layout': status === 'ready' && iframeUrl }"
             aria-live="polite"
         >
+            <p
+                v-if="status === 'blank'"
+                data-testid="heartbeat-blank"
+                role="status"
+                class="text-center"
+            >
+                {{ t('desk.connection.blank') }}
+            </p>
             <form
-                v-if="status === 'unpaired'"
-                class="w-full max-w-md space-y-6"
+                v-else-if="status === 'unpaired'"
+                class="w-full max-w-md space-y-4"
                 @submit.prevent="pair"
             >
                 <h1>{{ t('desk.pairHeading') }}</h1>

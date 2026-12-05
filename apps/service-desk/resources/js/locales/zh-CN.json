@@ -1,4 +1,21 @@
 {
+    "validation": {
+        "phone": "请输入至少包含 7 位数字且不超过 25 个字符的电话号码。",
+        "valueMissing": "请填写此字段。",
+        "typeMismatch": "请输入符合要求格式的值。",
+        "patternMismatch": "请按要求的格式填写。",
+        "tooShort": "请至少输入 {limit} 个字符。",
+        "tooLong": "请输入不超过 {limit} 个字符。",
+        "rangeUnderflow": "请输入大于或等于 {limit} 的值。",
+        "rangeOverflow": "请输入小于或等于 {limit} 的值。",
+        "stepMismatch": "请按 {limit} 的步长输入有效值。",
+        "badInput": "请输入有效值。"
+    },
+    "kioskTextSize": {
+        "smaller": "缩小文字",
+        "larger": "放大文字",
+        "current": "文字大小 {size}%"
+    },
     "audit": {
         "from": "起始时间（UTC）",
         "to": "结束时间（UTC）",

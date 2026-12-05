@@ -1,3 +1,5 @@
+import { watch } from 'vue';
+import { installNativeValidation } from '@tds/design/nativeValidation';
 import { createInertiaApp } from '@inertiajs/vue3';
 import AppLayout from '@/layouts/AppLayout.vue';
 import AuthLayout from '@/layouts/AuthLayout.vue';
@@ -28,7 +30,16 @@ void createInertiaApp({
         }
     },
     withApp: (app, { page, ssr }) => {
-        app.use(createUiI18n(page.props.locale, ssr));
+        const i18n = createUiI18n(page.props.locale, ssr);
+        app.use(i18n);
+        if (!ssr) {
+            watch(
+                i18n.global.locale,
+                installNativeValidation((key, values) =>
+                    i18n.global.t(key, values),
+                ),
+            );
+        }
         app.directive('focus', {
             mounted: (el: HTMLElement, shouldFocus) => {
                 if (shouldFocus.value !== false) {
