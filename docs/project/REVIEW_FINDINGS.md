@@ -363,15 +363,30 @@ Reviewer: `codex` (personal) / `gpt-6.2-sol`, task `remote-delegate:ac8ce8bd-597
 | ID | Sev | Finding (short) | Disposition |
 | --- | --- | --- | --- |
 | M14R-01 | High | The host bootstrap resets both apps when only the Service Desk database is missing, erasing Check Collect data | Fixed by root at `aedee6a`: seeding is tracked and run per app with `Reset-DemoData.ps1 -App`. |
-| M14R-02 | High | If `xfsettingsd` exits before the browser starts, `wait -n` can miss it and Chromium runs without the shortcut grabs | Fix delegated (14.2). |
-| M14R-03 | Medium | The Windows shell relaunches Chrome about once a second when another browser process owns the kiosk profile, opening extra tabs | Fix delegated (14.B2). |
-| M14R-04 | Medium | A failed Windows kiosk rerun leaves autologon and the account disabled | Fix delegated (14.B2). |
-| M14R-05 | Medium | The program-directory ACL check skips inherit-only write rules, so the kiosk user could replace the shell or `kiosk.json` | Fix delegated (14.B2). |
-| M14R-06 | Medium | An existing `AutoLogonCount` can end automatic sign-in after setup | Fix delegated (14.B2). |
-| M14R-07 | Medium | A stale localized validation message blocks a valid console submission after constraints change without an input event | Fix delegated (14.2). |
-| M14R-08 | Medium | Labels and notes accept ChMeetings references spelled with IDN dots or percent-encoding | Fix delegated (14.2). |
+| M14R-02 | High | If `xfsettingsd` exits before the browser starts, `wait -n` can miss it and Chromium runs without the shortcut grabs | Fixed at `e461d7a`: the session checks both daemon PIDs before and after starting Chromium. |
+| M14R-03 | Medium | The Windows shell relaunches Chrome about once a second when another browser process owns the kiosk profile, opening extra tabs | Fixed at `91f52bb` (adopts the profile owner, backs off); hardening in M14R-14. |
+| M14R-04 | Medium | A failed Windows kiosk rerun leaves autologon and the account disabled | Fixed at `91f52bb` (staged update, rollback); rollback gaps in M14R-12 and -13. |
+| M14R-05 | Medium | The program-directory ACL check skips inherit-only write rules, so the kiosk user could replace the shell or `kiosk.json` | Fixed at `91f52bb`. |
+| M14R-06 | Medium | An existing `AutoLogonCount` can end automatic sign-in after setup | Fixed at `91f52bb`: cleared at setup, restored with its type on removal. |
+| M14R-07 | Medium | A stale localized validation message blocks a valid console submission after constraints change without an input event | Fixed at `e461d7a` (attribute observer, reset and submit-click clearing). Residual (accepted): a script that changes a constraint and calls `requestSubmit()` in the same task; no app code does this. |
+| M14R-08 | Medium | Labels and notes accept ChMeetings references spelled with IDN dots or percent-encoding | Fixed at `e461d7a`; userinfo hosts fixed by root in M14R-15. |
 | M14R-09 | Medium | Bootstrap `-Update` changes the checkout before stopping the demo | Fixed by root at `aedee6a`: the demo stops after the fetch and before the checkout. |
-| M14R-10 | Low | The links export can leave a partial file at the final path, and direct exports accept any directory | Fix delegated (14.2). |
-| M14R-11 | Low | The heartbeat blank state no longer covers the header and its controls | Fix delegated (14.2). |
+| M14R-10 | Low | The links export can leave a partial file at the final path, and direct exports accept any directory | Fixed at `e461d7a` (temporary file, sync, publish). Direct exports to any path: accepted, see M14R-16. |
+| M14R-11 | Low | The heartbeat blank state no longer covers the header and its controls | Fixed at `e461d7a`. |
+
+### M14R2 re-check of the fixes, `8dd0ad7..6a43b67`
+
+Reviewer: `codex` (personal) / `gpt-6.2-sol`, task `delegate-task:65464459-5bfd-445a-8c7f-74df878c4442`. It wrote neither fix branch. Verdict: merge after fixes. Resolved: M14R-02, -05, -06 and -11. Partially resolved: -03, -04, -07, -08 and -10. Those are tracked below.
+
+| ID | Sev | Finding (short) | Disposition |
+| --- | --- | --- | --- |
+| M14R-12 | Major | A failed AC-timeout restore or a still-loaded hive makes rollback disable the kiosk account while restoring autologon to it | Fix delegated (14.B3). |
+| M14R-13 | Major | An update interrupted by a restart or a killed process has no recovery: the next install refuses while staging remains, and the shell and config can be from different versions | Fix delegated (14.B3). |
+| M14R-14 | Minor | Chrome adoption misses equivalent profile spellings and can follow a reused PID | Fix delegated (14.B3). |
+| M14R-15 | Minor | The label and note check reads URL userinfo as the host: `https://user@<ChMeetings host>` passes | Fixed by root: userinfo and host are both checked; tests added. |
+| M14R-16 | Major (reviewer) | The direct `tds:external-links export` accepts any destination, and Windows ignores `umask` | Accepted (root): an operator-only maintenance command. Anyone who can run it can already read the database holding the same links. The reset wrapper validates its private directory and ACL. |
+| M14R-17 | Minor | Two exports can both pass the no-overwrite check, and Windows `rename` replaces the first backup | Fixed by root: published with a hard link, which fails if the destination exists (checked on NTFS); test asserts that the first backup survives. |
+| M14R-18 | Minor | Linux startup waits a fixed second for the Xfce grabs, and `--no-block` start can leave the session polling | Accepted: `kiosk-browser.service` restarts without a start limit, and the physical shortcut check stays open. |
+| M14R-19 | Minor | The validation helper clears an app-set message identical to its own | Accepted: no app sets custom validity independently. |
 
 Root note: the guest suite's import-settings rollback tests failed once again under host load (two failures and one error) and passed three reruns, as in M13. Treat as a known load-sensitive flake.

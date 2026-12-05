@@ -35,10 +35,16 @@ final class ExternalLinkTransferTest extends FileBackedSqliteTestCase
                 ['another-form', 'chmeetings'],
                 array_column(json_decode((string) file_get_contents($file), true, flags: JSON_THROW_ON_ERROR), 'key'),
             );
+            $exported = (string) file_get_contents($file);
+            $this->create('later-form', 'https://later.example-temple.chmeetings.com');
             $this
                 ->artisan('tds:external-links', ['operation' => 'export', 'file' => $file])
                 ->expectsOutput(__('desk.external_transfer_failed'))
                 ->assertFailed();
+            // A second export never replaces the first backup or leaves its temporary file behind.
+            self::assertSame($exported, file_get_contents($file));
+            self::assertSame([], glob(dirname($file) . DIRECTORY_SEPARATOR . '.external-links-*'));
+            ExternalApp::query()->whereKey('later-form')->delete();
 
             $replacement = tempnam(sys_get_temp_dir(), 'tds-reset-');
             if ($replacement === false) {

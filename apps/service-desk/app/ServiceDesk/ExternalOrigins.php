@@ -39,14 +39,22 @@ final class ExternalOrigins
     {
         $hostCharacter = '[\p{L}\p{M}\p{N}_.%\x{3002}\x{ff0e}\x{ff61}-]';
         // A plain domain mention is allowed. Look for HTTP URLs or bare hosts with a path, query or fragment.
+        // A URL's userinfo is checked too, so a ChMeetings name cannot hide in front of another host.
         preg_match_all(
-            "~https?://({$hostCharacter}+)|(?<!{$hostCharacter})({$hostCharacter}+)(?::[0-9]+)?(?=[/?#])~iu",
+            "~https?://(?:([^\s/?#@]*)@)?({$hostCharacter}+)|(?<!{$hostCharacter})({$hostCharacter}+)(?::[0-9]+)?(?=[/?#])~iu",
             $copy,
             $matches,
             PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL,
         );
+        $candidates = [];
         foreach ($matches as $match) {
-            $host = strtolower(strtr(rawurldecode($match[1] ?? $match[2]), ['。' => '.', '．' => '.', '｡' => '.']));
+            if (isset($match[1])) {
+                $candidates[] = explode(':', $match[1], 2)[0];
+            }
+            $candidates[] = $match[2] ?? $match[3];
+        }
+        foreach ($candidates as $candidate) {
+            $host = strtolower(strtr(rawurldecode($candidate), ['。' => '.', '．' => '.', '｡' => '.']));
             if (function_exists('idn_to_ascii')) {
                 $ascii = idn_to_ascii($host, IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46);
                 $host = $ascii === false ? $host : $ascii;

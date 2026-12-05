@@ -50,6 +50,9 @@ final class ChMeetingsConfigurationTest extends FileBackedSqliteTestCase
     #[TestWith(['note', 'example-temple.%63hMEETINGS.c%6fm/fixture'])]
     #[TestWith(['names', 'https://example-temple%E3%80%82chmeetings.com/fixture'])]
     #[TestWith(['note', 'https://échantillon.chmeetings.com/fixture'])]
+    #[TestWith(['note', 'https://user@example-temple.chmeetings.com'])]
+    #[TestWith(['names', 'https://user:secret@example-temple.chmeetings.com/fixture'])]
+    #[TestWith(['note', 'https://example-temple.chmeetings.com@form.example.test/fixture'])]
     public function test_labels_and_notes_reject_chmeetings_references(string $field, string $copy): void
     {
         $this->admin();
@@ -65,6 +68,7 @@ final class ChMeetingsConfigurationTest extends FileBackedSqliteTestCase
     #[TestWith(['See https://form.example.test/fixture'])]
     #[TestWith(['See https://chmeetings%2Ecom.example.test/fixture'])]
     #[TestWith(['Read about ChMeetings at chmeetings.com.'])]
+    #[TestWith(['See https://user@form.example.test/fixture'])]
     public function test_labels_and_notes_allow_other_copy(string $copy): void
     {
         $this->admin();

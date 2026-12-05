@@ -217,5 +217,8 @@ Planned under D-030 against CONTRACTS v1.8 and [kiosk-install contract v1.6](con
 | 14.B | Windows browser kiosk (KI-16), Windows worker, `codex_ws4` / `gpt-6.2-sol` (priority, high) | `delegate-task:e9bc9ee6-3aa2-4bfc-8136-2cb7c63257a6` | Done: `de0443c` (141 checks), merged by root at `7cf24ca` |
 | 14.R | Independent review, `codex` (personal) / `gpt-6.2-sol` | `remote-delegate:ac8ce8bd-5979-4195-bf36-83c74d4103e3` | Done: merge after fixes, M14R-01 to -11 (REVIEW_FINDINGS M14R). |
 | 14.1 | Root fixes for M14R-01 and -09 (host bootstrap) | root | Done: `aedee6a` |
-| 14.B2 | Fixes for M14R-03 to -06 (Windows kiosk), `codex_ws4` / `gpt-6.2-sol` | `thread-send:321c8919-ebed-4b9d-a135-b33e2345d084` | Running |
-| 14.2 | Fixes for M14R-02, -07, -08, -10, -11, `codex_ws5` / `gpt-6.2-sol` | `remote-delegate:2da179e6-727c-4bf9-827a-f700235f3036` | Running |
+| 14.B2 | Fixes for M14R-03 to -06 (Windows kiosk), `codex_ws4` / `gpt-6.2-sol` | `thread-send:321c8919-ebed-4b9d-a135-b33e2345d084` | Done: `91f52bb` (168 checks), merged by root at `9e0506c` |
+| 14.2 | Fixes for M14R-02, -07, -08, -10, -11, `codex_ws5` / `gpt-6.2-sol` | `remote-delegate:2da179e6-727c-4bf9-827a-f700235f3036` | Done: `e461d7a` (SD 213 Pest, guest 93), merged by root at `6a43b67` |
+| 14.R2 | Focused re-check of the M14R fixes, `codex` (personal) / `gpt-6.2-sol` | `delegate-task:65464459-5bfd-445a-8c7f-74df878c4442` | Done: merge after fixes, M14R-12 to -19 |
+| 14.3 | Root fixes for M14R-15 and -17 | root | Done (this commit) |
+| 14.B3 | Fixes for M14R-12 to -14 (Windows rollback and recovery), `codex_ws4` / `gpt-6.2-sol` | `thread-send:e484745c-6f54-4ab8-b897-77e0c5e4f9b7` | Running |
