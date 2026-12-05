@@ -43,7 +43,7 @@ param(
     [switch]$ConfigureFirewall,
     # How kiosks reach this host: lan, switch, cable, or none to use the Start-Demo default.
     [ValidateSet('lan', 'switch', 'cable', 'none')][string]$KioskHostLink = 'lan',
-    # Comma-separated extra frame origins, e.g. the approved ChMeetings tenant origin.
+    # Comma-separated HTTPS origins of custom forms on sites other than ChMeetings (ChMeetings needs nothing).
     [string]$KioskFrameOrigins,
     # Install everything but do not start the demo.
     [switch]$NoStart,
@@ -201,6 +201,9 @@ function Sync-Repository {
     if ($dirty) { throw "$InstallPath has local changes. Commit, move or discard them before -Update." }
     Write-Note "Fetching the latest $Ref."
     Invoke-Checked $git @('-C', $InstallPath, 'fetch', '--depth', '1', 'origin', $Ref) 'git fetch'
+    # Stop the demo with the current scripts before its source changes underneath it.
+    Write-Note 'Stopping a running demo for this data root (if any) before updating the source.'
+    Invoke-ToolScript 'Stop-Demo.ps1' $script:DataArgs 'Stop-Demo.ps1'
     Invoke-Checked $git @('-C', $InstallPath, 'checkout', '--quiet', '--detach', 'FETCH_HEAD') 'git checkout'
     Write-Note "Checked out $((& $git -C $InstallPath rev-parse --short HEAD))."
 }
@@ -234,19 +237,27 @@ try {
     Install-Prerequisite 'Google Chrome' 'Google.Chrome' ${function:Get-ChromeVersion} ([version]'1.0.0') 'Install Chrome from https://www.google.com/chrome.'
     $script:Pwsh = Find-Command 'pwsh.exe'
 
+    $dataArgs = @()
+    if ($DataRoot) { $dataArgs = @('-DataRoot', $DataRoot) }
+    $script:DataArgs = $dataArgs
+
     Write-Step 'Getting the source'
     Sync-Repository
 
-    $dataArgs = @()
-    if ($DataRoot) { $dataArgs = @('-DataRoot', $DataRoot) }
-    # Seed fictional data only when this data root has no Service Desk database yet, or when an
-    # earlier run of this script stopped between installing and seeding.
-    $database = Join-Path $script:ResolvedDataRoot 'data\service-desk\demo.sqlite'
-    $pending = Join-Path $InstallPath '.git\tds-bootstrap-seed-pending'
-    $seedPending = (Test-Path -LiteralPath $pending -PathType Leaf) -and
-        ("$(Get-Content -LiteralPath $pending -Raw)".Trim() -eq $script:ResolvedDataRoot)
-    $seed = $seedPending -or !(Test-Path -LiteralPath $database -PathType Leaf)
-    if ($seed) { Set-Content -LiteralPath $pending -Value $script:ResolvedDataRoot -Encoding ASCII }
+    # Seed fictional data per app, only for an app whose database does not exist yet, or when an
+    # earlier run of this script stopped between installing and seeding that app. Existing data of
+    # the other app is never reset.
+    $seedApps = @()
+    foreach ($app in @('service-desk', 'check-collect')) {
+        $database = Join-Path $script:ResolvedDataRoot "data\$app\demo.sqlite"
+        $pending = Join-Path $InstallPath ".git\tds-bootstrap-seed-pending-$app"
+        $seedPending = (Test-Path -LiteralPath $pending -PathType Leaf) -and
+            ("$(Get-Content -LiteralPath $pending -Raw)".Trim() -eq $script:ResolvedDataRoot)
+        if ($seedPending -or !(Test-Path -LiteralPath $database -PathType Leaf)) {
+            Set-Content -LiteralPath $pending -Value $script:ResolvedDataRoot -Encoding ASCII
+            $seedApps += $app
+        }
+    }
 
     Write-Step 'Stopping a running demo for this data root (if any)'
     Invoke-ToolScript 'Stop-Demo.ps1' $dataArgs 'Stop-Demo.ps1'
@@ -256,12 +267,14 @@ try {
     if ($SiteCA) { $installArgs += @('-SiteCA', $SiteCA); Write-Note 'You will be asked for the site CA backup password.' }
     Invoke-ToolScript 'Install-Runtime.ps1' $installArgs 'Install-Runtime.ps1'
 
-    if ($seed) {
-        Write-Step 'Seeding fictional demo data (first install)'
-        Invoke-ToolScript 'Reset-DemoData.ps1' $dataArgs 'Reset-DemoData.ps1'
-        Remove-Item -LiteralPath $pending -Force
-    } else {
-        Write-Step 'Keeping the existing demo data'
+    foreach ($app in @('service-desk', 'check-collect')) {
+        if ($app -notin $seedApps) {
+            Write-Step "Keeping the existing $app demo data"
+            continue
+        }
+        Write-Step "Seeding fictional $app demo data (first install)"
+        Invoke-ToolScript 'Reset-DemoData.ps1' ($dataArgs + @('-App', $app)) "Reset-DemoData.ps1 -App $app"
+        Remove-Item -LiteralPath (Join-Path $InstallPath ".git\tds-bootstrap-seed-pending-$app") -Force
     }
 
     if ($ConfigureFirewall) {
