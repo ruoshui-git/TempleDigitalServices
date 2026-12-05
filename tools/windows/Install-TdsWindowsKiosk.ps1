@@ -40,6 +40,7 @@ try {
             Endpoint = $endpoint; Fingerprint = $verifiedFingerprint; Root = $root
             ComputerName = [Environment]::MachineName; ChromePath = (Get-TdsWindowsChromePath)
             NoChMeetings = $NoChMeetings; NeverSleep = $NeverSleep
+            HasAutoLogonCount = (Test-TdsKioskAutoLogonCount)
         }
         $plan = New-TdsWindowsKioskPlan @planArgs
     }
