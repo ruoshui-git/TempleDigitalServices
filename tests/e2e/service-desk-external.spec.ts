@@ -371,9 +371,15 @@ test("pasted ChMeetings links are immediately available as sandboxed view-only f
       body: '<!doctype html><html lang="en"><title>Intercepted fixture</title><h1>Intercepted fixture</h1></html>',
     });
   });
+  const operator = await staff.context().newPage();
   try {
     const kiosk = await visitor.newPage();
     await login(staff);
+    await operator.goto(`${serviceDesk}/console`);
+    await startSession(operator, kiosk, "虚构窗口 · Fixture C");
+    await chooseScreen(operator, "外部表单");
+    await expect(operator.locator("#desk-external")).toHaveText("外部表单演示");
+
     await staff.getByRole("link", { name: "外部表单", exact: true }).click();
     const row = (name: string) => staff.getByRole("listitem").filter({
       has: staff.getByRole("heading", { name, exact: true }),
@@ -403,24 +409,22 @@ test("pasted ChMeetings links are immediately available as sandboxed view-only f
       await expect(row(entry.name).getByText("仅查看", { exact: true })).toBeVisible();
     }
 
-    await staff.getByRole("main").getByRole("link", { name: "员工工作台" }).click();
-    await startSession(staff, kiosk, "虚构窗口 · Fixture C");
-    for (const entry of fixtures) {
-      await chooseScreen(staff, "外部表单");
-      await staff.locator("#desk-external").click();
-      await staff.getByRole("option", { name: entry.name, exact: true }).click();
-      await staff.getByRole("button", { name: "在访客屏打开表单" }).click();
+    for (const [index, entry] of fixtures.entries()) {
+      if (index > 0) await chooseScreen(operator, "外部表单");
+      await operator.locator("#desk-external").click();
+      await operator.getByRole("option", { name: entry.name, exact: true }).click();
+      await operator.getByRole("button", { name: "在访客屏打开表单" }).click();
       const frame = kiosk.getByTestId("external-frame");
       await expect(frame).toHaveAttribute("src", entry.url);
       await expect(frame).toHaveAttribute("sandbox", "allow-forms allow-scripts allow-same-origin");
       await expect(frame.contentFrame().getByRole("heading", { name: "Intercepted fixture" })).toBeVisible();
       await expect(kiosk.getByText("演示用途：请勿提交", { exact: true })).toBeVisible();
-      await expect(staff.getByText("表单已在访客屏打开。")).toBeVisible();
-      await expect(staff.getByRole("button", { name: "标记演示表单已完成" })).toHaveCount(0);
-      await expect(staff.locator("iframe")).toHaveCount(0);
+      await expect(operator.getByText("表单已在访客屏打开。")).toBeVisible();
+      await expect(operator.getByRole("button", { name: "标记演示表单已完成" })).toHaveCount(0);
+      await expect(operator.locator("iframe")).toHaveCount(0);
       await expect(kiosk).toHaveURL(`${serviceDesk}/kiosk`);
-      await chooseScreen(staff, "欢迎光临");
-      await staff.getByRole("button", { name: "显示画面" }).click();
+      await chooseScreen(operator, "欢迎光临");
+      await operator.getByRole("button", { name: "显示画面" }).click();
       await expect(frame).toHaveCount(0);
     }
 
@@ -433,6 +437,7 @@ test("pasted ChMeetings links are immediately available as sandboxed view-only f
       await expect(row(entry.name).getByText("缺少链接", { exact: true })).toBeVisible();
     }
   } finally {
+    await operator.close();
     await visitor.close();
   }
 });
