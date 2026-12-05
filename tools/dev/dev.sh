@@ -116,10 +116,7 @@ start() {
             export TDS_KIOSK_ORIGINS="$TDS_HTTPS_ORIGIN"
             export TDS_KIOSK_FRAME_ORIGINS="$TDS_MOCK_FORM_ORIGIN${TDS_KIOSK_FRAME_ORIGINS:+,$TDS_KIOSK_FRAME_ORIGINS}"
             if [[ "$mode" == smoke ]]; then
-                export TDS_CHMEETINGS_URL="$TDS_MOCK_FORM_ORIGIN/fictional/forms/sample"
                 export TDS_KIOSK_FRAME_ORIGINS="$TDS_MOCK_FORM_ORIGIN"
-            elif [[ "$mode" == demo ]]; then
-                unset TDS_CHMEETINGS_URL
             fi
         fi
         if [[ -n "$http_port" ]]; then
@@ -133,7 +130,7 @@ start() {
             export DB_DATABASE="$run_dir/$name.sqlite"
             export LARAVEL_STORAGE_PATH="$run_dir/$name"
             export APP_CONFIG_CACHE="$run_dir/$name-config.php"
-            unset APP_PREVIOUS_KEYS
+            unset APP_PREVIOUS_KEYS TDS_CHMEETINGS_URL
             if [[ "$mode" == demo ]]; then
                 export TDS_DEMO_PASSWORD="${demo_passwords[$name]}"
             fi

@@ -54,10 +54,6 @@ try {
             Write-Warning $_
         }
 
-        $sdEnvironment = Join-Path $paths.Data 'service-desk/.env'
-        $sdEnvironmentText = (Get-Content -LiteralPath $sdEnvironment | Where-Object { $_ -cnotmatch '^TDS_CHMEETINGS_URL=' }) -join "`n"
-        $fakeForm = "https://127.0.0.1:$($PortBase + 2)/fictional/forms/sample"
-        Write-TdsAtomicText $sdEnvironment ($sdEnvironmentText + "`nTDS_CHMEETINGS_URL=$fakeForm`n")
         & (Join-Path $scripts 'Reset-DemoData.ps1') -DataRoot $runtimeRoot
         $ports = Get-TdsPorts $PortBase
         $memberOrigin = "http://127.0.0.1:$($ports['check-collect'].Http)"

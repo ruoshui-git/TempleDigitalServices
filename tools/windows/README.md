@@ -22,7 +22,15 @@ The member QR defaults to Wi-Fi HTTP, or loopback HTTP when no eligible Wi-Fi ad
 
 On both Check Collect listeners, Caddy caps member JSON at 1 MiB and single-photo multipart bodies at 9 MiB. The HTTPS staff quick-entry route allows 17 MiB for its two-photo multipart body. Oversized bodies receive HTTP 413 with `E-IMG-SIZE`.
 
-The mock form follows the primary kiosk address. For the live view-only form, set `TDS_CHMEETINGS_URL` to the owner-approved anonymous URL in the ignored Service Desk `.env` under the demo data root. For a URL in the form `https://<tenant>.chmeetings.com/forms/<form>`, add `https://<tenant>.chmeetings.com` to the comma-separated `TDS_KIOSK_FRAME_ORIGINS` environment variable in the PowerShell session before each `Start-Demo.ps1`. Restart with `Stop-Demo.ps1` followed by `Start-Demo.ps1 -NoOpen` to pick up configuration without resetting data. Activate the ChMeetings entry in External form settings and configure the exact origin in the guest's Chromium allowlist. [Kiosk setup](../../docs/KIOSK_SETUP.md#build-and-boot)
+The mock form follows the primary kiosk address. For ChMeetings, sign in as the Service Desk administrator, open **外部表单** (External forms), paste the approved HTTPS link into an entry and activate it. Use `TDS_KIOSK_FRAME_ORIGINS` for additional origins outside ChMeetings. [Demo procedure](../../docs/DEMO_GUIDE.md#paste-a-chmeetings-link)
+
+## Quick install on a new PC
+
+On Windows 11 x64, save [Install-TdsHost.ps1](Install-TdsHost.ps1) and run it from a regular PowerShell window. It installs the prerequisites, clones the repository, sets up the demo, seeds fictional data on first install and starts the apps. Pass `-SiteCA '<private backup path>.pfx'` if the host will serve kiosks that use the shared site CA. Pass `-ConfigureFirewall` to set up LAN access.
+
+~~~powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Install-TdsHost.ps1
+~~~
 
 ## Host setup
 
@@ -68,9 +76,13 @@ Apply the scoped inbound firewall rules from an **elevated** PowerShell window. 
 
 Wi-Fi rules use Private plus Domain when Windows reports a domain-authenticated adapter. The Default Switch rule uses Public and is restricted to that interface, its current IPv4 address and its subnet. Both commands scope rule changes to the given data root and port block.
 
+## Linux kiosk settings media
+
+A stick built with `New-KioskUsb.ps1` allows ChMeetings by default. Pass `-NoChMeetings` to block it. For an installed kiosk running v1.6, refresh the stick using `-SettingsOnly`, then run `sudo tds-kiosk import-settings` at the kiosk's maintenance console. The v1.6 importer also accepts older settings media and defaults to allowing ChMeetings. Reinstall a kiosk running pre-v1.6 software from current media to get the new browser policy and shortcut handling. [Physical kiosk settings import](../../docs/KIOSK_PHYSICAL_SETUP.md#import-a-replacement-ca-or-browser-settings)
+
 ## Fictional data reset and tests
 
-`Reset-DemoData.ps1` validates both configured app directories and their app- and root-bound `.tds-demo-data` markers before stopping either app. It recreates SQLite and storage, migrates and runs each available `DemoSeeder`. Use `-App service-desk` or `-App check-collect` to reset one app. The seeder uses the generated `TDS_DEMO_PASSWORD` in each app’s local `.env`. Restart to refresh the launcher after reset.
+`Reset-DemoData.ps1` validates both configured app directories and their app- and root-bound `.tds-demo-data` markers before stopping either app. It recreates SQLite and storage, migrates and runs each available `DemoSeeder`. A Service Desk reset exports and restores saved ChMeetings entries. Use `-App service-desk` or `-App check-collect` to reset one app. The seeder uses the generated `TDS_DEMO_PASSWORD` in each app’s local `.env`. Restart to refresh the launcher after reset.
 
 ~~~powershell
 .\tools\windows\Reset-DemoData.ps1
@@ -79,7 +91,7 @@ Wi-Fi rules use Private plus Domain when Windows reports a domain-authenticated 
 .\tools\windows\Run-AcceptanceTests.ps1
 ~~~
 
-Acceptance builds the committed HEAD in a temporary detached worktree with disposable demo data. It runs both Pest suites, renders the 120-row Chinese PDF fixture in native Chrome (60 seconds per app), checks the FPDI derivative, and runs the seeded demo walkthroughs and browser regressions in Playwright. The suite uses a fictional loopback URL for the ChMeetings denial check. It also checks the member URL in the generated launcher, captures the zh-CN launcher and landing page, and exercises declared and chunked body limits on both Check Collect listeners. With `uv`, the PDF verifier checks raster and glyph equivalence. With bundled PHP alone, it checks page counts and extracted text, with raster and glyph checks omitted. The runner writes PDF and browser evidence to `artifacts\windows\smoke-c` by default and installs the pinned browsers in the current user’s Playwright cache. Use `-PortBase` for a free loopback port block and `-ArtifactDirectory` to choose the evidence folder. Start checks HTTPS with the local CA file, and Playwright uses its per-context certificate setting. Run `.\tools\windows\tests\Test-DemoSafety.ps1` for the fictional LAN-origin validation checks.
+Acceptance builds the committed HEAD in a temporary detached worktree with disposable demo data. It runs both Pest suites, renders the 120-row Chinese PDF fixture in native Chrome (60 seconds per app), checks the FPDI derivative, and runs the seeded demo walkthroughs and browser regressions in Playwright. The suite uses fictional URLs and intercepts ChMeetings requests in the browser. It also checks the member URL in the generated launcher, captures the zh-CN launcher and landing page, and exercises declared and chunked body limits on both Check Collect listeners. With `uv`, the PDF verifier checks raster and glyph equivalence. With bundled PHP alone, it checks page counts and extracted text, with raster and glyph checks omitted. The runner writes PDF and browser evidence to `artifacts\windows\smoke-c` by default and installs the pinned browsers in the current user’s Playwright cache. Use `-PortBase` for a free loopback port block and `-ArtifactDirectory` to choose the evidence folder. Start checks HTTPS with the local CA file, and Playwright uses its per-context certificate setting. Run `.\tools\windows\tests\Test-DemoSafety.ps1` for the fictional LAN-origin validation checks.
 
 Before Playwright, acceptance sends 10 concurrent requests each to both staff sign-in pages and the active member page. Failed startup requests report the HTTP status and any available `error_id`. On failure, the runner stops the servers and preserves the private runtime at the path printed in the warning. Look up the ID in `data\<app>\storage\logs\security.jsonl` for the exception class and safe error code. Delete the retained runtime after diagnosis.
 

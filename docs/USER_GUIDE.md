@@ -1,6 +1,6 @@
 # User guide
 
-Start with the [launcher and demo accounts](../START_HERE.md#open-the-interface-for-your-role). The controls below show the Simplified Chinese labels and their English equivalents where useful. Both apps offer a language switch. Use only fictional records, sample check images, and fictional signature marks.
+Start with the [launcher and demo accounts](../START_HERE.md#open-the-interface-for-your-role). The controls below show the Simplified Chinese labels and their English equivalents where useful. Both apps offer a language switch. Required-field and other browser validation messages follow the language selected on the page. Use only fictional records, sample check images, and fictional signature marks.
 
 ## 信众登记 · Member submission
 
@@ -44,10 +44,18 @@ Select a check row to inspect the photos and the member or staff acknowledgment 
 5. After the visitor signs, use **已签 PDF** (Signed PDF) to check the result. If details change before completion, use **请访客修改并重新签署** (Request correction and a new signature). The prior signed version remains in the session history. Choose **完成登记** (Complete registration), then **结束会话** (End session) and confirm. Check that the visitor sees the welcome screen.
 6. Open **会话历史** (Session history) for prior sessions, their timelines, and authorized agreement downloads. Employees see their own sessions and administrators can review all sessions.
 
+## 外部表单 · External forms
+
+As a Service Desk administrator, open **外部表单** (External forms). Edit the ChMeetings entry or add a new one, paste the approved HTTPS link, set the entry to **已启用** (Active) and save. The origin is derived from the link. The page explains whether an entry is ready, off, missing a link or waiting for the host operator to allow its origin. ChMeetings links work as soon as you save them. For other sites, ask the host operator to add the HTTPS origin to `TDS_KIOSK_FRAME_ORIGINS`.
+
+ChMeetings opens inside the visitor screen with **演示用途：请勿提交** (Demo only. Do not submit.). Leave the fields untouched and use **请求返回服务台** (Request return to Service Desk) to return. Use the fictional mock for the completion walkthrough. [Demo guide](DEMO_GUIDE.md#paste-a-chmeetings-link)
+
 ## 访客屏 · Visitor kiosk
 
 For first-time pairing, open the HTTPS **访客屏** (Visitor kiosk) link from the launcher in the kiosk browser. Have the Service Desk administrator select the demo workstation or use **添加工作站** (Add workstation) if needed. On that workstation, choose **生成配对码** (Issue pairing code). Enter the code within ten minutes in **配对码** (Pairing code) and choose **配对访客屏** (Pair kiosk). Each code works once. Pairing a new kiosk to the same workstation replaces its previous pairing. Wait for **欢迎光临** (Welcome) on the kiosk and **在线** (Online) at the employee console.
 
 The visitor follows the current screen. For a registration, fill in the requested details, consent to processing for that registration, and submit. Check the details on the confirmation screen and choose **确认无误** (Confirm details) or **需要修改** (I need to make changes). Use **下一页** (Next page) if the agreement has several pages. When you use the keyboard, focus moves to the new page, where the reader provides the page number and text. After you read the final page, choose **我已阅读协议** (I have read the agreement). Then select **我同意签署** (I agree to sign), draw in the signature area, and choose **确认签名** (Confirm signature). If you need help, ask the employee before signing.
+
+Use **缩小文字** (Smaller text) and **放大文字** (Larger text) at the top of the visitor screen to choose 100%, 115%, 130% or 150%. The kiosk returns to 100% when pairing changes, a new session begins or the page reloads. Browser zoom is also available. Embedded forms keep their own text size.
 
 After a reload, the kiosk reconnects to the current Service Desk screen or prompts for pairing if its credential is invalid. After an external form opens, a reload returns to the stored return-pending screen. When the session ends, the kiosk returns to welcome. If the employee needs to clear an interrupted session, **重置工作站** (Reset workstation) ends it and returns the kiosk to welcome. If the kiosk cannot reach Service Desk, it displays **正在连接服务台…** (Connecting to Service Desk…) and retries automatically.

@@ -4,6 +4,8 @@ Use a dedicated device on the approved demo Wi-Fi. On a trusted computer, sign i
 
 > **Install the site CA only on dedicated kiosk devices.** Keep it off personal phones and tablets except for the owner's brief iPhone test below. Remove the site CA when retiring a kiosk. Chrome on Android ignores the name limits in a user-installed root, and iOS enforcement is unverified. A leaked site CA key could let someone impersonate public websites on those devices. Keep the key and backup private.
 
+For a dedicated Windows 11 kiosk PC, follow the [Windows kiosk setup guide](WINDOWS_KIOSK_SETUP.md).
+
 ## Check the certificate fingerprint
 
 Open the setup link from the signed-in console or scan its QR code on the visitor device while connected to the same approved Wi-Fi as the host. The direct-cable kiosk connection exposes only the HTTPS kiosk and mock form. The link opens **设备设置 · Device setup**, with the public site CA certificate and HTTPS kiosk link.

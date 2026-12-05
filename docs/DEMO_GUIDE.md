@@ -15,9 +15,9 @@ Allow about **9 minutes** for the fictional workflow and **2 extra minutes** for
 | 6:00–8:00 | Choose **生成协议** (Prepare agreement) and **向访客展示协议** (Show agreement to visitor). The visitor reads the agreement using **下一页** (Next page) and chooses **我已阅读协议** (I have read the agreement) after reading the last page. The visitor checks **我同意签署** (I agree to sign), draws a fictional mark, and chooses **确认签名** (Confirm signature). If rehearsing redraw, clear the first mark before confirming. | The kiosk displays **协议已签署** (Agreement signed). In the console open **已签 PDF** (Signed PDF) and inspect the reviewed pages and appended certificate page. |
 | 8:00–9:00 | Choose **完成登记** (Complete registration), then **结束会话** (End session) and confirm. Reload the kiosk while it is on welcome. Open **会话历史** (Session history) on the employee side. | Welcome remains clean after reload. The authorized staff history contains the session and its PDFs. |
 
-### Configured ChMeetings view
+### Paste a ChMeetings link
 
-Before the demo, set the owner-approved anonymous form URL in the ignored Service Desk `.env` as `TDS_CHMEETINGS_URL`. Its format is `https://<tenant>.chmeetings.com/forms/<form>`. Include its exact HTTPS origin, `https://<tenant>.chmeetings.com`, in `TDS_KIOSK_FRAME_ORIGINS` in the launcher shell and restart. Set the same origin in the managed guest's Chromium policy. Sign in as the Service Desk administrator and open **外部表单** (External forms). If the configured ChMeetings entry is disabled, edit it, set it to **已启用** (Active), and choose **保存设置** (Save settings). Recheck activation after a demo reset. [Managed guest configuration](KIOSK_SETUP.md#build-and-boot)
+Sign in as the Service Desk administrator and open **外部表单** (External forms). Edit **ChMeetings 表单** (ChMeetings form) or add an entry, then paste the owner-approved HTTPS link into the URL field. The page derives the origin. Set the entry to **已启用** (Active) and save. Staff can present it on a paired kiosk immediately. A Windows demo data reset keeps your saved ChMeetings entries.
 
 An upgrade converts entries previously set to full-page launch into disabled iframe entries and keeps their notes. Verify that each converted site allows framing before enabling it.
 
@@ -92,7 +92,7 @@ Invoke-TdsNative $paths.Php @('artisan', 'tds:purge-agreement-artifacts', '--no-
 
 For a persistent WSL checkout with the instance configured in the app’s `.env`, run `php artisan tds:purge-agreement-artifacts` from `apps/service-desk`.
 
-On the Windows demo host, reset only the fictional demo root. Reset stops both apps, recreates the SQLite database and private storage of the selected app or apps, and reruns their seeders. Start again and refresh the launcher. Pair the Service Desk kiosk again after a Service Desk reset.
+On the Windows demo host, reset only the fictional demo root. Reset stops both apps, recreates the SQLite database and private storage of the selected app or apps, and reruns their seeders. A Service Desk reset restores saved ChMeetings entries. Start again, refresh the launcher and pair the Service Desk kiosk again after a Service Desk reset.
 
 ```powershell
 .\tools\windows\Reset-DemoData.ps1

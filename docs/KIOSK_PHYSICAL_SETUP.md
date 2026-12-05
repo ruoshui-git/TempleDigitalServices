@@ -21,13 +21,13 @@ Get-Disk
 .\tools\windows\New-KioskUsb.ps1 -DiskNumber <number> -HostLink lan
 ```
 
-Review the target and confirm the erase. If Windows mounted a volume on the expendable stick, close files on it and remove that volume’s drive letter or mount path in Disk Management before retrying. The builder verifies the Ubuntu installer and packages and creates `TDSINSTALL` plus `CIDATA`. Use `-SettingsOnly` to rewrite the settings partition on a stick built by this script. Use `-HostName` with a lowercase Windows DNS label if you need to override the default. `-PersistPairing`, `-ChMeetingsOrigin` and `-AllowConsoleSwitch` configure browser behavior and maintenance access. `-SnapBundle <dir>` stages the signed Chromium recovery packages and assertions described in [the snap recovery procedure](KIOSK_SETUP.md#recover-from-a-guest-snap-store-timeout).
+Review the target and confirm the erase. If Windows mounted a volume on the expendable stick, close files on it and remove that volume’s drive letter or mount path in Disk Management before retrying. The builder verifies the Ubuntu installer and packages and creates `TDSINSTALL` plus `CIDATA`. Use `-SettingsOnly` to rewrite the settings partition on a stick built by this script. Use `-HostName` with a lowercase Windows DNS label if you need to override the default. `-PersistPairing` and `-AllowConsoleSwitch` configure browser behavior and maintenance access. The stick allows HTTPS ChMeetings pages by default. Use `-NoChMeetings` to block them. `-SnapBundle <dir>` stages the signed Chromium recovery packages and assertions described in [the snap recovery procedure](KIOSK_SETUP.md#recover-from-a-guest-snap-store-timeout).
 
 Keep the stick private. It contains the public site CA certificate, kiosk settings and the maintenance and GRUB password hashes. Enter Wi-Fi credentials only at the kiosk.
 
 ## Install and pair
 
-For an already installed kiosk, rebuild the USB stick and reinstall to get the quiet boot and console changes. A settings-only stick updates trust and browser settings.
+For a kiosk running software older than v1.6, rebuild the USB stick and reinstall to get the new ChMeetings policy and shortcut handling. On a kiosk running v1.6, a settings-only stick updates trust and browser settings.
 
 1. Disconnect any extra internal drives you do not want the installer to consider. Plug in the stick and use the PC’s one-time UEFI boot menu. The firmware must trust the Microsoft third-party UEFI CA used by Ubuntu’s signed shim.
 2. Select **Install TDS kiosk - ERASES this computer's disk**. The installer erases the disk only when exactly one candidate exists and it reports a serial number or WWN. A candidate is a writable, non-removable, non-USB disk of at least 16 GiB, excluding the installer stick. Hot-pluggable internal disks count. If the installer stops, check the listed candidates, disconnect extra disks, or use a disk with a stable identifier. The default entry, **Boot from this computer's disk**, hands control back to the firmware after 10 seconds. If the firmware returns to its boot menu, select the internal disk there.
@@ -61,14 +61,14 @@ Start the destination Windows demo with `-KioskHostLink lan`. On the kiosk’s m
 
 ### Import a replacement CA or browser settings
 
-When replacing the authority, run `Install-Runtime.ps1 -SiteCA <file.pfx> -ReplaceSiteCA` with the demo stopped on each Windows host. The import removes the previous site root from the demo operator’s Windows user trust store. After the replacement, refresh a previously built kiosk stick on a host using the new site CA and import its settings on each installed kiosk. Supply the intended host name, form origin and browser flags. Omitted form and browser options leave the form origin empty and both flags off on the stick.
+When replacing the authority, run `Install-Runtime.ps1 -SiteCA <file.pfx> -ReplaceSiteCA` with the demo stopped on each Windows host. The import removes the previous site root from the demo operator’s Windows user trust store. Refresh a previously built kiosk stick on a host using the new site CA, then import its settings on each installed kiosk. You can also refresh the stick to change browser settings with the current CA. Supply the intended host name and browser flags. ChMeetings is allowed by default, including on older settings media imported by v1.6. Pairing persistence and console switching are off unless you set their flags.
 
 ```powershell
 .\tools\windows\New-KioskUsb.ps1 -DiskNumber <number> -SettingsOnly -HostName <label> -WhatIf
 .\tools\windows\New-KioskUsb.ps1 -DiskNumber <number> -SettingsOnly -HostName <label>
 ```
 
-Boot into maintenance, connect the stick as the only device with a `CIDATA` partition, and run `sudo tds-kiosk import-settings` from the console. The command verifies the media and shows the old and new root fingerprints, host name, form origin, pairing persistence and console-switching setting. Check the proposed fingerprint against the trusted host. Press Enter or type `n` to leave the kiosk unchanged. Type lowercase `y` to apply.
+Boot into maintenance, connect the stick as the only device with a `CIDATA` partition, and run `sudo tds-kiosk import-settings` from the console. The command verifies the media and shows the old and new root fingerprints, host name, ChMeetings access, pairing persistence and console-switching setting. Check the proposed fingerprint against the trusted host. Press Enter or type `n` to leave the kiosk unchanged. Type lowercase `y` to apply.
 
 The import keeps the installed host link, Wi-Fi connections and maintenance credentials. A changed LAN host name clears its pinned address. Changing console switching reboots the kiosk. Afterward, run `sudo tds-kiosk status` to verify the new root and trusted HTTPS. If the host name changed, pair again with a fresh code. Remove the stick once the import has finished.
 
