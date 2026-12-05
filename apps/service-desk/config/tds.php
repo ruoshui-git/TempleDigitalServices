@@ -11,7 +11,6 @@ return [
     'frame_origins' => env('TDS_KIOSK_FRAME_ORIGINS', ''),
     'device_setup_url' => env('TDS_DEVICE_SETUP_URL'),
     'site_ca_sha256' => env('TDS_SITE_CA_SHA256'),
-    'chmeetings_url' => env('TDS_CHMEETINGS_URL'),
     'mock_form_origin' => env('TDS_MOCK_FORM_ORIGIN'),
     'member_origins' => env('TDS_MEMBER_ORIGINS', ''),
 ];

@@ -137,12 +137,12 @@ test("DEMO-1 rehearses the seeded Service Desk from external form to registratio
       }
     });
 
-    await test.step("Keep ChMeetings view-only settings visible and the unconfigured or loopback URL unavailable", async () => {
-      const settings = await staff.context().newPage();
+    await test.step("Explain why the unconfigured ChMeetings entry is unavailable", async () => {
+      const settings = await adminContext.newPage();
       await settings.goto(`${serviceDesk}/console/external-apps`);
       const entry = settings.getByRole("listitem").filter({ has: heading(settings, "ChMeetings 表单") });
-      await expect(entry.getByText("仅查看")).toBeVisible();
-      await expect(entry.getByText("已停用", { exact: true })).toBeVisible();
+      await expect(entry.getByText("缺少链接", { exact: true })).toBeVisible();
+      await expect(entry.getByText("请粘贴表单链接。")).toBeVisible();
       await settings.close();
 
       await choose(staff, "#desk-screen-type", "外部表单");

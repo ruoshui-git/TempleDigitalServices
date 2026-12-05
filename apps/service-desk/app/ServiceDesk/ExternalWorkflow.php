@@ -10,6 +10,8 @@ use App\Support\Tx;
 use Illuminate\Http\Request;
 use stdClass;
 
+// Launch, return and completion share the kiosk revision and screen checks.
+// @mago-expect lint:cyclomatic-complexity
 final class ExternalWorkflow
 {
     /** @return array<string, mixed> */
@@ -50,6 +52,9 @@ final class ExternalWorkflow
     private static function launch(Workstation $station, ServiceSession $session): array
     {
         $screen = $session->screen;
+        if ($screen->payload->app_key === ExternalPresentation::RETIRED_KEY) {
+            throw new DeskError('E-EXTERNAL-BLOCKED');
+        }
         if (($screen->launch_consumed_at ?? null) !== null) {
             return ['result' => 'return_pending', 'state' => DeskState::active($session)];
         }
@@ -59,6 +64,9 @@ final class ExternalWorkflow
         }
         $app = ExternalPresentation::active($screen->payload->app_key);
         $url = ExternalPresentation::destination($app);
+        if (ExternalPresentation::viewOnly($app) !== (($screen->payload->banner ?? null) !== null)) {
+            throw new DeskError('E-EXTERNAL-BLOCKED');
+        }
 
         $screen->launch_consumed_at = DeskState::now();
         self::record($station, $session, $screen, 'external.launched');
@@ -93,6 +101,7 @@ final class ExternalWorkflow
                 $screen->screen_id !== $screenId
                 || $screen->type !== ScreenType::ExternalApp->value
                 || $screen->payload->app_key !== ExternalPresentation::MOCK_KEY
+                || ($screen->payload->banner ?? null) !== null
                 || ($screen->launch_consumed_at ?? null) === null
             ) {
                 throw new DeskError('E-TRANSITION', DeskState::staff($session));

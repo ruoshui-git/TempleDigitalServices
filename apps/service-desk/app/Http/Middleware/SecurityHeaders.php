@@ -50,8 +50,6 @@ final class SecurityHeaders
 
     private function frameOrigins(): string
     {
-        $origins = ExternalOrigins::frameOrigins();
-
-        return $origins === [] ? "'none'" : implode(' ', $origins);
+        return implode(' ', [...ExternalOrigins::frameOrigins(), 'https://chmeetings.com', 'https://*.chmeetings.com']);
     }
 }

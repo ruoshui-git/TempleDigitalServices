@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Enums\StaffRole;
 use App\Http\Middleware\DeskStaff;
+use App\Models\ExternalApp;
 use App\ServiceDesk\DeskError;
 use App\ServiceDesk\DeskJson;
+use App\ServiceDesk\ExternalPresentation;
 use App\ServiceDesk\ExternalSettings;
 use Closure;
 use Illuminate\Http\RedirectResponse;
@@ -18,10 +20,15 @@ final class ExternalSettingsController
 {
     public function index(Request $request): Response
     {
-        $actor = DeskStaff::actor($request);
+        $admin = DeskStaff::actor($request)->role === StaffRole::Admin;
 
         return Inertia::render('External/Settings', [
-            'apps' => ExternalSettings::list($actor->role === StaffRole::Admin),
+            'apps' => ExternalSettings::list($admin),
+            'usesDemoMockLink' => static fn(): bool => (
+                $admin
+                && config('tds.demo')
+                && ExternalApp::query()->whereKey(ExternalPresentation::MOCK_KEY)->whereNull('url')->exists()
+            ),
         ]);
     }
 

@@ -106,7 +106,11 @@ const externalApps = shallowRef<ExternalApp[]>([]);
 const externalListFailed = ref(false);
 const externalListRequest = new AbortController();
 const activeExternalApps = computed(() =>
-    externalApps.value.filter((item) => item.status === 'active'),
+    externalApps.value.filter((item) =>
+        'availability' in item
+            ? item.availability === 'ready'
+            : item.status === 'active',
+    ),
 );
 const externalScreen = computed(() => {
     const screen = state.value?.kiosk.screen;
@@ -114,6 +118,7 @@ const externalScreen = computed(() => {
 });
 const mockScreenId = computed(() =>
     externalScreen.value?.payload.app_key === 'mock-form' &&
+    externalScreen.value.payload.banner === null &&
     externalScreen.value.payload.phase === 'return_pending'
         ? externalScreen.value.screen_id
         : null,

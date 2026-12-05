@@ -29,7 +29,7 @@ async function startSession(staff: Page, kiosk: Page, station: string) {
   const code = staff.getByTestId("desk-pair-code");
   await expect(code).toHaveText(/^[A-Z2-9]{8}$/);
   const shell = await kiosk.goto(`${serviceDesk}/kiosk`);
-  expect(shell?.headers()["content-security-policy"]).toContain(`frame-src ${mock};`);
+  expect(shell?.headers()["content-security-policy"]).toContain(`frame-src ${mock} https://chmeetings.com https://*.chmeetings.com;`);
   expect(shell?.headers()["content-security-policy-report-only"]).toBeUndefined();
   await kiosk.locator("#pairing-code").fill(await code.innerText());
   const pair = async () => {
@@ -305,7 +305,8 @@ test("admin can edit mock settings and the kiosk stays on Service Desk during la
     await staff.getByRole("link", { name: "外部表单", exact: true }).click();
     await expect(staff.getByRole("heading", { name: "外部表单", exact: true })).toBeVisible();
     await staff.getByRole("button", { name: "编辑ChMeetings 表单" }).click();
-    await expect(staff.locator("#external-url")).toHaveCount(0);
+    await expect(staff.locator("#external-url")).toBeEditable();
+    await expect(staff.locator("#external-origin")).not.toBeEditable();
     await expect(staff.locator("#external-mode")).toHaveCount(0);
     await staff.getByRole("button", { name: "编辑外部表单演示" }).click();
     await expect(staff.locator("#external-mode")).toHaveCount(0);
@@ -344,6 +345,93 @@ test("admin can edit mock settings and the kiosk stays on Service Desk during la
     await staff.goto(`${serviceDesk}/admin/audit?filter%5Bsubject_type%5D=external_app`);
     await expect(staff.getByRole("cell", { name: "external_app.update", exact: true })).toBeVisible();
     await shot(staff, "zh-CN-external-app-audit");
+  } finally {
+    await visitor.close();
+  }
+});
+
+test("pasted ChMeetings links are immediately available as sandboxed view-only forms", async ({ browser, page: staff }) => {
+  test.setTimeout(90_000);
+  const visitor = await browser.newContext({
+    ignoreHTTPSErrors: true, serviceWorkers: "block", viewport: { width: 1280, height: 800 },
+  });
+  const fixtures = [
+    { key: "chmeetings", name: "ChMeetings 表单", origin: "https://chmeetings.com" },
+    { key: "fixture-tenant", name: "ChMeetings 示例", origin: "https://deep.example-temple.chmeetings.com" },
+  ].map((entry) => ({ ...entry, url: `${entry.origin}/fixture/deep/link?fixture=1` }));
+
+  // Fulfill only our exact fictional documents. Abort every other ChMeetings
+  // request at the browser boundary, including navigations and subresources.
+  const chMeetings = (url: URL) => /(?:^|\.)chmeetings\.com\.?$/.test(url.hostname);
+  await staff.context().route(chMeetings, (route) => route.abort());
+  await visitor.route(chMeetings, (route) => {
+    if (!fixtures.some(({ url }) => url === route.request().url())) return route.abort();
+    return route.fulfill({
+      contentType: "text/html",
+      body: '<!doctype html><html lang="en"><title>Intercepted fixture</title><h1>Intercepted fixture</h1></html>',
+    });
+  });
+  try {
+    const kiosk = await visitor.newPage();
+    await login(staff);
+    await staff.getByRole("link", { name: "外部表单", exact: true }).click();
+    const row = (name: string) => staff.getByRole("listitem").filter({
+      has: staff.getByRole("heading", { name, exact: true }),
+    });
+    await expect(row(fixtures[0].name).getByText("缺少链接", { exact: true })).toBeVisible();
+    await staff.getByRole("button", { name: `编辑${fixtures[0].name}`, exact: true }).click();
+    for (const [index, entry] of fixtures.entries()) {
+      if (index > 0) {
+        await staff.getByRole("button", { name: "添加外部表单", exact: true }).click();
+        await staff.locator("#external-key").fill(entry.key);
+        await staff.locator("#external-zh").fill(entry.name);
+        await staff.locator("#external-en").fill("ChMeetings fixture form");
+        await staff.locator("#external-url").fill("https://form.example.test/fixture");
+        await staff.getByRole("button", { name: "保存设置" }).click();
+        await expect(row(entry.name).getByText("来源未获准")).toBeVisible();
+        await expect(row(entry.name).getByText(/TDS_KIOSK_FRAME_ORIGINS/)).toBeVisible();
+        await staff.getByRole("button", { name: `编辑${entry.name}`, exact: true }).click();
+      }
+      await staff.locator("#external-url").fill(entry.url);
+      await expect(staff.locator("#external-origin")).toHaveValue(entry.origin);
+      await expect(staff.locator("#external-origin")).not.toBeEditable();
+      await staff.getByRole("button", { name: "保存设置" }).click();
+      await expect(row(entry.name).getByText("已停用", { exact: true })).toBeVisible();
+      await staff.locator("#external-status").selectOption("active");
+      await staff.getByRole("button", { name: "保存设置" }).click();
+      await expect(row(entry.name).getByText("可用", { exact: true })).toBeVisible();
+      await expect(row(entry.name).getByText("仅查看", { exact: true })).toBeVisible();
+    }
+
+    await staff.getByRole("main").getByRole("link", { name: "员工工作台" }).click();
+    await startSession(staff, kiosk, "虚构窗口 · Fixture C");
+    for (const entry of fixtures) {
+      await chooseScreen(staff, "外部表单");
+      await staff.locator("#desk-external").click();
+      await staff.getByRole("option", { name: entry.name, exact: true }).click();
+      await staff.getByRole("button", { name: "在访客屏打开表单" }).click();
+      const frame = kiosk.getByTestId("external-frame");
+      await expect(frame).toHaveAttribute("src", entry.url);
+      await expect(frame).toHaveAttribute("sandbox", "allow-forms allow-scripts allow-same-origin");
+      await expect(frame.contentFrame().getByRole("heading", { name: "Intercepted fixture" })).toBeVisible();
+      await expect(kiosk.getByText("演示用途：请勿提交", { exact: true })).toBeVisible();
+      await expect(staff.getByText("表单已在访客屏打开。")).toBeVisible();
+      await expect(staff.getByRole("button", { name: "标记演示表单已完成" })).toHaveCount(0);
+      await expect(staff.locator("iframe")).toHaveCount(0);
+      await expect(kiosk).toHaveURL(`${serviceDesk}/kiosk`);
+      await chooseScreen(staff, "欢迎光临");
+      await staff.getByRole("button", { name: "显示画面" }).click();
+      await expect(frame).toHaveCount(0);
+    }
+
+    await staff.goto(`${serviceDesk}/console/external-apps`);
+    for (const entry of fixtures) {
+      await staff.getByRole("button", { name: `编辑${entry.name}`, exact: true }).click();
+      await staff.locator("#external-status").selectOption("blocked");
+      await staff.locator("#external-url").fill("");
+      await staff.getByRole("button", { name: "保存设置" }).click();
+      await expect(row(entry.name).getByText("缺少链接", { exact: true })).toBeVisible();
+    }
   } finally {
     await visitor.close();
   }

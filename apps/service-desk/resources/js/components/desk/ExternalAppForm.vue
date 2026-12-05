@@ -12,7 +12,10 @@ import type {
     ExternalAppSetting,
 } from '@/lib/desk';
 
-const props = defineProps<{ app?: ExternalAppSetting }>();
+const props = defineProps<{
+    app?: ExternalAppSetting;
+    configuredMock?: boolean;
+}>();
 const { t, locale } = useI18n();
 const page = usePage();
 const form = useForm({
@@ -21,12 +24,24 @@ const form = useForm({
     status: props.app?.status ?? 'blocked',
     note: props.app?.note ?? '',
     url: props.app?.url ?? '',
-    origin: props.app?.origin ?? '',
 });
-const live = computed(() => props.app?.view_only ?? false);
-const mockDefault = computed(
-    () => props.app?.key === 'mock-form' && props.app.url === null,
-);
+const derivedOrigin = computed(() => {
+    const url = form.url.trim();
+    if (
+        !/^[\x21-\x7e]+$/.test(url) ||
+        !/^https?:\/\//i.test(url) ||
+        /[\\#]/.test(url)
+    )
+        return '';
+    try {
+        const parsed = new URL(url);
+        if (parsed.username || parsed.password || parsed.hostname.endsWith('.'))
+            return '';
+        return parsed.origin;
+    } catch {
+        return '';
+    }
+});
 const selectClass =
     'min-h-9 w-full rounded-md border border-input bg-background px-3 text-sm';
 const title = computed(() =>
@@ -45,11 +60,8 @@ function save() {
     };
     if (props.app) {
         const data: ExternalAppEdit = base;
-        if (!live.value) {
-            if (form.url !== (props.app.url ?? '')) data.url = form.url;
-            if (form.origin !== (props.app.origin ?? ''))
-                data.origin = form.origin;
-        }
+        if (!props.configuredMock && form.url !== (props.app.url ?? ''))
+            data.url = form.url;
         form.transform(() => data).patch(
             `/console/external-apps/${props.app.key}`,
             { preserveScroll: true },
@@ -60,7 +72,6 @@ function save() {
             mode: 'iframe',
             key: form.key,
             url: form.url,
-            origin: form.origin,
         };
         form.transform(() => data).post('/console/external-apps', {
             preserveScroll: true,
@@ -118,7 +129,7 @@ function save() {
             </div>
             <div class="space-y-1">
                 <Label for="external-status">{{
-                    t('external.availability')
+                    t('external.statusLabel')
                 }}</Label>
                 <select
                     id="external-status"
@@ -135,38 +146,38 @@ function save() {
                 <InputError :message="form.errors.status" />
             </div>
         </div>
-        <p v-if="live" class="text-sm text-muted-foreground">
-            {{ t('external.liveConfiguration') }}
+        <p class="text-sm text-muted-foreground">
+            {{
+                t(
+                    configuredMock
+                        ? 'external.mockConfiguration'
+                        : 'external.linkHelp',
+                )
+            }}
         </p>
-        <template v-else>
-            <p v-if="mockDefault" class="text-sm text-muted-foreground">
-                {{ t('external.mockConfiguration') }}
-            </p>
-            <div class="space-y-1">
-                <Label for="external-url">{{ t('external.url') }}</Label>
-                <Input
-                    id="external-url"
-                    v-model="form.url"
-                    type="url"
-                    maxlength="2048"
-                    :required="!mockDefault"
-                    autocomplete="off"
-                />
-                <InputError :message="form.errors.url" />
-            </div>
-            <div class="space-y-1">
-                <Label for="external-origin">{{ t('external.origin') }}</Label>
-                <Input
-                    id="external-origin"
-                    v-model="form.origin"
-                    type="url"
-                    maxlength="2048"
-                    :required="!mockDefault"
-                    autocomplete="off"
-                />
-                <InputError :message="form.errors.origin" />
-            </div>
-        </template>
+        <div class="space-y-1">
+            <Label for="external-url">{{ t('external.url') }}</Label>
+            <Input
+                id="external-url"
+                v-model="form.url"
+                type="url"
+                maxlength="2048"
+                :required="!configuredMock && form.status === 'active'"
+                :readonly="configuredMock"
+                autocomplete="off"
+            />
+            <InputError :message="form.errors.url" />
+        </div>
+        <div class="space-y-1">
+            <Label for="external-origin">{{ t('external.origin') }}</Label>
+            <Input
+                id="external-origin"
+                :model-value="
+                    configuredMock ? (app?.origin ?? '') : derivedOrigin
+                "
+                readonly
+            />
+        </div>
         <div class="space-y-1">
             <Label for="external-note">{{ t('external.note') }}</Label>
             <Input id="external-note" v-model="form.note" maxlength="500" />

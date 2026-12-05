@@ -4,7 +4,6 @@ use App\Enums\StaffRole;
 use App\Models\AgreementDocument;
 use App\Models\ManualAsset;
 use App\Models\User;
-use App\ServiceDesk\ExternalPresentation;
 use App\ServiceDesk\ExternalSettings;
 use Database\Seeders\DemoSeeder;
 use Illuminate\Support\Facades\DB;
@@ -158,7 +157,10 @@ it('limits configured external frames to the kiosk document', function (): void 
 
     $kiosk = $this->get('/kiosk')->assertHeader('X-Frame-Options', 'SAMEORIGIN');
     expect($kiosk->headers->get('Content-Security-Policy'))
-        ->toContain('frame-src https://form.example.test', "frame-ancestors 'self'")
+        ->toContain(
+            'frame-src https://form.example.test https://chmeetings.com https://*.chmeetings.com',
+            "frame-ancestors 'self'",
+        )
         ->not->toContain('rejected.example.test');
     expect($this->get('/up')->headers->get('Content-Security-Policy'))->not->toContain('form.example.test');
 });
@@ -176,12 +178,9 @@ it('rejects demo seeding outside an opted-in local or demo environment', functio
 it('provisions the fictional accounts, approved assets and ended session history once', function (): void {
     $disk = Storage::fake('local');
     $this->app->detectEnvironment(static fn(): string => 'demo');
-    $origin = 'https://example-temple.chmeetings.com';
     config([
         'tds.demo' => true,
         'tds.demo_password' => bin2hex(random_bytes(16)),
-        'tds.chmeetings_url' => $origin . '/forms/TDS_FIXTURE_NOT_A_FORM',
-        'tds.frame_origins' => $origin,
     ]);
     $this->seed(DemoSeeder::class);
     $files = $disk->allFiles('demo');
@@ -220,17 +219,13 @@ it('provisions the fictional accounts, approved assets and ended session history
 
     $this->assertDatabaseCount('external_apps', 2);
     $this->assertDatabaseHas('external_apps', [
-        'key' => ExternalPresentation::LIVE_KEY,
+        'key' => 'chmeetings',
         'url' => null,
         'origin' => null,
         'mode' => 'iframe',
-        'status' => 'active',
+        'status' => 'blocked',
     ]);
-    expect(ExternalSettings::list(admin: false)[0])->toMatchArray(['status' => 'active', 'view_only' => true]);
-    config(['tds.frame_origins' => '']);
-    expect(ExternalSettings::list(admin: false)[0]['status'])->toBe('blocked');
-    config(['tds.chmeetings_url' => null, 'tds.frame_origins' => $origin]);
-    expect(ExternalSettings::list(admin: true)[0]['status'])->toBe('blocked');
+    expect(ExternalSettings::list(admin: true)[0])->toMatchArray(['availability' => 'no_link', 'view_only' => false]);
 });
 
 it('keeps Inertia request recording disabled even in local demo development', function (): void {

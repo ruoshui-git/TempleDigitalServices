@@ -253,6 +253,15 @@ function Get-TdsAppEnvironment($Paths, [string]$DataDirectory, [switch]$Testing)
     $environment
 }
 
+function Test-TdsRetiredExternalLinkSetting([string]$Path) {
+    $setting = Get-Content -LiteralPath $Path |
+        Where-Object { $_ -cmatch '^\s*(?:export\s+)?TDS_CHMEETINGS_URL\s*=' } |
+        Select-Object -Last 1
+    if (!$setting) { return $false }
+    $value = ($setting -split '=', 2)[1].Trim()
+    return $value -notmatch '^\s*(?:"\s*"|\x27\s*\x27)?\s*(?:#.*)?$'
+}
+
 function Get-TdsItem([string]$Path) {
     try { Get-Item -LiteralPath $Path -Force }
     catch [Management.Automation.ItemNotFoundException] { return }
