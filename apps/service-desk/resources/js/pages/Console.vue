@@ -104,7 +104,7 @@ const asset = ref('');
 const externalKey = ref('');
 const externalApps = shallowRef<ExternalApp[]>([]);
 const externalListFailed = ref(false);
-const externalListRequest = new AbortController();
+let externalListRequest: AbortController | undefined;
 const activeExternalApps = computed(() =>
     externalApps.value.filter((item) => item.status === 'active'),
 );
@@ -248,21 +248,35 @@ watch(selected, (id) => {
 });
 
 async function loadExternalApps() {
+    externalListRequest?.abort();
+    const request = new AbortController();
+    externalListRequest = request;
     try {
         const result = await readDeskPage<{ apps: ExternalApp[] }>(
             '/console/external-apps',
             'External/Settings',
             ['apps'],
             page.version,
-            externalListRequest.signal,
+            request.signal,
         );
+        if (request.signal.aborted) return;
         externalApps.value = result.apps;
-        externalKey.value = activeExternalApps.value[0]?.key ?? '';
+        externalListFailed.value = false;
+        if (
+            !activeExternalApps.value.some(
+                (app) => app.key === externalKey.value,
+            )
+        ) {
+            externalKey.value = activeExternalApps.value[0]?.key ?? '';
+        }
     } catch {
-        if (!externalListRequest.signal.aborted)
-            externalListFailed.value = true;
+        if (!request.signal.aborted) externalListFailed.value = true;
     }
 }
+
+watch(type, (selected) => {
+    if (selected === 'external_app') void loadExternalApps();
+});
 
 watch(
     [mockScreenId, () => state.value?.event_seq],
@@ -304,7 +318,7 @@ onBeforeUnmount(() => {
     setPaletteOpen(false);
     poll.pause();
     draftPoll.pause();
-    externalListRequest.abort();
+    externalListRequest?.abort();
 });
 
 const path = () => `/console/workstations/${station.value?.public_id}`;
@@ -772,6 +786,7 @@ function finish() {
                         <Select
                             v-model="externalKey"
                             :disabled="busy || !activeExternalApps.length"
+                            @update:open="(open) => open && loadExternalApps()"
                         >
                             <SelectTrigger id="desk-external"
                                 ><SelectValue
