@@ -6,6 +6,7 @@ using System.Management;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -17,6 +18,26 @@ namespace TempleDigitalServices
     {
         public string KioskUrl { get; set; }
         public string ChromePath { get; set; }
+        public string ShellSha256 { get; set; }
+
+        public static KioskSettings ReadMatching(string settingsPath, string executablePath)
+        {
+            try
+            {
+                var settings = new JavaScriptSerializer().Deserialize<KioskSettings>(File.ReadAllText(settingsPath));
+                if (settings == null || String.IsNullOrEmpty(settings.ShellSha256)) return null;
+                using (var sha = SHA256.Create())
+                using (var executable = File.OpenRead(executablePath))
+                {
+                    string hash = BitConverter.ToString(sha.ComputeHash(executable)).Replace("-", "");
+                    return String.Equals(hash, settings.ShellSha256, StringComparison.OrdinalIgnoreCase) ? settings : null;
+                }
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+            catch (ArgumentException) { return null; }
+            catch (InvalidOperationException) { return null; }
+        }
     }
 
     public static class KioskKeys
@@ -140,7 +161,7 @@ namespace TempleDigitalServices
 
     internal sealed class ConnectingWindow : Form
     {
-        public ConnectingWindow()
+        public ConnectingWindow(bool maintenance)
         {
             Text = "Service Desk";
             BackColor = ColorTranslator.FromHtml("#FAF9F7");
@@ -157,8 +178,10 @@ namespace TempleDigitalServices
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-            layout.Controls.Add(Line("\u6b63\u5728\u8fde\u63a5\u670d\u52a1\u53f0\u2026", 33, FontStyle.Bold, "#1C1A17"), 0, 1);
-            layout.Controls.Add(Line("Connecting to Service Desk\u2026", 18, FontStyle.Regular, "#5C564D"), 0, 2);
+            layout.Controls.Add(Line(maintenance ? "\u8bbe\u5907\u7ef4\u62a4\u4e2d" : "\u6b63\u5728\u8fde\u63a5\u670d\u52a1\u53f0\u2026",
+                33, FontStyle.Bold, "#1C1A17"), 0, 1);
+            layout.Controls.Add(Line(maintenance ? "Kiosk maintenance" : "Connecting to Service Desk\u2026",
+                18, FontStyle.Regular, "#5C564D"), 0, 2);
             Controls.Add(layout);
         }
 
@@ -187,17 +210,19 @@ namespace TempleDigitalServices
             {
                 if (!first) return;
                 var settingsPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "kiosk.json");
-                var settings = new JavaScriptSerializer().Deserialize<KioskSettings>(File.ReadAllText(settingsPath));
-                var kiosk = new Uri(settings.KioskUrl, UriKind.Absolute);
-                if (kiosk.Scheme != Uri.UriSchemeHttps || !File.Exists(settings.ChromePath)) return;
+                var settings = KioskSettings.ReadMatching(settingsPath, System.Reflection.Assembly.GetExecutingAssembly().Location);
+                Uri kiosk = null;
+                bool ready = settings != null && Uri.TryCreate(settings.KioskUrl, UriKind.Absolute, out kiosk) &&
+                    kiosk.Scheme == Uri.UriSchemeHttps && File.Exists(settings.ChromePath);
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 ServicePointManager.SecurityProtocol = (SecurityProtocolType)0; // Use Windows TLS defaults.
-                using (var window = new ConnectingWindow())
+                using (var window = new ConnectingWindow(!ready))
                 using (var keyboard = new KeyboardHook())
                 {
-                    window.Shown += async (sender, args) => await Supervise(window, settings.ChromePath, kiosk);
+                    if (ready)
+                        window.Shown += async (sender, args) => await Supervise(window, settings.ChromePath, kiosk);
                     Application.Run(window);
                 }
             }
@@ -235,9 +260,11 @@ namespace TempleDigitalServices
                 try
                 {
                     // WMI discovery runs away from the UI thread that services the keyboard hook.
+                    DateTime observedAfter = DateTime.UtcNow;
                     int? owner = await Task.Run(() => ChromeProfile.FindOwner(session, profile));
                     var lifetime = Stopwatch.StartNew();
-                    using (var browser = ChromeProfile.OpenOrLaunch(owner, GetRunningProcess, () => Process.Start(start)))
+                    using (var browser = ChromeProfile.OpenOrLaunch(owner,
+                        id => GetRunningProcess(id, session, observedAfter), () => Process.Start(start)))
                     {
                         if (browser != null)
                         {
@@ -259,10 +286,26 @@ namespace TempleDigitalServices
             }
         }
 
-        private static Process GetRunningProcess(int id)
+        private static Process GetRunningProcess(int id, int session, DateTime observedAfter)
         {
-            try { return Process.GetProcessById(id); }
+            Process process = null;
+            try
+            {
+                process = Process.GetProcessById(id);
+                // Hold a handle while validating and supervising so it cannot refer to a new PID owner.
+                if (process.Handle != IntPtr.Zero && !process.HasExited &&
+                    ChromeProfile.IsObservedBrowser(process.ProcessName, process.SessionId, session,
+                        process.StartTime.ToUniversalTime(), observedAfter))
+                {
+                    Process browser = process;
+                    process = null;
+                    return browser;
+                }
+                return null;
+            }
             catch (ArgumentException) { return null; } // The discovered process exited.
+            catch (InvalidOperationException) { return null; }
+            finally { if (process != null) process.Dispose(); }
         }
 
         private static async Task<bool> IsUp(HttpClient client, Uri probe)
@@ -306,6 +349,12 @@ namespace TempleDigitalServices
             return owner.HasValue ? open(owner.Value) : launch();
         }
 
+        public static bool IsObservedBrowser(string name, int session, int expectedSession, DateTime started, DateTime observedAfter)
+        {
+            return String.Equals(name, "chrome", StringComparison.OrdinalIgnoreCase) &&
+                session == expectedSession && started <= observedAfter;
+        }
+
         public static bool OwnsProfile(string commandLine, string profile)
         {
             if (String.IsNullOrWhiteSpace(commandLine)) return false;
@@ -324,11 +373,24 @@ namespace TempleDigitalServices
                     if (argument.StartsWith(profileSwitch, StringComparison.Ordinal))
                         suppliedProfile = argument.Substring(profileSwitch.Length);
                 }
-                return suppliedProfile != null &&
-                    String.Equals(suppliedProfile.Replace('/', '\\').TrimEnd('\\'), profile.TrimEnd('\\'),
-                        StringComparison.OrdinalIgnoreCase);
+                string supplied = NormalizeProfile(suppliedProfile);
+                return supplied != null && String.Equals(supplied, NormalizeProfile(profile), StringComparison.OrdinalIgnoreCase);
             }
             finally { LocalFree(arguments); }
+        }
+
+        private static string NormalizeProfile(string path)
+        {
+            if (String.IsNullOrEmpty(path)) return null;
+            try
+            {
+                string root = Path.GetPathRoot(path);
+                if (String.IsNullOrEmpty(root) || root.Length < 3) return null;
+                return Path.GetFullPath(path).TrimEnd('\\', '/');
+            }
+            catch (ArgumentException) { return null; }
+            catch (NotSupportedException) { return null; }
+            catch (PathTooLongException) { return null; }
         }
 
         internal static int? FindOwner(int session, string profile)

@@ -30,6 +30,8 @@ Press **Ctrl+Alt+Del**, choose **Switch user**, and sign in to your staff accoun
 
 To update the kiosk settings, rerun the install command from the administrator session. Setup stages the new files before it signs out the kiosk. If the update fails, setup restores the previous kiosk settings. If Windows also prevents restoration, setup reports the failure and keeps the recovery files in the administrators-only directory. Restart after setup finishes.
 
+If an update was interrupted or the kiosk shows **设备维护中 · Kiosk maintenance**, switch to an administrator session and rerun the same command. Setup recovers the unfinished update before trying again. To retire the kiosk instead, run `-Remove` from that session. A profile or program recovery failure leaves automatic sign-in off so staff can still sign in. Follow the error message and keep the recovery files.
+
 ## Remove the kiosk
 
 Switch to your staff account and open an elevated PowerShell window. From the repository root, run the following.

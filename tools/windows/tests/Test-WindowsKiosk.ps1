@@ -190,14 +190,107 @@ try {
             }
             Assert-Rejected $exercise $failure "Return $failure failure after rolling back"
             Assert-Check ($live.Enabled -and $live.AutoAdminLogon -eq '1' -and $live.Profile -eq 'old' -and
-                $live.Files -eq 'old' -and $live.Power -eq 1800 -and !$live.KeepRollback) "Restore the captured kiosk after $failure failure"
+                $live.Files -eq 'old' -and $live.Power -eq 1800 -and $live.CanClear) "Restore the captured kiosk after $failure failure"
         }
         $failedRestore = {
             Invoke-TdsKioskUpdate $live -Stage {} -Capture $capture -Apply { throw 'apply failed' } -Rollback { throw 'restore failed' }
         }
         Assert-Rejected $failedRestore '*apply failed*restore failed*' 'Report both apply and rollback failures'
-        Assert-Check ($live.KeepRollback) 'Retain recovery records when rollback fails'
+        Assert-Check (!$live.CanClear) 'Retain recovery records when rollback fails'
     }
+
+    & $module {
+        $before = @{
+            AccountTouched = $true; AccountExisted = $true; AccountEnabled = $true
+            Winlogon = @{ AutoAdminLogon = @{ Value = '1' }; DefaultUserName = @{ Value = 'tdskiosk' } }
+        }
+        foreach ($failure in 'AC timeouts', 'profile hive') {
+            $signIn = @{ Enabled = $false; Autologon = $false }
+            $steps = @(
+                @{ Name = 'profile hive'; RequiredForSignin = $true; Action = {
+                    if ($failure -eq 'profile hive') { throw 'The hive is still loaded' }
+                }}
+                @{ Name = 'AC timeouts'; Action = {
+                    if ($failure -eq 'AC timeouts') { throw 'Power scheme could not be written' }
+                }}
+            )
+            $rollback = {
+                Invoke-TdsKioskRollbackSteps $steps -StagePath 'fixture recovery' -RestoreSignin {
+                    param($ready)
+                    Restore-TdsKioskSignin $before $ready -Enable { $signIn.Enabled = $true } -RestoreWinlogon {
+                        if (!$signIn.Enabled) { throw 'Autologon was restored before enabling the account' }
+                        $signIn.Autologon = $true
+                    } -Pause { $signIn.Autologon = $false } -Disable { $signIn.Enabled = $false }
+                }
+            }
+            Assert-Rejected $rollback "*could not restore $failure*" "Report failed rollback of $failure"
+            if ($failure -eq 'AC timeouts') {
+                Assert-Check ($signIn.Enabled -and $signIn.Autologon) 'Power restore failure keeps the prior working sign-in'
+            } else {
+                Assert-Check (!$signIn.Enabled -and !$signIn.Autologon) 'Loaded hive leaves the kiosk disabled and automatic sign-in off'
+            }
+        }
+        $signIn = @{ Enabled = $false; Autologon = $false }
+        $winlogonFailure = {
+            Restore-TdsKioskSignin $before $true -Enable { $signIn.Enabled = $true } -RestoreWinlogon {
+                $signIn.Autologon = $true
+                throw 'Winlogon restore failed'
+            } -Pause { $signIn.Autologon = $false } -Disable {
+                if ($signIn.Autologon) { throw 'Disabled account with autologon still on' }
+                $signIn.Enabled = $false
+            }
+        }
+        Assert-Rejected $winlogonFailure 'Winlogon restore failed' 'Report a partially failed Winlogon restore'
+        Assert-Check (!$signIn.Enabled -and !$signIn.Autologon) 'Turn autologon off before disabling after a failed Winlogon restore'
+    }
+
+    & $module {
+        param($fixturePath)
+        $stage = Join-Path $fixturePath 'update'
+        $journal = Join-Path $stage 'journal.clixml'
+        $previous = Join-Path $stage 'previous.exe'
+        try {
+            foreach ($remove in $false, $true) {
+                $null = [IO.Directory]::CreateDirectory($stage)
+                [IO.File]::WriteAllText($previous, 'previous shell')
+                $snapshot = @{ Journal = $journal; Version = 2; AccountEnabled = $true; FilesTouched = $true }
+                Set-TdsKioskUpdateIntent $snapshot @('WinlogonTouched', 'AccountTouched')
+                $result = [Collections.Generic.List[string]]::new()
+                $recover = {
+                    Resume-TdsKioskUpdate $stage {
+                        param($saved)
+                        if (!$saved.AccountTouched -or !$saved.WinlogonTouched -or !$saved.AccountEnabled -or !$saved.FilesTouched) {
+                            throw 'The persisted update lacks the account, sign-in or program-file intent'
+                        }
+                        if ([IO.File]::ReadAllText($previous) -ne 'previous shell') { throw 'The saved shell is unavailable' }
+                        $result.Add('rollback')
+                    }
+                }
+                Invoke-TdsKioskOperation $remove -Repair $recover -Install { $result.Add('install') } -Uninstall { $result.Add('remove') }
+                $expected = if ($remove) { 'rollback,remove' } else { 'rollback,install' }
+                Assert-Check (($result -join ',') -ceq $expected -and ![IO.Directory]::Exists($stage)) "Recover interrupted publication before $($result[1])"
+            }
+            $null = [IO.Directory]::CreateDirectory($stage)
+            $snapshot = @{ Journal = $journal; Version = 2 }
+            Set-TdsKioskUpdateIntent $snapshot 'AccountTouched'
+            Assert-Rejected { Resume-TdsKioskUpdate $stage { throw 'hive busy' } } 'hive busy' 'Interrupted rollback leaves its journal available after a failure'
+            Assert-Check ([IO.File]::Exists($journal)) 'A failed recovery leaves the journal for the next invocation'
+            Resume-TdsKioskUpdate $stage {}
+            Assert-Check (![IO.Directory]::Exists($stage)) 'A subsequent invocation can finish the interrupted rollback'
+
+            $null = [IO.Directory]::CreateDirectory($stage)
+            Set-TdsKioskUpdateIntent $snapshot 'Complete'
+            Resume-TdsKioskUpdate $stage { throw 'A committed update must not roll back' }
+            Assert-Check (![IO.Directory]::Exists($stage)) 'Interrupted cleanup after commit discards backups without rolling back'
+
+            $null = [IO.Directory]::CreateDirectory($stage)
+            [IO.File]::WriteAllText((Join-Path $stage 'pending-config.json'), '{}')
+            Resume-TdsKioskUpdate $stage { throw 'Staging alone must not roll back' }
+            Assert-Check (![IO.Directory]::Exists($stage)) 'Interrupted staging before the journal removes incomplete staged files'
+        } finally {
+            if ([IO.Directory]::Exists($stage)) { Clear-TdsKioskUpdateStage $stage }
+        }
+    } $fixture
     $policies = $plan.UserSettings['Software\Microsoft\Windows\CurrentVersion\Policies\System']
     Assert-Check ($policies.DisableTaskMgr -eq 1 -and $policies.DisableLockWorkstation -eq 1 -and
         $policies.DisableChangePassword -eq 1 -and $policies.Count -eq 3) 'Task Manager, locking and password change settings target the user hive'
@@ -274,6 +367,7 @@ $profile = 'C:\Fictional Profile\kiosk'
 foreach ($case in @(
     @{ Text = 'chrome.exe --user-data-dir="C:\Fictional Profile\kiosk" --kiosk'; Expected = $true; Detail = 'browser profile owner' },
     @{ Text = 'chrome.exe --user-data-dir="c:\fictional profile\KIOSK"'; Expected = $true; Detail = 'case-insensitive Windows path' },
+    @{ Text = 'chrome.exe --user-data-dir="C:\Fictional Profile\.\temporary\..\kiosk\\"'; Expected = $true; Detail = 'canonicalize dot segments and trailing separator' },
     @{ Text = 'chrome.exe --user-data-dir="C:\Fictional Profile\kiosk" --type=renderer'; Expected = $false; Detail = 'renderer with the same profile' },
     @{ Text = 'chrome.exe --user-data-dir="C:\Fictional Profile\kiosk-other"'; Expected = $false; Detail = 'other similarly named profile' },
     @{ Text = 'chrome.exe -- --user-data-dir="C:\Fictional Profile\kiosk"'; Expected = $false; Detail = 'argument after switch terminator' }
@@ -299,6 +393,34 @@ if ($delays -ne '1000,2000,4000,8000,16000,16000,16000' -or
     throw 'Incorrect Chrome restart backoff'
 }
 "Pass: Supervisor bounds the backoff and resets it after a stable run"
+$identity = $ownerType.GetMethod('IsObservedBrowser')
+$observed = [DateTime]::UtcNow
+foreach ($case in @(
+    @{ Args = @('chrome', 7, 7, $observed.AddSeconds(-5), $observed); Result = $true; Detail = 'accept the browser observed before the WMI query' },
+    @{ Args = @('chrome', 7, 7, $observed.AddSeconds(1), $observed); Result = $false; Detail = 'reject a reused PID started after the query' },
+    @{ Args = @('chrome', 8, 7, $observed.AddSeconds(-5), $observed); Result = $false; Detail = 'reject a process in another session' },
+    @{ Args = @('explorer', 7, 7, $observed.AddSeconds(-5), $observed); Result = $false; Detail = 'reject a process that is no longer Chrome' }
+)) {
+    if ($identity.Invoke($null, $case.Args) -ne $case.Result) { throw "Incorrect owner validation: $($case.Detail)" }
+    "Pass: Supervisor $($case.Detail)"
+}
+$settingsReader = $assembly.GetType('TempleDigitalServices.KioskSettings').GetMethod('ReadMatching')
+$settingsPath = Join-Path (Split-Path -Parent $path) 'fixture-kiosk.json'
+$settingsArguments = [string[]]@($settingsPath, $path)
+try {
+    $settings = @{ KioskUrl = 'https://temple-host.local:8111/kiosk'; ChromePath = 'fixture-chrome.exe' }
+    [IO.File]::WriteAllText($settingsPath, ($settings | ConvertTo-Json))
+    if ($settingsReader.Invoke($null, $settingsArguments)) { throw 'Old config unexpectedly matched the new shell' }
+    'Pass: Supervisor reject legacy config after publishing only the new shell'
+    $settings.ShellSha256 = 'AB' * 32
+    [IO.File]::WriteAllText($settingsPath, ($settings | ConvertTo-Json))
+    if ($settingsReader.Invoke($null, $settingsArguments)) { throw 'Mismatched config unexpectedly matched the new shell' }
+    'Pass: Supervisor reject a config for a different shell'
+    $settings.ShellSha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+    [IO.File]::WriteAllText($settingsPath, ($settings | ConvertTo-Json))
+    if (!$settingsReader.Invoke($null, $settingsArguments)) { throw 'The compiled shell did not match its config' }
+    'Pass: Supervisor accept config from the same update'
+} finally { [IO.File]::Delete($settingsPath) }
 '@
     $legacy = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
     $path64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($compiled))
@@ -310,7 +432,7 @@ if ($delays -ne '1000,2000,4000,8000,16000,16000,16000' -or
     Assert-Check ($keyResults.Count -eq 80) 'All blocked and kept key combinations were checked without installing a hook'
     $supervisorResults = @($keyOutput | Where-Object { $_ -like 'Pass: Supervisor *' })
     foreach ($result in $supervisorResults) { Assert-Check $true $result.Substring(6) }
-    Assert-Check ($supervisorResults.Count -eq 8) 'All supervisor cases ran without starting a browser or the shell'
+    Assert-Check ($supervisorResults.Count -eq 16) 'All supervisor cases ran without starting a browser or the shell'
 
     $installer = Join-Path $windows 'Install-TdsWindowsKiosk.ps1'
     $liveRoot = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'TempleDigitalServices/kiosk'
