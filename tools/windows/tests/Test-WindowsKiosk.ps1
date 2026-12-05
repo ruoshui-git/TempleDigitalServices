@@ -242,6 +242,35 @@ try {
         }
         Assert-Rejected $winlogonFailure 'Winlogon restore failed' 'Report a partially failed Winlogon restore'
         Assert-Check (!$signIn.Enabled -and !$signIn.Autologon) 'Turn autologon off before disabling after a failed Winlogon restore'
+
+        $before.PasswordChangePending = $true
+        $before.Winlogon.DefaultPassword = @{ Value = 'fictional old password'; Kind = 'String' }
+        $signIn.Enabled = $true
+        $signIn.Autologon = $true
+        $notice = Restore-TdsKioskSignin $before $true -Enable { throw 'Must not re-enable the account' } -RestoreWinlogon {
+            throw 'Must not restore stale credentials'
+        } -Pause { $signIn.Autologon = $false } -Disable {
+            if ($signIn.Autologon) { throw 'Autologon must be paused first' }
+            $signIn.Enabled = $false
+        } 3>&1
+        Assert-Check (!$signIn.Enabled -and !$signIn.Autologon -and "$notice" -like '*Rerun setup*') 'Password change intent leaves a staff-usable state and explains how to retry'
+    }
+
+    & $module {
+        $localAccount = @{ Name = 'tdskiosk'; PrincipalSource = 'Local'; SID = @{ Value = 'fixture-sid' } }
+        $intent = @{ AccountTouched = $true; AccountExisted = $false }
+        $member = @{ Elevated = $false }
+        function Get-LocalGroup { @{ SID = @{ Value = 'fixture-administrators' } } }
+        function Get-LocalGroupMember {
+            param($SID)
+            if ($member.Elevated) { @{ SID = $localAccount.SID } }
+        }
+        Assert-TdsKioskRecoveryAccount $localAccount $intent
+        Assert-Check $true 'Accept a standard kiosk account left before New-LocalUser writes its description'
+        Assert-Rejected { Assert-TdsWindowsKioskAccount $localAccount } '*not the dedicated local account*' 'Ordinary setup requires the dedicated account description'
+        Assert-Rejected { Assert-TdsKioskRecoveryAccount $localAccount @{ AccountTouched = $true; AccountExisted = $true } } '*not the dedicated local account*' 'An existing account needs its description during recovery'
+        $member.Elevated = $true
+        Assert-Rejected { Assert-TdsKioskRecoveryAccount $localAccount $intent } '*belongs to a group*' 'Recovery refuses privileged accounts even with unfinished creation intent'
     }
 
     & $module {
@@ -250,6 +279,30 @@ try {
         $journal = Join-Path $stage 'journal.clixml'
         $previous = Join-Path $stage 'previous.exe'
         try {
+            $null = [IO.Directory]::CreateDirectory($stage)
+            $mount = 'TdsKioskSetup-' + ('a' * 32)
+            $snapshot = @{
+                Journal = $journal; Version = 2; HiveMount = $mount
+                Winlogon = @{ DefaultPassword = @{ Value = 'fictional password'; Kind = 'String' } }
+            }
+            Save-TdsKioskPasswordBackup $snapshot $stage
+            Set-TdsKioskUpdateIntent $snapshot @('AccountTouched', 'ProfileTouched')
+            $saved = Import-Clixml -LiteralPath $journal
+            Assert-Check ($saved.HiveMount -ceq $mount -and !$saved.Winlogon.ContainsKey('DefaultPassword')) 'Persist the mount before loading and keep passwords out of the journal'
+            Assert-Check ((Read-TdsKioskPasswordBackup $stage).Value -ceq 'fictional password') 'Read the separate encrypted Winlogon backup when rollback needs it'
+            $mounted = @{ Name = $mount; Unloads = 0 }
+            $isLoaded = { param($name) $mounted.Name -ceq $name }
+            $unload = { param($name) $mounted.Name = ''; $mounted.Unloads++ }
+            Dismount-TdsKioskRecordedHive $saved.HiveMount @(1) $isLoaded $unload
+            Assert-Check ($mounted.Unloads -eq 0) 'Keep the recorded hive mounted while a kiosk session exists'
+            Resume-TdsKioskUpdate $stage {
+                param($recovery)
+                Dismount-TdsKioskRecordedHive $recovery.HiveMount @() $isLoaded $unload
+                if ($mounted.Name) { throw 'Recovery reached profile work before unloading the stranded setup hive' }
+            }
+            Assert-Check ($mounted.Unloads -eq 1) 'Recovery unloads the recorded setup hive before profile work'
+            Assert-Rejected { Dismount-TdsKioskRecordedHive 'S-1-5-21-fixture' @() $isLoaded $unload } '*mount is invalid*' 'Recovery cannot unload a normal user SID hive'
+
             foreach ($remove in $false, $true) {
                 $null = [IO.Directory]::CreateDirectory($stage)
                 [IO.File]::WriteAllText($previous, 'previous shell')
@@ -287,6 +340,21 @@ try {
             [IO.File]::WriteAllText((Join-Path $stage 'pending-config.json'), '{}')
             Resume-TdsKioskUpdate $stage { throw 'Staging alone must not roll back' }
             Assert-Check (![IO.Directory]::Exists($stage)) 'Interrupted staging before the journal removes incomplete staged files'
+
+            $null = [IO.Directory]::CreateDirectory($stage)
+            $pending = Join-Path $stage 'pending-shell.exe'
+            $snapshot = @{ Journal = $journal; Version = 2 }
+            Invoke-TdsKioskUpdate $snapshot -Stage { [IO.File]::WriteAllText($pending, 'fixture shell') } -Capture {
+                param($data)
+                Copy-TdsKioskBackup $pending $previous
+                Save-TdsKioskUpdateJournal $data
+            } -Apply {
+                param($data)
+                $onDisk = Import-Clixml -LiteralPath $journal
+                Assert-Check (!$onDisk.Complete -and ([IO.File]::ReadAllText($previous) -eq 'fixture shell')) 'Flushed backup and recovery record precede apply'
+                Sync-TdsKioskFile $pending
+            } -Rollback { throw 'The fixture should commit' }
+            Assert-Check ((Import-Clixml -LiteralPath $journal).Complete) 'Publish Complete after the apply flush returns'
         } finally {
             if ([IO.Directory]::Exists($stage)) { Clear-TdsKioskUpdateStage $stage }
         }
