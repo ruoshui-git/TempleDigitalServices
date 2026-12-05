@@ -78,7 +78,7 @@ Wi-Fi rules use Private plus Domain when Windows reports a domain-authenticated 
 
 ## Linux kiosk settings media
 
-A stick built with `New-KioskUsb.ps1` allows ChMeetings by default. Pass `-NoChMeetings` to block it. For an installed kiosk running v1.6, refresh the stick using `-SettingsOnly`, then run `sudo tds-kiosk import-settings` at the kiosk's maintenance console. The v1.6 importer also accepts older settings media and defaults to allowing ChMeetings. Reinstall a kiosk running pre-v1.6 software from current media to get the new browser policy and shortcut handling. [Physical kiosk settings import](../../docs/KIOSK_PHYSICAL_SETUP.md#import-a-replacement-ca-or-browser-settings)
+A stick built with `New-KioskUsb.ps1` allows ChMeetings by default. Pass `-NoChMeetings` to block it. For an installed kiosk running v1.6, refresh the stick using `-SettingsOnly`, then run `sudo tds-kiosk import-settings` at the kiosk's maintenance console. The v1.6 importer accepts older settings media, ignores the legacy `TDS_CHMEETINGS_ORIGIN` value and defaults to allowing ChMeetings. Reinstall a kiosk running pre-v1.6 software from current media to get the new browser policy and shortcut handling. [Physical kiosk settings import](../../docs/KIOSK_PHYSICAL_SETUP.md#import-a-replacement-ca-or-browser-settings)
 
 ## Fictional data reset and tests
 

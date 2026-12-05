@@ -61,7 +61,7 @@ Start the destination Windows demo with `-KioskHostLink lan`. On the kiosk’s m
 
 ### Import a replacement CA or browser settings
 
-When replacing the authority, run `Install-Runtime.ps1 -SiteCA <file.pfx> -ReplaceSiteCA` with the demo stopped on each Windows host. The import removes the previous site root from the demo operator’s Windows user trust store. Refresh a previously built kiosk stick on a host using the new site CA, then import its settings on each installed kiosk. You can also refresh the stick to change browser settings with the current CA. Supply the intended host name and browser flags. ChMeetings is allowed by default, including on older settings media imported by v1.6. Pairing persistence and console switching are off unless you set their flags.
+When replacing the authority, run `Install-Runtime.ps1 -SiteCA <file.pfx> -ReplaceSiteCA` with the demo stopped on each Windows host. The import removes the previous site root from the demo operator’s Windows user trust store. Refresh a previously built kiosk stick on a host using the new site CA, then import its settings on each installed kiosk. You can also refresh the stick to change browser settings with the current CA. Supply the intended host name and browser flags. ChMeetings is allowed by default. On older settings media, the v1.6 importer ignores the legacy `TDS_CHMEETINGS_ORIGIN` value. Pairing persistence and console switching are off unless you set their flags.
 
 ```powershell
 .\tools\windows\New-KioskUsb.ps1 -DiskNumber <number> -SettingsOnly -HostName <label> -WhatIf
