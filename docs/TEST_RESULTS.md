@@ -233,6 +233,31 @@ M13 covers quiet startup and interactive consoles, battery reporting in Linux ma
 
 See the [physical kiosk procedure](KIOSK_PHYSICAL_SETUP.md#physical-acceptance) and [device setup procedure](DEVICE_KIOSK_SETUP.md#check-the-kiosk) for owner checks.
 
+## M14 pasted ChMeetings links, Windows kiosk and kiosk keyboard
+
+M14 covers SD-30 to SD-32, KI-15 and KI-16:
+- pasted ChMeetings links on the External forms page;
+- the Windows browser kiosk for Windows 11 Home or Pro;
+- swallowed Linux kiosk shortcuts;
+- kiosk text-size buttons;
+- localized native validation messages.
+
+The host bootstrap `Install-TdsHost.ps1` joined the batch. No test fetched a ChMeetings URL or submitted a live form. No live kiosk changes were made on the Windows host.
+
+| Gate | Result |
+| --- | --- |
+| WSL app checks | `tools/dev/check.sh all` passed at `31a5445`: Service Desk 217 Pest tests (2,413 assertions), Check Collect 172 (6,139). The M13 baseline was 204 and 172. |
+| Playwright | Full suite at `6a43b67` with `--retries=1`: 47 passed and 4 skipped, with none flaky or failed. An earlier run at `7cf24ca` missed three specs under host load. Rerun alone, the external-forms spec passed 5 of 5. Later commits change only Service Desk PHP (covered by Pest) and Windows kiosk files. |
+| Guest and installer | At `31a5445`: 93 guest tests (twice) and 30 rendered installer tests, 2 of them skipped. The guest import-settings rollback tests need `/usr/sbin` on `PATH`. With a `PATH` lacking it they fail, on `main` too, and that earlier root-gate failure is recorded as a test-environment dependency rather than a regression. |
+| Windows | At `bd582f4` or later: Test-WindowsKiosk 201 checks, including compiling the shell and running the installer `-WhatIf` under Windows PowerShell 5.1. At `31a5445`: Test-SiteCA 114 and Test-KioskPreparation `-WithWslSchema` with 66 USB assertions and the Subiquity schema. At `6a43b67`: Test-DemoSafety 155. The first site CA and preparation runs failed during a WSL service outage and passed on rerun. |
+| Review | Independent review M14R plus re-checks M14R2, M14R3 and M14R4. Findings M14R-01 to -23 are fixed or accepted with reasons. Root accepted M14R-24 to -27 and closed the loop. [Findings](project/REVIEW_FINDINGS.md#m14-pasted-chmeetings-links-windows-kiosk-and-kiosk-keyboard-review) |
+
+Not verified by agents:
+- the Windows kiosk on a new Windows 11 Home VM or a real PC: install, sign-in, shortcuts, Ctrl+Alt+Del, update recovery and `-Remove`;
+- the Linux shortcut grabs on a kiosk VM or the Lenovo;
+- the touch keyboard;
+- the live ChMeetings pages.
+
 ## Outstanding acceptance
 
 | Requirement | Owner or release check |
@@ -242,5 +267,6 @@ See the [physical kiosk procedure](KIOSK_PHYSICAL_SETUP.md#physical-acceptance) 
 | G-4 | Operator acceptance with coding tools closed remains a separate rehearsal. [Owner procedure](DEMO_GUIDE.md#rehearsal-with-coding-tools-closed) |
 | SD-27, SD-28, KI-12 | Verify iPhone certificate trust, the Home Screen app, Guided Access, finger signing without page scroll in real Safari and profile removal after the test. Install on the Lenovo and repeat the trusted host move. Verify Android when a tablet is available. [Owner procedures](project/ACCEPTANCE_CRITERIA.md#owner-procedures-for-t-4) |
 | KI-14, SD-29 | Reinstall the Lenovo kiosk from rebuilt media and check first-boot prompts, provisioning progress and maintenance output. Compare battery percentage and charging state across maintenance, the kiosk and the console. Check Android battery display when a device is available. [Owner procedures](project/ACCEPTANCE_CRITERIA.md#owner-procedures-for-t-4) |
+| SD-30, KI-15, KI-16 | Paste the temple's ChMeetings link once on **外部表单 · External forms** (the demo restart also carries the `.env` link forward) and open it on the kiosk. Reinstall the Lenovo from current media and check that Ctrl+T, Ctrl+N and the other blocked shortcuts do nothing while zoom and Ctrl+W still work. Run `Install-TdsWindowsKiosk.ps1` on a spare Windows PC: sign-in, Switch user, the touch keyboard and `-Remove`. [Windows kiosk setup](WINDOWS_KIOSK_SETUP.md) |
 
 Use fictional fixtures for all reruns. Record the SHA, runtime and device/browser versions, the command or operator steps, expected and actual results, pass/fail/skip counts, and where sanitized evidence is stored. Automated commands and the ignored artifact locations are in the development guide. [Reproduction commands](DEVELOPMENT.md#run-the-gates)

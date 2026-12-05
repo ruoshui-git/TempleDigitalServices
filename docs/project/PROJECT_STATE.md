@@ -4,9 +4,22 @@
 
 Updated 2026-12-04.
 
-## M14 pasted ChMeetings links, Windows kiosk and kiosk keyboard (in progress)
+## M14 pasted ChMeetings links, Windows kiosk and kiosk keyboard (closed 2026-12-04)
 
-Planned 2026-12-04 under D-030, CONTRACTS v1.8 and kiosk-install v1.6 (SD-30 to SD-32, KI-15, KI-16). Administrators paste any ChMeetings link on the External forms page; `chmeetings.com` is frameable everywhere and `TDS_CHMEETINGS_URL` retires. A new script turns an existing Windows 11 Home or Pro PC into a Chrome kiosk for a dedicated account. The Linux kiosk swallows tab-opening shortcuts, the kiosk gets text size buttons, and native validation messages follow the page language. The host bootstrap `Install-TdsHost.ps1` joins the batch. VM checks run in new VMs only, when the host has memory to spare. See [TASK_LEDGER.md](TASK_LEDGER.md#m14-pasted-chmeetings-links-windows-kiosk-and-kiosk-keyboard).
+Under D-030, CONTRACTS v1.8 and kiosk-install v1.6 (SD-30 to SD-32, KI-15, KI-16):
+- **ChMeetings links:** administrators paste any ChMeetings link on **外部表单 · External forms**. `chmeetings.com` and its subdomains are frameable without `TDS_KIOSK_FRAME_ORIGINS`. A migration carries the old `.env` link into the `chmeetings` entry, and reset keeps the links.
+- **Windows kiosk:** `Install-TdsWindowsKiosk.ps1` turns a Windows 11 Home or Pro PC into a Chrome kiosk for a passwordless `tdskiosk` account. It uses a supervising shell and a keyboard hook, and updates are journaled so an interrupted one can be recovered.
+- **Kiosk screen and browser:** the Linux kiosk swallows the tab-opening shortcuts while zoom stays. The kiosk has text-size buttons. Native validation messages follow the page language.
+- **Host bootstrap:** `Install-TdsHost.ps1` sets up a new host.
+
+The independent review and three re-checks are closed (M14R to M14R4).
+
+Still open:
+- the Windows kiosk on a new Windows 11 Home VM or a real PC;
+- Linux shortcut grabs on a kiosk VM or the Lenovo;
+- the owner checks in [TEST_RESULTS.md](../TEST_RESULTS.md#m14-pasted-chmeetings-links-windows-kiosk-and-kiosk-keyboard).
+
+See [TASK_LEDGER.md](TASK_LEDGER.md#m14-pasted-chmeetings-links-windows-kiosk-and-kiosk-keyboard).
 
 ## M13 quiet kiosk console and battery display (closed 2026-12-04)
 

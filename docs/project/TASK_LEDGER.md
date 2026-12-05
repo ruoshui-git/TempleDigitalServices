@@ -225,3 +225,4 @@ Planned under D-030 against CONTRACTS v1.8 and [kiosk-install contract v1.6](con
 | 14.R3 | Re-check of the Windows recovery fixes, `codex_ws1` / `gpt-6.2-sol` | `delegate-task:4412613b-068f-46ec-a400-f80aef525958` | Done: merge after fixes, M14R-20 to -24 |
 | 14.B4 | Fixes for M14R-20 to -23 (last planned Windows round), `codex_ws4` / `gpt-6.2-sol` | `thread-send:95580151-ee3d-4632-9789-8b9631290cfa` | Done: `7de2b28` (201 checks), merged by root at `bd582f4` |
 | 14.R4 | Final-round check, `codex_ws2` / `gpt-6.2-sol` | `delegate-task:dd1ba539-e8da-48f4-a043-90d1316c8dce` | Done: M14R-25 to -27 accepted by root |
+| 14.V | Root verification, merge to main and demo restart | root | Done: gates at `31a5445` (TEST_RESULTS M14), fast-forwarded to main |
