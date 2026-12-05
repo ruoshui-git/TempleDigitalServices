@@ -1,4 +1,15 @@
 {
+    "validation": {
+        "valueMissing": "请填写此字段。",
+        "typeMismatch": "请输入符合要求格式的值。",
+        "patternMismatch": "请按要求的格式填写。",
+        "tooShort": "请至少输入 {limit} 个字符。",
+        "tooLong": "请输入不超过 {limit} 个字符。",
+        "rangeUnderflow": "请输入大于或等于 {limit} 的值。",
+        "rangeOverflow": "请输入小于或等于 {limit} 的值。",
+        "stepMismatch": "请按 {limit} 的步长输入有效值。",
+        "badInput": "请输入有效值。"
+    },
     "audit": {
         "from": "起始时间（UTC）",
         "to": "结束时间（UTC）",

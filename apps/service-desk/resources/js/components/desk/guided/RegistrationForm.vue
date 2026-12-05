@@ -131,6 +131,11 @@ function submit() {
                         :pattern="
                             field.type === 'tel' ? phonePattern : '.*\\S.*'
                         "
+                        :data-validation-patternmismatch="
+                            field.type === 'tel'
+                                ? 'validation.phone'
+                                : undefined
+                        "
                         :maxlength="field.length"
                         :required="required(field.key)"
                     />

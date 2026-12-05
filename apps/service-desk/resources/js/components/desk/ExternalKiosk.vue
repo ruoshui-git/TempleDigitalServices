@@ -14,7 +14,7 @@ const { t, locale } = useI18n();
 </script>
 
 <template>
-    <ScreenContent :screen="screen">
+    <ScreenContent :screen="screen" class="kiosk-external-content">
         <iframe
             v-if="iframeUrl"
             :src="iframeUrl"
@@ -24,7 +24,7 @@ const { t, locale } = useI18n();
             :credentialless="
                 screen.payload.app_key === 'mock-form' ? '' : undefined
             "
-            class="mx-auto block h-[min(62dvh,44rem)] min-h-72 w-full max-w-4xl rounded-lg border bg-card"
+            class="mx-auto block min-h-36 flex-1 w-full max-w-4xl rounded-lg border bg-card"
             data-testid="external-frame"
         />
         <p

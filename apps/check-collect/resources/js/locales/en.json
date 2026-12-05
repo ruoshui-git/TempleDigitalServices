@@ -1,4 +1,15 @@
 {
+    "validation": {
+        "valueMissing": "Fill out this field.",
+        "typeMismatch": "Enter a value in the requested format.",
+        "patternMismatch": "Match the requested format.",
+        "tooShort": "Enter at least {limit} characters.",
+        "tooLong": "Enter no more than {limit} characters.",
+        "rangeUnderflow": "Enter a value of {limit} or greater.",
+        "rangeOverflow": "Enter a value of {limit} or less.",
+        "stepMismatch": "Enter a valid value using increments of {limit}.",
+        "badInput": "Enter a valid value."
+    },
     "audit": {
         "from": "From (UTC)",
         "to": "To (UTC)",

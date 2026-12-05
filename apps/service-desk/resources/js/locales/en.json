@@ -1,4 +1,21 @@
 {
+    "validation": {
+        "phone": "Enter a phone number with at least seven digits and no more than 25 characters.",
+        "valueMissing": "Fill out this field.",
+        "typeMismatch": "Enter a value in the requested format.",
+        "patternMismatch": "Match the requested format.",
+        "tooShort": "Enter at least {limit} characters.",
+        "tooLong": "Enter no more than {limit} characters.",
+        "rangeUnderflow": "Enter a value of {limit} or greater.",
+        "rangeOverflow": "Enter a value of {limit} or less.",
+        "stepMismatch": "Enter a valid value using increments of {limit}.",
+        "badInput": "Enter a valid value."
+    },
+    "kioskTextSize": {
+        "smaller": "Smaller text",
+        "larger": "Larger text",
+        "current": "Text size {size}%"
+    },
     "audit": {
         "from": "From (UTC)",
         "to": "To (UTC)",
