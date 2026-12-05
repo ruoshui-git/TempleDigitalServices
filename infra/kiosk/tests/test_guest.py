@@ -1236,7 +1236,7 @@ class ShortcutTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             session = (GUEST.parent / "provision.sh").read_text().split(
                 "cat >/usr/local/libexec/tds-kiosk-session <<'EOF'\n", 1)[1].split("\nEOF", 1)[0]
-            render = "/usr/bin/python3 -B -E -s /usr/local/libexec/tds_kiosk_shortcuts.py"
+            render = "python3 -B -E -s /usr/local/libexec/tds_kiosk_shortcuts.py"
             self.assertLess(session.index(render), session.index("xfsettingsd --replace"))
             self.assertLess(session.index(render), session.index("xfwm4 --compositor"))
             script = GUEST / "usr/local/libexec/tds_kiosk_shortcuts.py"
