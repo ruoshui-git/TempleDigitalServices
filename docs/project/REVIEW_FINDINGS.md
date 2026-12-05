@@ -353,3 +353,25 @@ Reviewer: `codex_ws4` / `gpt-6.2-sol`, task `remote-delegate:62013701-6a67-4491-
 | M13R5-02 | Low | Cleanup consumes a signal the caller had already blocked | Fixed by root: signals blocked on entry are excluded from collection. A test checks that the signal stays pending. |
 
 Residual (accepted): a signal arriving in the few instructions between collecting pending signals and returning the previous mask reaches the caller's own handler. By then the console, the handlers and the mask match the caller's state.
+
+## M14 pasted ChMeetings links, Windows kiosk and kiosk keyboard review
+
+### M14R independent review of `7cf24ca`
+
+Reviewer: `codex` (personal) / `gpt-6.2-sol`, task `remote-delegate:ac8ce8bd-5979-4195-bf36-83c74d4103e3`, range `2c087f5..7cf24ca`. Verdict: merge after fixes. The reviewer confirmed that `TDS_KIOSK_FRAME_ORIGINS` still reaches the app from the operator's shell or the private `.env`, that reset migrates and exports before deleting, that the typography-token text size meets SD-31's intent, and that the diff follows D-012.
+
+| ID | Sev | Finding (short) | Disposition |
+| --- | --- | --- | --- |
+| M14R-01 | High | The host bootstrap resets both apps when only the Service Desk database is missing, erasing Check Collect data | Fixed by root at `aedee6a`: seeding is tracked and run per app with `Reset-DemoData.ps1 -App`. |
+| M14R-02 | High | If `xfsettingsd` exits before the browser starts, `wait -n` can miss it and Chromium runs without the shortcut grabs | Fix delegated (14.2). |
+| M14R-03 | Medium | The Windows shell relaunches Chrome about once a second when another browser process owns the kiosk profile, opening extra tabs | Fix delegated (14.B2). |
+| M14R-04 | Medium | A failed Windows kiosk rerun leaves autologon and the account disabled | Fix delegated (14.B2). |
+| M14R-05 | Medium | The program-directory ACL check skips inherit-only write rules, so the kiosk user could replace the shell or `kiosk.json` | Fix delegated (14.B2). |
+| M14R-06 | Medium | An existing `AutoLogonCount` can end automatic sign-in after setup | Fix delegated (14.B2). |
+| M14R-07 | Medium | A stale localized validation message blocks a valid console submission after constraints change without an input event | Fix delegated (14.2). |
+| M14R-08 | Medium | Labels and notes accept ChMeetings references spelled with IDN dots or percent-encoding | Fix delegated (14.2). |
+| M14R-09 | Medium | Bootstrap `-Update` changes the checkout before stopping the demo | Fixed by root at `aedee6a`: the demo stops after the fetch and before the checkout. |
+| M14R-10 | Low | The links export can leave a partial file at the final path, and direct exports accept any directory | Fix delegated (14.2). |
+| M14R-11 | Low | The heartbeat blank state no longer covers the header and its controls | Fix delegated (14.2). |
+
+Root note: the guest suite's import-settings rollback tests failed once again under host load (two failures and one error) and passed three reruns, as in M13. Treat as a known load-sensitive flake.

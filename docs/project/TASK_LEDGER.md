@@ -213,5 +213,9 @@ Planned under D-030 against CONTRACTS v1.8 and [kiosk-install contract v1.6](con
 
 | Task | Assignment | Delegate task identifier | State |
 | --- | --- | --- | --- |
-| 14.0 | Orchestrator for SD-30, SD-31, SD-32 and KI-15, `codex_ws2` / `gpt-6.2-sol` (priority, high); workers on `codex_ws1`, `ws3`, `ws5` or `codex` | `remote-delegate:ec335ce6-890f-41a8-88ea-f2c0d03b1ea7` | Running |
-| 14.B | Windows browser kiosk (KI-16), Windows worker, `codex_ws4` / `gpt-6.2-sol` (priority, high) | `delegate-task:e9bc9ee6-3aa2-4bfc-8136-2cb7c63257a6` | Running |
+| 14.0 | Orchestrator for SD-30, SD-31, SD-32 and KI-15, `codex_ws2` / `gpt-6.2-sol` (priority, high); workers S1 `codex_ws1` (`delegate-task:6ba97471-489c-4953-9ad2-ae7dedb335ff`), S2 `codex_ws3` (`delegate-task:a0021e17-5ff5-42c8-bc1e-8b2dc9ea7404`), S3 `codex_ws5` (`delegate-task:ba0d5fa0-2b36-4372-93ea-8676e986db59`) | `remote-delegate:ec335ce6-890f-41a8-88ea-f2c0d03b1ea7` | Done: integrated `b38b032` (Service Desk 201 Pest, Check Collect 172, guest 93, installer 30) |
+| 14.B | Windows browser kiosk (KI-16), Windows worker, `codex_ws4` / `gpt-6.2-sol` (priority, high) | `delegate-task:e9bc9ee6-3aa2-4bfc-8136-2cb7c63257a6` | Done: `de0443c` (141 checks), merged by root at `7cf24ca` |
+| 14.R | Independent review, `codex` (personal) / `gpt-6.2-sol` | `remote-delegate:ac8ce8bd-5979-4195-bf36-83c74d4103e3` | Done: merge after fixes, M14R-01 to -11 (REVIEW_FINDINGS M14R). |
+| 14.1 | Root fixes for M14R-01 and -09 (host bootstrap) | root | Done: `aedee6a` |
+| 14.B2 | Fixes for M14R-03 to -06 (Windows kiosk), `codex_ws4` / `gpt-6.2-sol` | `thread-send:321c8919-ebed-4b9d-a135-b33e2345d084` | Running |
+| 14.2 | Fixes for M14R-02, -07, -08, -10, -11, `codex_ws5` / `gpt-6.2-sol` | `remote-delegate:2da179e6-727c-4bf9-827a-f700235f3036` | Running |
