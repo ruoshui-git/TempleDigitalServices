@@ -26,8 +26,9 @@ final class ExternalLinkBackup
             } finally {
                 fclose($handle);
             }
-            // A hard link publishes the complete file and fails if the destination already exists.
-            if (!@link($temporary, $file)) {
+            // A hard link publishes the complete file and fails if the destination already exists,
+            // even if another export creates it after this check.
+            if (file_exists($file) || is_link($file) || !link($temporary, $file)) {
                 throw new RuntimeException('Could not publish the external links file.');
             }
         } finally {

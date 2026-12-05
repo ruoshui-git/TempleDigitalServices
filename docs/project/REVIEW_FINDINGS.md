@@ -389,4 +389,17 @@ Reviewer: `codex` (personal) / `gpt-6.2-sol`, task `delegate-task:65464459-5bfd-
 | M14R-18 | Minor | Linux startup waits a fixed second for the Xfce grabs, and `--no-block` start can leave the session polling | Accepted: `kiosk-browser.service` restarts without a start limit, and the physical shortcut check stays open. |
 | M14R-19 | Minor | The validation helper clears an app-set message identical to its own | Accepted: no app sets custom validity independently. |
 
+### M14R3 re-check of the Windows recovery fixes, `91f52bb..05a506f`
+
+Reviewer: `codex_ws1` / `gpt-6.2-sol`, task `delegate-task:4412613b-068f-46ec-a400-f80aef525958`. Verdict: merge after fixes. It confirmed that the journal comes before every side effect, that rollback restores the old config before the old shell, and that the changed code stays compatible with Windows PowerShell 5.1 and C# 5. M14R-12 to -14 are fixed apart from the residual cases below.
+
+| ID | Sev | Finding (short) | Disposition |
+| --- | --- | --- | --- |
+| M14R-20 | Major | A kill inside `New-LocalUser` leaves `tdskiosk` without its description, and install and `-Remove` then both refuse it | Fix delegated (14.B4). |
+| M14R-21 | Major | A kill while the offline hive is mounted blocks recovery until the hive is unloaded or the PC reboots | Fix delegated (14.B4). |
+| M14R-22 | Major | Rollback can restore autologon credentials that setup has invalidated by blanking the password | Fix delegated (14.B4). |
+| M14R-23 | Major | The journal commit doesn't flush program files or registry keys, so a power cut can lose the final sign-in writes | Fix delegated (14.B4). |
+| M14R-24 | Minor | Chrome adoption depends on the wall clock and on lexical path equality, so junction paths don't match | Accepted: needs a backward clock change or a junctioned profile path, neither of which setup creates. |
+| — | Contract | Recovery runs before certificate validation | Root ruling: kiosk-install §15 point 12 makes recovery the exception. |
+
 Root note: the guest suite's import-settings rollback tests failed once again under host load (two failures and one error) and passed three reruns, as in M13. Treat as a known load-sensitive flake.

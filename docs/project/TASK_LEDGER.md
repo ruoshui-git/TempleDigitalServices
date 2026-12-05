@@ -220,5 +220,7 @@ Planned under D-030 against CONTRACTS v1.8 and [kiosk-install contract v1.6](con
 | 14.B2 | Fixes for M14R-03 to -06 (Windows kiosk), `codex_ws4` / `gpt-6.2-sol` | `thread-send:321c8919-ebed-4b9d-a135-b33e2345d084` | Done: `91f52bb` (168 checks), merged by root at `9e0506c` |
 | 14.2 | Fixes for M14R-02, -07, -08, -10, -11, `codex_ws5` / `gpt-6.2-sol` | `remote-delegate:2da179e6-727c-4bf9-827a-f700235f3036` | Done: `e461d7a` (SD 213 Pest, guest 93), merged by root at `6a43b67` |
 | 14.R2 | Focused re-check of the M14R fixes, `codex` (personal) / `gpt-6.2-sol` | `delegate-task:65464459-5bfd-445a-8c7f-74df878c4442` | Done: merge after fixes, M14R-12 to -19 |
-| 14.3 | Root fixes for M14R-15 and -17 | root | Done (this commit) |
-| 14.B3 | Fixes for M14R-12 to -14 (Windows rollback and recovery), `codex_ws4` / `gpt-6.2-sol` | `thread-send:e484745c-6f54-4ab8-b897-77e0c5e4f9b7` | Running |
+| 14.3 | Root fixes for M14R-15 and -17 | root | Done: `76a8708`, lint fix follows |
+| 14.B3 | Fixes for M14R-12 to -14 (Windows rollback and recovery), `codex_ws4` / `gpt-6.2-sol` | `thread-send:e484745c-6f54-4ab8-b897-77e0c5e4f9b7` | Done: `05a506f` (189 checks), merged by root at `c29f0ac` |
+| 14.R3 | Re-check of the Windows recovery fixes, `codex_ws1` / `gpt-6.2-sol` | `delegate-task:4412613b-068f-46ec-a400-f80aef525958` | Done: merge after fixes, M14R-20 to -24 |
+| 14.B4 | Fixes for M14R-20 to -23 (last planned Windows round), `codex_ws4` / `gpt-6.2-sol` | `thread-send:95580151-ee3d-4632-9789-8b9631290cfa` | Running |
