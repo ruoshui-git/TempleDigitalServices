@@ -32,6 +32,8 @@ To update the kiosk settings, rerun the install command from the administrator s
 
 If an update was interrupted or the kiosk shows **设备维护中 · Kiosk maintenance**, switch to an administrator session and rerun the same command. Setup recovers the unfinished update before trying again. To retire the kiosk instead, run `-Remove` from that session. A profile or program recovery failure leaves automatic sign-in off so staff can still sign in. Follow the error message and keep the recovery files.
 
+If recovery reports that kiosk credentials may have changed, rerun setup from the administrator account. Recovery keeps the kiosk account disabled and automatic sign-in off until setup finishes.
+
 ## Remove the kiosk
 
 Switch to your staff account and open an elevated PowerShell window. From the repository root, run the following.

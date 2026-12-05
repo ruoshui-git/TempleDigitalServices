@@ -32,7 +32,7 @@ try {
         $plan = New-TdsWindowsKioskPlan -Root $root -Remove -ManagedInstall $managed -PendingRecovery $pendingRecovery
         $action = 'Remove the Windows kiosk'
     } else {
-        Assert-TdsWindowsKioskAccount (Get-TdsWindowsKioskAccount)
+        if (!$pendingRecovery) { Assert-TdsWindowsKioskAccount (Get-TdsWindowsKioskAccount) }
         $endpoint = Resolve-TdsWindowsKioskEndpoint -HostName $HostName -KioskUrl $KioskUrl
         $verifiedFingerprint = ConvertTo-TdsKioskFingerprint $Fingerprint
         if (!$pendingRecovery -or $WhatIfPreference) {
