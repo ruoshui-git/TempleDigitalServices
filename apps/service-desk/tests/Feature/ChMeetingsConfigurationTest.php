@@ -21,6 +21,8 @@ final class ChMeetingsConfigurationTest extends FileBackedSqliteTestCase
     #[TestWith(['https://user@example-temple.chmeetings.com/fixture', 422])]
     #[TestWith(['https://example-temple.chmeetings.com/fixture#test', 422])]
     #[TestWith(['https://example-temple.chmeetings.com/space here', 422])]
+    #[TestWith([' https://example-temple.chmeetings.com/fixture', 422])]
+    #[TestWith(['https://example-temple.chmeetings.com/fixture ', 422])]
     #[TestWith(['https://example-temple.chmeetings.com/a\b', 422])]
     public function test_disallowed_links_cannot_be_activated(string $url, int $status): void
     {
@@ -138,11 +140,17 @@ final class ChMeetingsConfigurationTest extends FileBackedSqliteTestCase
             'status' => $oldStatus,
         ]);
         $migration = require database_path('migrations/2026_12_05_000001_retire_live_chmeetings_entry.php');
-        $_ENV['TDS_CHMEETINGS_URL'] = $url;
+        $key = 'TDS_CHMEETINGS_URL';
+        $previous = $_SERVER[$key] ?? null;
+        $_SERVER[$key] = $url;
         try {
             $migration->up();
         } finally {
-            unset($_ENV['TDS_CHMEETINGS_URL']);
+            if ($previous === null) {
+                unset($_SERVER[$key]);
+            } else {
+                $_SERVER[$key] = $previous;
+            }
         }
         self::assertDatabaseHas('external_apps', ['key' => 'chmeetings-test', 'status' => 'blocked']);
         self::assertDatabaseHas('external_apps', [

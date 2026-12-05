@@ -159,7 +159,7 @@ final class ExternalSettings
         if (!is_string($value)) {
             DeskInput::invalid('url');
         }
-        $url = DeskInput::nullableText($value, 'url', 2048);
+        $url = $value === '' ? null : $value;
         $origin = $url === null ? null : ExternalOrigins::origin($url);
         if ($url !== null && $origin === null) {
             DeskInput::invalid('url');
