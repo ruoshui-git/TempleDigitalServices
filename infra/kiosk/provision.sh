@@ -135,23 +135,7 @@ xset s noblank
 xset -dpms
 xsetroot -solid black
 # Launch the Xfce window manager without a panel, desktop, app finder or screen locker.
-# Explicitly override all packaged Xfce shortcut sets before starting the WM.
-python3 - <<'PY'
-from pathlib import Path
-import xml.etree.ElementTree as ET
-
-source = Path('/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml')
-target = Path.home() / '.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml'
-tree = ET.parse(source)
-for provider in tree.getroot().findall('property'):
-    custom = provider.find("./property[@name='custom']")
-    if custom is not None:
-        provider.remove(custom)
-    custom = ET.SubElement(provider, 'property', name='custom', type='empty')
-    ET.SubElement(custom, 'property', name='override', type='bool', value='true')
-target.parent.mkdir(parents=True, exist_ok=True)
-tree.write(target, encoding='utf-8', xml_declaration=True)
-PY
+/usr/bin/python3 -B -E -s /usr/local/libexec/tds_kiosk_shortcuts.py
 systemctl --user import-environment DISPLAY XAUTHORITY
 # Keep the settings daemon in this session without blocking window manager startup.
 xfsettingsd --replace &
@@ -161,7 +145,7 @@ wm=$!
 # A failed browser stop (e.g. user bus already gone at logout) must not skip the process cleanup.
 trap 'systemctl --user stop kiosk-browser.service || true; kill "$settings" "$wm" 2>/dev/null || true' EXIT
 systemctl --user start kiosk-browser.service
-wait "$wm"
+wait -n "$wm" "$settings"
 EOF
 
 cat >/usr/local/libexec/tds-kiosk-trust <<'EOF'

@@ -4,6 +4,7 @@ param(
     [string]$DataRoot,
     [string]$MaintenanceHashFile,
     [string]$ChMeetingsOrigin,
+    [switch]$NoChMeetings,
     [switch]$PersistPairing,
     [switch]$AllowConsoleSwitch,
     [ValidatePattern('\ATDS-M10-[A-Za-z0-9][A-Za-z0-9-]{0,39}\z')][string]$TestVMName,
@@ -18,7 +19,7 @@ $paths = Get-TdsPaths $DataRoot
 $kioskPaths = Get-TdsPaths (Join-Path $paths.Home 'kiosk')
 $vmName = if ($TestVMName) { $TestVMName } else { 'TDS-Kiosk' }
 if (!$MaintenanceHashFile) { $MaintenanceHashFile = Join-Path $kioskPaths.Home 'maintenance.key' }
-$null = Get-TdsChMeetingsFilter $ChMeetingsOrigin
+if ($PSBoundParameters.ContainsKey('ChMeetingsOrigin')) { Write-TdsKioskChMeetingsNotice -NoChMeetings:$NoChMeetings }
 Assert-TdsKioskMemory
 $existing = Get-TdsManagedKioskVM $vmName
 if ($existing -and !$Recreate) { throw "$vmName already exists. Use -Recreate to replace its VM registration." }
@@ -43,7 +44,7 @@ Assert-TdsPrivateAcl $MaintenanceHashFile
 $userData = New-TdsKioskUserData -HostAddress $hostAddress `
     -MaintenanceHash ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $MaintenanceHashFile).ProviderPath).Trim()) `
     -CertificatePath (Resolve-Path -LiteralPath $paths.CA).ProviderPath `
-    -ChMeetingsOrigin $ChMeetingsOrigin -PersistPairing:$PersistPairing -AllowConsoleSwitch:$AllowConsoleSwitch
+    -NoChMeetings:$NoChMeetings -PersistPairing:$PersistPairing -AllowConsoleSwitch:$AllowConsoleSwitch
 $sevenZip = (Get-Command 7z.exe -CommandType Application).Source
 $image = Get-TdsKioskAsset ubuntu
 $qemu = Get-TdsKioskAsset qemu

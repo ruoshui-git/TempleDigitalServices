@@ -20,7 +20,6 @@ CONNECTING_PAGE = Path("/var/snap/chromium/common/tds-recovery/connecting.html")
 CABLE_HOST = "192.168.137.1"
 CABLE_GUEST = "192.168.137.2"
 LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-CHMEETINGS = re.compile(rf"https://((?!www\.){LABEL}\.chmeetings\.com)(?::443)?/?")
 DEFAULTS = {
     "TDS_PLATFORM": "",
     "TDS_HOST_LINK": "",
@@ -29,7 +28,7 @@ DEFAULTS = {
     "TDS_SD_PORT": "8111",
     "TDS_MOCK_PORT": "8112",
     "TDS_PERSIST_PAIRING": "0",
-    "TDS_CHMEETINGS_ORIGIN": "",
+    "TDS_ALLOW_CHMEETINGS": "1",
     "TDS_ALLOW_CONSOLE_SWITCH": "0",
     "TDS_KIOSK_HOSTNAME": "tds-kiosk",
 }
@@ -92,11 +91,9 @@ def validate(settings, *, before_firstboot=False):
             raise KioskError("Invalid kiosk port.")
     if settings["TDS_SD_PORT"] == settings["TDS_MOCK_PORT"]:
         raise KioskError("The Service Desk and mock ports must differ.")
-    for key in ("TDS_PERSIST_PAIRING", "TDS_ALLOW_CONSOLE_SWITCH"):
+    for key in ("TDS_PERSIST_PAIRING", "TDS_ALLOW_CHMEETINGS", "TDS_ALLOW_CONSOLE_SWITCH"):
         if settings[key] not in {"0", "1"}:
             raise KioskError("Kiosk switches must be 0 or 1.")
-    if settings["TDS_CHMEETINGS_ORIGIN"] and not CHMEETINGS.fullmatch(settings["TDS_CHMEETINGS_ORIGIN"]):
-        raise KioskError("Supply the exact ChMeetings HTTPS origin with the default port and no form path.")
     return settings
 
 
@@ -107,9 +104,10 @@ def parse_settings(contents, *, before_firstboot=False):
         if not line or line.startswith("#"):
             continue
         key, sep, value = line.partition("=")
-        if not sep or key not in DEFAULTS or key in seen:
+        if not sep or key in seen or (key not in DEFAULTS and key != "TDS_CHMEETINGS_ORIGIN"):
             raise KioskError("Invalid or duplicate kiosk configuration key.")
-        settings[key] = value
+        if key in DEFAULTS:
+            settings[key] = value
         seen.add(key)
     return validate(settings, before_firstboot=before_firstboot)
 
@@ -236,13 +234,16 @@ def origin(settings):
 def policy(settings):
     host = endpoint(settings)
     allow = [f"https://.{host}:{settings[key]}" for key in ("TDS_SD_PORT", "TDS_MOCK_PORT")]
-    chmeetings = CHMEETINGS.fullmatch(settings["TDS_CHMEETINGS_ORIGIN"])
+    chmeetings = settings["TDS_ALLOW_CHMEETINGS"] == "1"
     if chmeetings:
-        allow.append(f"https://.{chmeetings[1]}:443")
+        allow.append("https://chmeetings.com")
     allow.append(CONNECTING_PAGE.as_uri())
     return {
         "URLBlocklist": ["*"],
         "URLAllowlist": allow,
+        "CookiesSessionOnlyForUrls": ["https://[*.]chmeetings.com"] if chmeetings else [],
+        "DefaultPopupsSetting": 2,
+        "RestoreOnStartup": 5,
         "DeveloperToolsAvailability": 2,
         "DownloadRestrictions": 3,
         "AllowFileSelectionDialogs": False,
