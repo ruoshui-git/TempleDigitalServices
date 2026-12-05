@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\ExternalApp;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\TestWith;
+use Symfony\Component\Process\Process;
 use Tests\Integration\FileBackedSqliteTestCase;
 
 final class ExternalLinkTransferTest extends FileBackedSqliteTestCase
@@ -74,6 +75,53 @@ final class ExternalLinkTransferTest extends FileBackedSqliteTestCase
             if (is_file($file)) {
                 unlink($file);
             }
+        }
+    }
+
+    public function test_short_write_leaves_no_backup_or_temporary_file(): void
+    {
+        $this->create('fixture', self::ORIGIN);
+        // Limit the exporter to a single byte in an isolated PHP process.
+        $worker = <<<'PHP_WORKER'
+            namespace App\ServiceDesk;
+
+            function fwrite($handle, $data) {
+                $written = \fwrite($handle, $data, 1);
+                if ($written === 1 && strlen($data) > $written) {
+                    echo "short write\n";
+                }
+
+                return $written;
+            }
+
+            require './vendor/autoload.php';
+            $app = require './bootstrap/app.php';
+            $kernel = $app->make(\Illuminate\Contracts\Console\Kernel::class);
+            $kernel->bootstrap();
+            config(['database.connections.sqlite.database' => base64_decode($argv[1])]);
+            exit($kernel->call('tds:external-links', ['operation' => 'export', 'file' => base64_decode($argv[2])]));
+            PHP_WORKER;
+
+        $directory = $this->database . '.export';
+        mkdir($directory, 0o700);
+        try {
+            $file = $directory . DIRECTORY_SEPARATOR . 'external-links-reset.json';
+            $process = new Process([
+                PHP_BINARY,
+                '-r',
+                $worker,
+                base64_encode($this->database),
+                base64_encode($file),
+            ], base_path());
+            self::assertSame(1, $process->run(), $process->getErrorOutput());
+            self::assertSame("short write\n", $process->getOutput());
+            self::assertFileDoesNotExist($file);
+            self::assertSame(['.', '..'], scandir($directory));
+        } finally {
+            foreach (new \FilesystemIterator($directory) as $artifact) {
+                unlink($artifact->getPathname());
+            }
+            rmdir($directory);
         }
     }
 

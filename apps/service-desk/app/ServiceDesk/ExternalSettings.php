@@ -131,8 +131,7 @@ final class ExternalSettings
         }
 
         $copy = implode("\n", [$app->name_zh, $app->name_en, $app->note ?? '']);
-        $host = '(?:[a-z0-9-]+\.)*chmeetings\.com\.?(?::[0-9]+)?';
-        if (preg_match("~https?://{$host}(?![a-z0-9.-])|(?<![a-z0-9.-]){$host}[/?#]~i", $copy) === 1) {
+        if (ExternalOrigins::hasChMeetingsReference($copy)) {
             throw new DeskError('E-EXTERNAL-BLOCKED');
         }
     }

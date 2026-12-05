@@ -43,6 +43,13 @@ final class ChMeetingsConfigurationTest extends FileBackedSqliteTestCase
     #[TestWith(['names', 'https://example-temple.chmeetings.com./fixture'])]
     #[TestWith(['names', 'deep.example-temple.chmeetings.com/fixture'])]
     #[TestWith(['note', 'https://chmeetings.com'])]
+    #[TestWith(['note', 'https://example-temple。chmeetings。com/fixture'])]
+    #[TestWith(['names', 'example-temple．chmeetings．com/fixture'])]
+    #[TestWith(['note', 'https://example-temple｡chmeetings｡com/fixture'])]
+    #[TestWith(['names', 'https://example-temple%2Echmeetings%2ecom/fixture'])]
+    #[TestWith(['note', 'example-temple.%63hMEETINGS.c%6fm/fixture'])]
+    #[TestWith(['names', 'https://example-temple%E3%80%82chmeetings.com/fixture'])]
+    #[TestWith(['note', 'https://échantillon.chmeetings.com/fixture'])]
     public function test_labels_and_notes_reject_chmeetings_references(string $field, string $copy): void
     {
         $this->admin();
@@ -52,6 +59,20 @@ final class ChMeetingsConfigurationTest extends FileBackedSqliteTestCase
             ])
             ->assertConflict()
             ->assertJsonPath('error.code', 'E-EXTERNAL-BLOCKED');
+    }
+
+    #[TestWith(['ChMeetings form instructions'])]
+    #[TestWith(['See https://form.example.test/fixture'])]
+    #[TestWith(['See https://chmeetings%2Ecom.example.test/fixture'])]
+    #[TestWith(['Read about ChMeetings at chmeetings.com.'])]
+    public function test_labels_and_notes_allow_other_copy(string $copy): void
+    {
+        $this->admin();
+        $this->patchJson(self::SETTINGS . '/chmeetings', [
+            'names' => ['zh' => '示例', 'en' => $copy],
+            'note' => $copy,
+        ])->assertStatus(303);
+        self::assertDatabaseHas('external_apps', ['key' => 'chmeetings', 'name_en' => $copy, 'note' => $copy]);
     }
 
     public function test_availability_tracks_link_allowlist_and_status_in_order(): void

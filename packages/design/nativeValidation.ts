@@ -39,10 +39,16 @@ function limit(control: Control, state: (typeof states)[number]) {
 }
 
 export function installNativeValidation(translate: Translate) {
-    const localized = new WeakSet<Control>();
+    const localized = new WeakMap<Control, string>();
 
     function clear(control: Control) {
-        if (localized.delete(control)) control.setCustomValidity('');
+        // Barred controls hide their validationMessage until enabled again.
+        if (!control.willValidate) return;
+        const message = localized.get(control);
+        if (message === undefined) return;
+        localized.delete(control);
+        if (control.validationMessage === message)
+            control.setCustomValidity('');
     }
 
     function localize(control: Control) {
@@ -55,20 +61,23 @@ export function installNativeValidation(translate: Translate) {
         const key =
             control.getAttribute(`data-validation-${state.toLowerCase()}`) ??
             `validation.${state}`;
-        control.setCustomValidity(
-            translate(key, { limit: limit(control, state) ?? '' }),
-        );
-        localized.add(control);
+        const message = translate(key, { limit: limit(control, state) ?? '' });
+        control.setCustomValidity(message);
+        localized.set(control, message);
+    }
+
+    function clearForm(form: HTMLFormElement | null) {
+        if (!form) return;
+        for (const field of form.elements) {
+            if (isControl(field)) clear(field);
+        }
     }
 
     function changed({ target }: Event) {
         if (!isControl(target)) return;
         clear(target);
-        if (!target.form) return;
         // Editing one field can change another field's constraints.
-        for (const field of target.form.elements) {
-            if (isControl(field)) clear(field);
-        }
+        clearForm(target.form);
     }
 
     // Invalid events do not bubble, and run before the browser shows its message.
@@ -81,6 +90,58 @@ export function installNativeValidation(translate: Translate) {
     );
     document.addEventListener('input', changed, true);
     document.addEventListener('change', changed, true);
+    document.addEventListener(
+        'reset',
+        ({ target }) => {
+            if (target instanceof HTMLFormElement) clearForm(target);
+        },
+        true,
+    );
+    // A click on a submitter runs before the browser's interactive validation.
+    document.addEventListener(
+        'click',
+        ({ target }) => {
+            const submitter =
+                target instanceof Element
+                    ? target.closest('button, input')
+                    : null;
+            if (
+                (submitter instanceof HTMLButtonElement &&
+                    submitter.type === 'submit') ||
+                (submitter instanceof HTMLInputElement &&
+                    ['submit', 'image'].includes(submitter.type))
+            )
+                clearForm(submitter.form);
+        },
+        true,
+    );
+
+    // Vue can patch constraints without generating an input or change event.
+    new MutationObserver((records) => {
+        for (const { target } of records) {
+            if (isControl(target)) clear(target);
+            if (target instanceof HTMLFieldSetElement) clearForm(target.form);
+        }
+    }).observe(document, {
+        subtree: true,
+        attributeFilter: [
+            'checked',
+            'disabled',
+            'form',
+            'max',
+            'maxlength',
+            'min',
+            'minlength',
+            'multiple',
+            'name',
+            'pattern',
+            'readonly',
+            'required',
+            'step',
+            'type',
+            'value',
+        ],
+    });
 
     return function refresh() {
         for (const control of document.querySelectorAll(

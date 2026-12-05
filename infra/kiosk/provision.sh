@@ -137,15 +137,29 @@ xsetroot -solid black
 # Launch the Xfce window manager without a panel, desktop, app finder or screen locker.
 python3 -B -E -s /usr/local/libexec/tds_kiosk_shortcuts.py
 systemctl --user import-environment DISPLAY XAUTHORITY
-# Keep the settings daemon in this session without blocking window manager startup.
+# Keep the settings daemon in the foreground (its default) so the PID stays valid.
 xfsettingsd --replace &
 settings=$!
 xfwm4 --compositor=off &
 wm=$!
 # A failed browser stop (e.g. user bus already gone at logout) must not skip the process cleanup.
 trap 'systemctl --user stop kiosk-browser.service || true; kill "$settings" "$wm" 2>/dev/null || true' EXIT
-systemctl --user start kiosk-browser.service
-wait -n "$wm" "$settings"
+
+session_alive() {
+    kill -0 "$settings" 2>/dev/null && kill -0 "$wm" 2>/dev/null
+}
+
+# Give Xfce time to load the rendered shortcut channel and install its grabs.
+for ((attempt = 0; attempt < 10; attempt++)); do
+    session_alive || exit 1
+    sleep 0.1
+done
+session_alive || exit 1
+systemctl --user --no-block start kiosk-browser.service
+# Check both PIDs even if one has already exited and Bash has reaped it.
+while session_alive; do
+    sleep 0.1
+done
 EOF
 
 cat >/usr/local/libexec/tds-kiosk-trust <<'EOF'
