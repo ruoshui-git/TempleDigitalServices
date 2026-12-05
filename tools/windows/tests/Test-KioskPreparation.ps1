@@ -147,12 +147,12 @@ try {
 if ($WithWslSchema) {
     $linuxRunner = Join-Path $fixture 'linux-check.sh'
     [IO.File]::WriteAllText($linuxRunner, (@'
-set -eu
+set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 case "$1" in
     schema) cloud-init schema -c "$(wslpath -a "$2")" ;;
     session) bash "$(wslpath -a "$2")" "$(wslpath -a "$3")" ;;
-    guest) python3 -B -m unittest discover -s "$(wslpath -a "$2")" ;;
+    guest) python3 -B -m unittest discover -s "$(wslpath -a "$2")" 2>&1 | cat ;;
 esac
 '@ -replace "\r\n", "`n"))
     $runner = (& wsl.exe -d Ubuntu -- wslpath -a ($linuxRunner.Replace('\', '/'))).Trim()

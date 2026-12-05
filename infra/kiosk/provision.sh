@@ -135,7 +135,7 @@ xset s noblank
 xset -dpms
 xsetroot -solid black
 # Launch the Xfce window manager without a panel, desktop, app finder or screen locker.
-/usr/bin/python3 -B -E -s /usr/local/libexec/tds_kiosk_shortcuts.py
+python3 -B -E -s /usr/local/libexec/tds_kiosk_shortcuts.py
 systemctl --user import-environment DISPLAY XAUTHORITY
 # Keep the settings daemon in this session without blocking window manager startup.
 xfsettingsd --replace &
