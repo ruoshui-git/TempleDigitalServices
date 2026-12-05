@@ -96,3 +96,45 @@ test("native validation includes bounds and step sizes and respects state-specif
     await control.evaluate((el) => el.remove());
   }
 });
+
+test("revalidates changing constraints and clears only its own messages", async ({ page }) => {
+  await page.goto(`${serviceDesk}/login`);
+  const email = page.locator("#email");
+  const validation = () => email.evaluate((input: HTMLInputElement) =>
+    [input.validity.customError, input.validationMessage],
+  );
+  const reportInvalid = () => email.evaluate((input: HTMLInputElement) => input.reportValidity());
+
+  expect(await reportInvalid()).toBe(false);
+  expect(await validation()).toEqual([true, "请填写此字段。"]);
+  await email.evaluate((input: HTMLInputElement) => input.form!.reset());
+  expect((await validation())[0]).toBe(false);
+
+  expect(await reportInvalid()).toBe(false);
+  await email.evaluate((input: HTMLInputElement) => {
+    input.setCustomValidity("Fixture error");
+    input.required = false;
+    input.form!.reset();
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(await validation()).toEqual([true, "Fixture error"]);
+
+  // Click in the same task as the constraint patch, before the observer can run.
+  expect(await email.evaluate((input: HTMLInputElement) => {
+    input.setCustomValidity("");
+    input.required = true;
+    input.reportValidity();
+    const form = input.form!;
+    const password = form.querySelector<HTMLInputElement>("#password")!;
+    password.value = "Fixture password";
+    let submits = 0;
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      submits++;
+    }, { capture: true, once: true });
+    input.required = false;
+    form.querySelector<HTMLButtonElement>('[data-test="login-button"]')!.click();
+    return submits;
+  })).toBe(1);
+});

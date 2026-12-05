@@ -497,12 +497,14 @@ onBeforeUnmount(() => {
         :data-text-size="textSize"
     >
         <template #status>
-            <span class="flex flex-wrap items-center gap-1">
+            <span
+                v-if="status !== 'blank'"
+                class="flex flex-wrap items-center gap-1"
+            >
                 <span v-if="status === 'unpaired' || status === 'checking'">
                     {{ t('desk.connection.' + status) }}
                 </span>
                 <Button
-                    v-if="status !== 'blank'"
                     variant="ghost"
                     class="kiosk-toolbar-button"
                     @click="toggleLocale"
@@ -539,20 +541,28 @@ onBeforeUnmount(() => {
             {{ t('kioskTextSize.current', { size: textSize }) }}
         </span>
         <div
+            v-if="status === 'blank'"
+            data-testid="heartbeat-blank"
+            role="status"
+            class="fixed inset-0 z-50 grid place-items-center bg-background p-6 text-center"
+            :class="{ 'grid-rows-[auto_1fr]': battery }"
+        >
+            <BatteryIndicator
+                v-if="battery"
+                :battery="battery"
+                class="justify-self-end"
+                kiosk
+            />
+            <p>{{ t('desk.connection.blank') }}</p>
+        </div>
+        <div
+            v-else
             class="grid min-h-full grid-cols-[minmax(0,1fr)] place-items-center"
             :class="{ 'kiosk-frame-layout': status === 'ready' && iframeUrl }"
             aria-live="polite"
         >
-            <p
-                v-if="status === 'blank'"
-                data-testid="heartbeat-blank"
-                role="status"
-                class="text-center"
-            >
-                {{ t('desk.connection.blank') }}
-            </p>
             <form
-                v-else-if="status === 'unpaired'"
+                v-if="status === 'unpaired'"
                 class="w-full max-w-md space-y-4"
                 @submit.prevent="pair"
             >

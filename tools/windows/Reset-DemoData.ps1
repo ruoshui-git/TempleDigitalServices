@@ -54,12 +54,13 @@ try {
     }
     Stop-TdsServers $paths
     if ('service-desk' -in $selected -and (Test-Path -LiteralPath (Join-Path $sdData 'demo.sqlite') -PathType Leaf)) {
-        $externalLinks = $path
         $source = Get-TdsAppPath $paths 'service-desk'
         $environment = Get-TdsAppEnvironment $paths $sdData
         # Carry the retired entry forward before exporting, including its activation state.
         Invoke-TdsNative $paths.Php @('artisan', 'migrate', '--force', '--no-ansi') $environment $source
-        Invoke-TdsNative $paths.Php @('artisan', 'tds:external-links', 'export', $externalLinks, '--no-ansi') $environment $source
+        # Export only into the canonical, private app directory validated above.
+        Invoke-TdsNative $paths.Php @('artisan', 'tds:external-links', 'export', $path, '--no-ansi') $environment $source
+        $externalLinks = $path
         Assert-TdsNoReparsePoints $externalLinks
         Assert-TdsPrivateAcl $externalLinks
     }

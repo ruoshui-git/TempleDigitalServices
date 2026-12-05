@@ -63,6 +63,36 @@ async function kioskState(page: Page): Promise<KioskState> {
   return response.json();
 }
 
+test("submits an empty Waiting screen on the first try after invalid Text", async ({ page }) => {
+  await logIn(page, "admin");
+  const created = await page.request.post(`${serviceDesk}/console/workstations`, {
+    headers: { Accept: "application/json", "X-CSRF-TOKEN": await csrf(page) },
+    data: { name: "Sample validation kiosk" },
+  });
+  expect(created.status()).toBe(201);
+  const { public_id } = await created.json() as Workstation;
+  await page.goto(`${serviceDesk}/console?workstation=${public_id}`);
+  await page.getByRole("button", { name: "开始会话" }).click();
+
+  const type = page.getByLabel("画面类型");
+  await type.click();
+  await page.getByRole("option", { name: "文字说明" }).click();
+  const present = page.getByRole("button", { name: "显示画面" });
+  const body = page.locator("#desk-body-zh");
+  await present.click();
+  await expect(body).toHaveJSProperty("validationMessage", "请填写此字段。");
+
+  await type.click();
+  await page.getByRole("option", { name: "请稍候" }).click();
+  await expect(body).toHaveJSProperty("validationMessage", "");
+  const [response] = await Promise.all([
+    page.waitForResponse((res) => res.request().method() === "POST" && res.url().endsWith("/screen")),
+    present.click(),
+  ]);
+  expect(response.status()).toBe(200);
+  expect(response.request().postDataJSON()).toMatchObject({ type: "waiting", payload: { message: null } });
+});
+
 test("reports real kiosk battery levels and shows the translated low-battery warning", async ({
   browser,
   page: consolePage,
@@ -160,6 +190,10 @@ test("pairs a visitor kiosk and isolates each live service session", async ({
   const visitorContext = await browser.newContext({ ignoreHTTPSErrors: true });
   try {
     const kiosk = await visitorContext.newPage();
+    await kiosk.addInitScript(() => {
+      const manager = Object.assign(new EventTarget(), { level: 0.5, charging: false });
+      Object.defineProperty(navigator, "getBattery", { value: async () => manager });
+    });
     const violations: string[] = [];
     kiosk.on("console", (message) => {
       if (message.type() === "error" && /content security policy/i.test(message.text())) {
@@ -335,7 +369,13 @@ test("pairs a visitor kiosk and isolates each live service session", async ({
     const started = Date.now();
     await kiosk.route("**/kiosk/state", (route) => route.abort("internetdisconnected"));
     const reconnecting = kiosk.getByTestId("heartbeat-blank");
-    await expect(reconnecting).toHaveText("正在重新连接，请稍候。", { timeout: 12_000 });
+    await expect(reconnecting.getByText("正在重新连接，请稍候。")).toBeVisible({ timeout: 12_000 });
+    const viewport = kiosk.viewportSize()!;
+    expect(await reconnecting.boundingBox()).toEqual({ x: 0, y: 0, ...viewport });
+    await expect(reconnecting.getByTestId("battery-indicator")).toHaveAccessibleName("电池电量 50%");
+    await expect(kiosk.getByRole("button", { name: "English" })).toHaveCount(0);
+    await expect(kiosk.getByRole("button", { name: "缩小文字" })).toHaveCount(0);
+    await expect(kiosk.getByRole("button", { name: "放大文字" })).toHaveCount(0);
     expect(Date.now() - started).toBeGreaterThan(8_500);
     await expect(heading).toHaveCount(0);
     await audit(kiosk);
@@ -344,7 +384,7 @@ test("pairs a visitor kiosk and isolates each live service session", async ({
     await expect(heading).toBeVisible({ timeout: 6_000 });
     await kiosk.getByRole("button", { name: "English" }).click();
     await kiosk.route("**/kiosk/state", (route) => route.abort("internetdisconnected"));
-    await expect(reconnecting).toHaveText("Reconnecting. Please wait.", { timeout: 12_000 });
+    await expect(reconnecting.getByText("Reconnecting. Please wait.")).toBeVisible({ timeout: 12_000 });
     await audit(kiosk);
     await kiosk.unroute("**/kiosk/state");
     expect(violations).toEqual([]);

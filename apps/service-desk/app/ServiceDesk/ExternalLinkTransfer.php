@@ -27,22 +27,7 @@ final class ExternalLinkTransfer
 
         $json = json_encode($entries, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         self::validate($json);
-        $mask = umask(0o077);
-        try {
-            $handle = fopen($file, 'xb');
-        } finally {
-            umask($mask);
-        }
-        if ($handle === false) {
-            throw new RuntimeException('Could not create the external links file.');
-        }
-        try {
-            if (fwrite($handle, $json) !== strlen($json) || !fflush($handle)) {
-                throw new RuntimeException('Could not write the external links file.');
-            }
-        } finally {
-            fclose($handle);
-        }
+        ExternalLinkBackup::write($file, $json);
     }
 
     public static function import(string $file): void

@@ -35,6 +35,31 @@ final class ExternalOrigins
         return $origin !== null && preg_match('~\Ahttps://(?:[a-z0-9-]+\.)*chmeetings\.com\z~', $origin) === 1;
     }
 
+    public static function hasChMeetingsReference(#[\SensitiveParameter] string $copy): bool
+    {
+        $hostCharacter = '[\p{L}\p{M}\p{N}_.%\x{3002}\x{ff0e}\x{ff61}-]';
+        // A plain domain mention is allowed. Look for HTTP URLs or bare hosts with a path, query or fragment.
+        preg_match_all(
+            "~https?://({$hostCharacter}+)|(?<!{$hostCharacter})({$hostCharacter}+)(?::[0-9]+)?(?=[/?#])~iu",
+            $copy,
+            $matches,
+            PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL,
+        );
+        foreach ($matches as $match) {
+            $host = strtolower(strtr(rawurldecode($match[1] ?? $match[2]), ['。' => '.', '．' => '.', '｡' => '.']));
+            if (function_exists('idn_to_ascii')) {
+                $ascii = idn_to_ascii($host, IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46);
+                $host = $ascii === false ? $host : $ascii;
+            }
+            $host = str_ends_with($host, '.') ? substr($host, 0, -1) : $host;
+            if (self::isChMeetings('https://' . $host)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static function frameable(string $origin): bool
     {
         return self::isChMeetings($origin) || in_array($origin, self::frameOrigins(), true);
